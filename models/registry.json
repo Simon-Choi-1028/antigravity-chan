@@ -1,93 +1,36 @@
 {
   "models": [
     {
-      "id": "antigravity-live2d",
+      "id": "antigravity-3d",
       "persona": "antigravity",
-      "name": "안티그래비티-쨩 (Live2D · Cosmic Star-Cat)",
-      "kind": "live2d",
+      "name": "안티그래비티-쨩 (3D 카툰 · 산책)",
+      "kind": "toon3d",
       "style": "anime",
       "theme": "anime",
-      "model3": "/models/antigravity-live2d/Antigravity.model3.json",
-      "hideParts": ["PartHat", "PartRabbit", "PartWandA", "PartWandB", "PartInk", "PartSmoke"],
-      "haloUrl": "/halo.png",
       "supportsFullBody": true,
-      "framing": {
-        "scaleMul": 1.56,
-        "focusY": 0.28,
-        "posX": 0,
-        "posY": 62,
-        "haloOffsetX": 0,
-        "haloOffsetY": 62,
-        "haloWidth": 124,
-        "haloHeight": 30
-      },
-      "fullFraming": {
-        "scaleMul": 1.05,
-        "focusX": 0.5,
-        "focusY": 0.50,
-        "posX": 0,
-        "posY": 11,
-        "haloOffsetX": 0,
-        "haloOffsetY": 22,
-        "haloWidth": 82,
-        "haloHeight": 20
-      },
+      "canWalk": true,
+      "walkGlb": "/models/antigravity-3d/walk.glb",
+      "rigGlb": "/models/antigravity-3d/rig.glb",
+      "hasPrismHalo": true,
+      "targetHeight": 1.64,
       "greetings": {
-        "happy": ["다 끝났어요! ✨", "안티그래비티-쨩이에요!"],
+        "happy": ["산책하면서 보고드려요! ✨", "안티그래비티-쨩 3D 등장!"],
         "explain": ["요청하신 작업 끝났어요."],
-        "panic": ["어? 에러가 났어요! 💦"]
+        "panic": ["어?! 에러가 났어요! 💦"]
       }
     },
     {
-      "id": "antigravity-sd",
-      "persona": "antigravity",
-      "name": "안티그래비티-쨩 (SD 전신/상반신 파츠 리깅)",
-      "kind": "sd",
-      "style": "anime",
-      "theme": "anime",
-      "supportsFullBody": true,
-      "assetsDir": "/models/antigravity-sd",
-      "haloUrl": "/halo.png",
-      "greetings": {
-        "happy": ["다 끝났어요! ✨", "SD 안티그래비티-쨩이에요!"],
-        "explain": ["요청하신 작업 끝났어요!"],
-        "panic": ["어어?! 에러예요! 💦"]
-      }
-    },
-    {
-      "id": "codex-live2d",
+      "id": "codex-3d",
       "persona": "codex",
-      "name": "코덱스-쨩 (Live2D · GPT 백룡 아가씨)",
-      "kind": "live2d",
+      "name": "코덱스-쨩 (3D 카툰 · 산책)",
+      "kind": "toon3d",
       "style": "anime",
       "theme": "anime",
-      "model3": "/models/codex-live2d/Codex.model3.json",
-      "hideParts": ["PartHat", "PartFlame", "PartMagicA", "PartMagicB", "PartMagicPowersA", "PartMagicPowersB", "PartWaveSave"],
-      "haloUrl": "/horns_codex.png",
       "supportsFullBody": true,
-      "framing": {
-        "scaleMul": 1.68,
-        "focusY": 0.25,
-        "posX": -102,
-        "posY": 36,
-        "haloOffsetX": 22,
-        "haloOffsetY": 130,
-        "haloWidth": 112,
-        "haloHeight": 54,
-        "haloRigidScaleY": true
-      },
-      "fullFraming": {
-        "scaleMul": 2.15,
-        "focusX": 0.5,
-        "focusY": 0.50,
-        "posX": -120,
-        "posY": 39,
-        "haloOffsetX": 2,
-        "haloOffsetY": 66,
-        "haloWidth": 84,
-        "haloHeight": 40,
-        "haloRigidScaleY": true
-      },
+      "canWalk": true,
+      "walkGlb": "/models/codex-3d/walk.glb",
+      "rigGlb": "/models/codex-3d/rig.glb",
+      "targetHeight": 1.66,
       "greetings": {
         "happy": ["Codex 완료했어요! 🟢"],
         "explain": ["코드 작업 끝났습니다."],
@@ -95,74 +38,140 @@
       }
     },
     {
-      "id": "codex-sd",
-      "persona": "codex",
-      "name": "코덱스-쨩 (SD 전신/상반신 파츠 리깅 · 백룡)",
-      "kind": "sd",
-      "style": "anime",
-      "theme": "anime",
-      "supportsFullBody": true,
-      "assetsDir": "/models/codex-sd",
-      "haloUrl": null,
-      "greetings": {
-        "happy": ["Codex 완료! 🟢"],
-        "explain": ["작업 마쳤어요!"],
-        "panic": ["앗, 에러예요! 💦"]
-      }
-    },
-    {
-      "id": "claude-live2d",
+      "id": "claude-3d",
       "persona": "claude",
-      "name": "클로드코드-쨩 (Live2D · 문학소녀 규수)",
-      "kind": "live2d",
+      "name": "클로드코드-쨩 (3D 카툰 · 산책)",
+      "kind": "toon3d",
       "style": "anime",
       "theme": "anime",
-      "model3": "/models/claude-live2d/Claude.model3.json",
-      "haloUrl": "/flower_claude.png",
       "supportsFullBody": true,
-      "framing": {
-        "scaleMul": 1.95,
-        "focusY": 0.22,
-        "posX": 0,
-        "posY": 24,
-        "haloOffsetX": -44,
-        "haloOffsetY": 36,
-        "haloWidth": 42,
-        "haloHeight": 42,
-        "haloRigidScaleY": true
-      },
-      "fullFraming": {
-        "scaleMul": 1.11,
-        "focusX": 0.5,
-        "focusY": 0.50,
-        "posX": 0,
-        "posY": 4,
-        "haloOffsetX": -34,
-        "haloOffsetY": 10,
-        "haloWidth": 28,
-        "haloHeight": 28,
-        "haloRigidScaleY": true
-      },
+      "canWalk": true,
+      "walkGlb": "/models/claude-3d/walk.glb",
+      "rigGlb": "/models/claude-3d/rig.glb",
+      "targetHeight": 1.66,
       "greetings": {
         "happy": ["Claude Code 완료했어요! ✳"],
-        "explain": ["요청하신 작업 끝났어요."],
+        "explain": ["요청하신 작업 정리해 두었어요."],
         "panic": ["어머, 에러가 났어요! 💦"]
       }
     },
     {
-      "id": "claude-sd",
-      "persona": "claude",
-      "name": "클로드코드-쨩 (SD 전신/상반신 파츠 리깅 · 문학소녀)",
+      "id": "antigravity-a",
+      "persona": "antigravity",
+      "name": "안티그래비티-쨩 (아스트랄 제로-G 아이돌)",
       "kind": "sd",
       "style": "anime",
       "theme": "anime",
       "supportsFullBody": true,
-      "assetsDir": "/models/claude-sd",
+      "canWalk": false,
+      "assetsDir": "/models/antigravity-a",
       "haloUrl": null,
       "greetings": {
-        "happy": ["다 끝났어요! ✳"],
-        "explain": ["정리 완료했어요!"],
-        "panic": ["에러를 확인해주세요! 💦"]
+        "happy": ["다 끝났어요! ✨", "안티그래비티-쨩 왔어요!"],
+        "explain": ["요청하신 작업 끝났어요."],
+        "panic": ["어?! 에러가 났어요! 💦"]
+      }
+    },
+    {
+      "id": "antigravity-b",
+      "persona": "antigravity",
+      "name": "안티그래비티-쨩 (스타라이트 리서치 메이드)",
+      "kind": "sd",
+      "style": "anime",
+      "theme": "anime",
+      "supportsFullBody": true,
+      "canWalk": false,
+      "assetsDir": "/models/antigravity-b",
+      "haloUrl": null,
+      "greetings": {
+        "happy": ["연구 완료했어요! ✨", "잘 정리해 두었어요!"],
+        "explain": ["결과 보고드립니다."],
+        "panic": ["앗! 오류가 감지됐어요! 💦"]
+      }
+    },
+    {
+      "id": "codex-a",
+      "persona": "codex",
+      "name": "코덱스-쨩 (백룡 아키텍트 규수)",
+      "kind": "sd",
+      "style": "anime",
+      "theme": "anime",
+      "supportsFullBody": true,
+      "canWalk": false,
+      "assetsDir": "/models/codex-a",
+      "haloUrl": null,
+      "greetings": {
+        "happy": ["Codex 완료했어요! 🟢"],
+        "explain": ["코드 작업 끝났습니다."],
+        "panic": ["오류가 감지됐어요! 💦"]
+      }
+    },
+    {
+      "id": "codex-b",
+      "persona": "codex",
+      "name": "코덱스-쨩 (에메랄드 사이버 코더)",
+      "kind": "sd",
+      "style": "anime",
+      "theme": "anime",
+      "supportsFullBody": true,
+      "canWalk": false,
+      "assetsDir": "/models/codex-b",
+      "haloUrl": null,
+      "greetings": {
+        "happy": ["빌드 클리어! 🟢"],
+        "explain": ["구현 마쳤어요. 확인해 보세요."],
+        "panic": ["에러 발견! 바로 잡죠! 💦"]
+      }
+    },
+    {
+      "id": "claude-a",
+      "persona": "claude",
+      "name": "클로드코드-쨩 (테라코타 문학소녀)",
+      "kind": "sd",
+      "style": "anime",
+      "theme": "anime",
+      "supportsFullBody": true,
+      "canWalk": false,
+      "assetsDir": "/models/claude-a",
+      "haloUrl": null,
+      "greetings": {
+        "happy": ["Claude Code 완료했어요! ✳"],
+        "explain": ["요청하신 작업 정리해 두었어요."],
+        "panic": ["어머, 에러가 났어요! 💦"]
+      }
+    },
+    {
+      "id": "claude-b",
+      "persona": "claude",
+      "name": "클로드코드-쨩 (아틀리에 엔지니어)",
+      "kind": "sd",
+      "style": "anime",
+      "theme": "anime",
+      "supportsFullBody": true,
+      "canWalk": false,
+      "assetsDir": "/models/claude-b",
+      "haloUrl": null,
+      "greetings": {
+        "happy": ["깔끔하게 마감했어요! ✳"],
+        "explain": ["세부 작업 마쳤습니다."],
+        "panic": ["잠시만요, 오류가 있어요! 💦"]
+      }
+    },
+    {
+      "id": "hisui-tenya",
+      "persona": "hisui",
+      "name": "히스이 텐야 (2관절 · 아이 리깅)",
+      "kind": "sd",
+      "style": "anime",
+      "theme": "anime",
+      "supportsFullBody": true,
+      "canWalk": false,
+      "assetsDir": "/models/hisui-tenya",
+      "haloUrl": null,
+      "greetings": {
+        "happy": ["히스이 텐야, 왔어요! 🐉", "잘 마무리됐어요~! ✨"],
+        "explain": ["요청하신 작업 끝났어요. 확인해 보세요!"],
+        "panic": ["어라?! 에러가 났어요! 💦"]
       }
     },
     {
@@ -173,7 +182,9 @@
       "style": "anime",
       "theme": "anime",
       "supportsFullBody": false,
+      "canWalk": false,
       "model3": "/models/fubuki-live2d/Live 2D.model3.json",
+      "gripHandsUrl": "/models/fubuki-live2d/grip_hands.png",
       "framing": {
         "scaleMul": 1.15,
         "focusY": 0.34,
@@ -194,8 +205,10 @@
       "style": "anime",
       "theme": "anime",
       "supportsFullBody": false,
+      "canWalk": false,
       "model3": "/models/fubuki-live2d/Live 2D.model3.json",
       "haloUrl": "/models/fubuki-glasses-live2d/glasses_fubuki.png",
+      "gripHandsUrl": "/models/fubuki-live2d/grip_hands.png",
       "defaultParams": { "ParamHairpinVisible": 1.0 },
       "framing": {
         "scaleMul": 1.15,
@@ -220,7 +233,9 @@
       "style": "anime",
       "theme": "anime",
       "supportsFullBody": false,
+      "canWalk": false,
       "model3": "/models/fubuki-kurokami-live2d/Live 2D.model3.json",
+      "gripHandsUrl": "/models/fubuki-kurokami-live2d/grip_hands.png",
       "defaultParams": { "ParamHairpinVisible": 0.0 },
       "framing": {
         "scaleMul": 1.15,
@@ -232,116 +247,6 @@
         "happy": ["흥, 끝내놨다. 감사하라고. 🖤"],
         "explain": ["쿠로카미가 깔끔하게 마쳤다."],
         "panic": ["칫… 에러가 났잖아! ⚡"]
-      }
-    },
-    {
-      "id": "fubuki-sd",
-      "persona": "fubuki",
-      "name": "시라카미 후부키 (SD 전신/상반신 파츠 리깅)",
-      "kind": "sd",
-      "style": "anime",
-      "theme": "anime",
-      "supportsFullBody": true,
-      "assetsDir": "/models/fubuki-sd",
-      "haloUrl": null,
-      "greetings": {
-        "happy": ["콘콘~! SD 후부키 도착! 🦊"],
-        "explain": ["작업 완료했답니다~! 🌽"],
-        "panic": ["호에에?! 에러예요! 💦"]
-      }
-    },
-    {
-      "id": "fubuki-pixel",
-      "persona": "fubuki",
-      "name": "시라카미 후부키 (16비트 도트 픽셀 · 콘콘)",
-      "kind": "pixel",
-      "style": "pixel",
-      "theme": "pixel",
-      "supportsFullBody": true,
-      "spriteUrl": "/models/fubuki-pixel/normal.png",
-      "fullSpriteUrl": "/models/fubuki-pixel/full.png",
-      "greetings": {
-        "happy": ["▶ 콘콘! 클리어! ★"],
-        "explain": ["▶ 후부키 보고 완료!"],
-        "panic": ["▶ 야바이! 에러!"]
-      }
-    },
-    {
-      "id": "fubuki-gekkiga",
-      "persona": "fubuki",
-      "name": "시라카미 후부키 (정통 극화체 잉크 리깅)",
-      "kind": "gekkiga",
-      "style": "gekkiga",
-      "theme": "gekkiga",
-      "supportsFullBody": true,
-      "assetsDir": "/models/fubuki-gekkiga",
-      "greetings": {
-        "happy": ["…콘콘키츠네다."],
-        "explain": ["이 임무, 완수했다."],
-        "panic": ["바카나! 에러라고…?!"]
-      }
-    },
-    {
-      "id": "hisui-tenya",
-      "persona": "hisui",
-      "name": "히스이 텐야 (전신/상반신 2관절·아이 리깅)",
-      "kind": "sd",
-      "style": "anime",
-      "theme": "anime",
-      "supportsFullBody": true,
-      "assetsDir": "/models/hisui-tenya",
-      "haloUrl": null,
-      "greetings": {
-        "happy": ["히스이 텐야, 왔어요! 🐉", "잘 마무리됐어요~! ✨"],
-        "explain": ["요청하신 작업 끝났어요. 확인해 보세요!"],
-        "panic": ["어라?! 에러가 났어요! 💦"]
-      }
-    },
-    {
-      "id": "antigravity-pixel",
-      "persona": "antigravity",
-      "name": "안티그래비티-쨩 (도트 A · 16비트 아케이드)",
-      "kind": "pixel",
-      "style": "pixel",
-      "theme": "pixel",
-      "supportsFullBody": true,
-      "spriteUrl": "/models/antigravity-pixel/concept_a.png",
-      "fullSpriteUrl": "/models/antigravity-pixel/full_a.png",
-      "greetings": {
-        "happy": ["▶ 클리어! ★", "▶ 16비트 도트 등장! ★"],
-        "explain": ["▶ 작업 완료!"],
-        "panic": ["▶ 에러 발생!"]
-      }
-    },
-    {
-      "id": "antigravity-pixel-b",
-      "persona": "antigravity",
-      "name": "안티그래비티-쨩 (도트 B · dotpict 레트로)",
-      "kind": "pixel",
-      "style": "pixel",
-      "theme": "pixel",
-      "supportsFullBody": true,
-      "spriteUrl": "/models/antigravity-pixel/concept_b.png",
-      "fullSpriteUrl": "/models/antigravity-pixel/full_b.png",
-      "greetings": {
-        "happy": ["▶ 뾰롱! 완료! ★", "▶ 레트로 도트 등장! ★"],
-        "explain": ["▶ 작업 완료!"],
-        "panic": ["▶ 앗! 에러!"]
-      }
-    },
-    {
-      "id": "antigravity-gekkiga",
-      "persona": "antigravity",
-      "name": "안티그래비티-쨩 (정통 극화체 만화 잉크 리깅)",
-      "kind": "gekkiga",
-      "style": "gekkiga",
-      "theme": "gekkiga",
-      "supportsFullBody": true,
-      "assetsDir": "/models/antigravity-gekkiga",
-      "greetings": {
-        "happy": ["…끝났다."],
-        "explain": ["완수했다."],
-        "panic": ["나니?! 에러다!"]
       }
     }
   ]

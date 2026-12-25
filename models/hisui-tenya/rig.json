@@ -61,6 +61,14 @@
     "hagoromo": [
       338,
       350
+    ],
+    "hipL": [
+      302,
+      630
+    ],
+    "hipR": [
+      376,
+      630
     ]
   },
   "face": {
@@ -83,5 +91,7 @@
     "eyeRadius": 0.02,
     "mouthRadius": 0.018,
     "faceRadius": 0.072
-  }
+  },
+  "hasLegs": true,
+  "hasGripHands": true
 }

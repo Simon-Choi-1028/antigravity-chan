@@ -1,25 +1,42 @@
 /**
- * True Part-Split Multi-Joint SD Chibi Skeletal Rig (`SDChibiController` v2)
+ * Multi-Joint Full-Body + Walking + Ledge-Gripping Desktop Pet Rig (`SDChibiController` v3)
  *
- * Hierarchical PixiJS WebGL bone tree animating 7~8 independent separated PNG parts:
- *   root (180, 360)
- *    ├─ backHairMesh   (pendulum spring lag + directional screen-floor gravity drape)
- *    ├─ torsoSprite    (anchored dead-flush on y = 360; breathing & squash/stretch)
- *    ├─ armLBone       (shoulder-pivoted waving / gesturing / cheering / panic sleeve)
- *    ├─ neckBone       (continuous lively head tilt ±14°, nodding, cursor gaze turn)
- *    │   ├─ sideHairL  (temple-pivoted pendulum hair lock + directional gravity droop)
- *    │   ├─ sideHairR  (temple-pivoted pendulum hair lock + directional gravity droop)
- *    │   ├─ headMesh   (20x20 SimpleMesh: 2.5D parallax, eye-blink pinch, jaw lip-sync)
- *    │   └─ crownBone  (elastic spring boing on dragon horns / starburst flower / ahoge)
- *    ├─ armRBone       (shoulder-pivoted counter-sway / cheering / panic arm)
- *    └─ haloSprite     (ONLY for characters with modelSpec.haloUrl, e.g. Antigravity-chan!)
+ * Hierarchical PixiJS WebGL bone tree animating 10~18 separated PNG parts:
+ *   stageWrap
+ *    ├─ bodyClipWrap (masked by `ledgeMask` ONLY while peeking over taskbar/window/bezel!)
+ *    │   └─ root (180, 540)
+ *    │       ├─ tailBone        (optional dragon/fox tail behind legs)
+ *    │       ├─ hagoromoBone    (optional celestial ribbon behind torso)
+ *    │       ├─ backBone        (pendulum back hair)
+ *    │       ├─ legLBone        (hip-pivoted left walking leg tucked behind skirt hem!)
+ *    │       ├─ legRBone        (hip-pivoted right walking leg tucked behind skirt hem!)
+ *    │       ├─ torso           (chest + waist + opaque skirt/apron hem)
+ *    │       ├─ armRBone -> forearmRBone
+ *    │       ├─ neckBone -> (headStack [eyeWhites, irisL, irisR, headMesh, mouthClosed, mouthOpen, headBlink, headSmile], sideLBone, sideRBone, crownBone)
+ *    │       ├─ armLBone -> forearmLBone
+ *    │       └─ haloSpr         (own extracted prism halo OR optional modelSpec.haloUrl)
+ *    └─ gripHandsSpr          (OUTSIDE `bodyClipWrap` so rounded fingers hang 8~10px past `ledgeMask`!)
+ *
+ * Native 5 Desktop Pet States (ZERO CSS negative-margin clipping):
+ *   1. `taskbar_eye_peek` / `window_top_peek`  (eye-level grip-peek over taskbar / open app window top!)
+ *   2. `taskbar_bust_lean`                     (climbs from eye_peek -> waist/chest leaning on hands!)
+ *   3. `edge_peek_right` / `edge_peek_left`    (PixiJS ±90° side-bezel grip-peek!)
+ *   4. `edge_hang_top`                         (PixiJS 180° upside-down top-bezel grip-peek!)
+ *   5. `taskbar_walk` / `"none"`               (100% uncut full-body with alternating leg-stride walk!)
  */
 
 const SIZE = 360;
+const FULL_H = 540;
 const SEG = 18;
+const LEDGE_MARGIN = 10; // 10px canvas overhang so curled fingertips drape OVER the edge!
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function cubicOut(t) {
+  const k = clamp(t, 0, 1);
+  return 1 - Math.pow(1 - k, 3);
 }
 
 function gauss(u, v, cu, cv, r) {
@@ -81,18 +98,33 @@ export class SDChibiController {
   constructor() {
     this.canvas = null;
     this.app = null;
+    this.stageWrap = null;
+    this.bodyClipWrap = null;
+    this.ledgeMask = null;
     this.rigCache = new Map();
     this.activeRig = null;
     this.active = false;
-    this.viewH = SIZE;
-    this.framingMode = "bust";
+    this.viewH = FULL_H;
+    this.framingMode = "full";
 
     this.mood = "happy";
-    this.poseOverride = null; // null | "wave" | "cheer" | "curious_tilt" | "panic"
+    this.motion = "taskbar_walk";
+    this.peekMode = "none"; // "none" | "eye" | "bust" | "side_right" | "side_left" | "top"
+    this.peekSinkY = 0;
+    this.peekTargetSinkY = 0;
+    this.peekClimbT = 0;
+    this.poseOverride = null;
     this.poseIdx = 0;
     this.poseOrder = ["wave", "cheer", "curious_tilt", "panic"];
     this.anchor = "bottom";
     this.bubbleSide = "left";
+
+    this.walking = false;
+    this.walkDir = 1;
+    this.walkPhase = 0;
+    this.isDragging = false;
+    this.dragVX = 0;
+    this.smoothDragVX = 0;
 
     this.totalTime = 0;
     this.clipTime = 0;
@@ -110,7 +142,6 @@ export class SDChibiController {
     this.blinkTimer = 2.4;
     this.blinkPhase = 0;
 
-    // Secondary physics springs
     this.hairLag = { rot: 0, vrot: 0, x: 0, vx: 0, y: 0, vy: 0 };
     this.crownLag = { rot: 0, vrot: 0 };
   }
@@ -119,7 +150,7 @@ export class SDChibiController {
     this.canvas = canvasEl;
   }
 
-  _ensureApp(viewH = SIZE) {
+  _ensureApp(viewH = FULL_H) {
     const PIXI = window.PIXI;
     const targetRes = Math.min(window.devicePixelRatio || 1, 2);
     if (!this.app) {
@@ -135,9 +166,17 @@ export class SDChibiController {
       });
       this.app.ticker.maxFPS = 120;
       this.viewH = viewH;
+
+      this.stageWrap = new PIXI.Container();
+      this.bodyClipWrap = new PIXI.Container();
+      this.ledgeMask = new PIXI.Graphics();
+      this.stageWrap.addChild(this.bodyClipWrap);
+      this.stageWrap.addChild(this.ledgeMask);
+      this.app.stage.addChild(this.stageWrap);
+
       this.app.ticker.add(() => {
         if (!this.active || !this.activeRig) return;
-        const dt = Math.min((this.app.ticker.elapsedMS || 16.67) / 1000, 0.05);
+        const dt = Math.min((this.app.ticker.elapsedMS || 8.33) / 1000, 0.05);
         this._step(dt);
       });
     } else if (this.viewH !== viewH || Math.abs((this.app.renderer.resolution || 1) - targetRes) > 0.01) {
@@ -153,8 +192,8 @@ export class SDChibiController {
 
     const PIXI = window.PIXI;
     const rigMeta = await fetch(`${dir}/rig.json`).then((r) => r.json());
-    const metaW = rigMeta.width || rigMeta.size || 720;
-    const metaH = rigMeta.height || rigMeta.size || 720;
+    const metaW = rigMeta.width || 720;
+    const metaH = rigMeta.height || 1080;
     const renderW = SIZE;
     const renderH = rigMeta.fullBody ? Math.round(SIZE * (metaH / metaW)) : SIZE;
     const scale = renderW / metaW;
@@ -163,37 +202,44 @@ export class SDChibiController {
       return { x: p[0] * scale, y: p[1] * scale };
     };
 
+    const opt = (cond, url) => (cond ? loadTex(url).catch(() => null) : Promise.resolve(null));
     const [
-      tBack, tTorso, tArmL, tArmR, tForeL, tForeR, tSideL, tSideR,
-      tHead, tHeadPanic, tCrown, tHalo, tTail, tHagoromo,
-      tEyeWhites, tIrisL, tIrisR, tHeadBlink, tHeadSmile, tMouthClosed,
+      tBack, tTorso, tArmL, tArmR, tForeL, tForeR, tLegL, tLegR,
+      tSideL, tSideR, tHead, tHeadPanic, tCrown, tHalo, tOwnHalo,
+      tTail, tHagoromo, tEyeWhites, tIrisL, tIrisR, tHeadBlink,
+      tHeadSmile, tMouthClosed, tMouthOpen, tGripHands,
     ] = await Promise.all([
       loadTex(`${dir}/parts/back_hair.png`),
       loadTex(`${dir}/parts/torso.png`),
       loadTex(`${dir}/parts/arm_l.png`),
       loadTex(`${dir}/parts/arm_r.png`),
-      rigMeta.hasForearms ? loadTex(`${dir}/parts/forearm_l.png`).catch(() => null) : Promise.resolve(null),
-      rigMeta.hasForearms ? loadTex(`${dir}/parts/forearm_r.png`).catch(() => null) : Promise.resolve(null),
+      opt(rigMeta.hasForearms, `${dir}/parts/forearm_l.png`),
+      opt(rigMeta.hasForearms, `${dir}/parts/forearm_r.png`),
+      opt(rigMeta.hasLegs, `${dir}/parts/leg_l.png`),
+      opt(rigMeta.hasLegs, `${dir}/parts/leg_r.png`),
       loadTex(`${dir}/parts/side_hair_l.png`),
       loadTex(`${dir}/parts/side_hair_r.png`),
       loadTex(`${dir}/parts/head_face.png`),
       loadTex(`${dir}/parts/head_panic.png`),
       loadTex(`${dir}/parts/crown_acc.png`),
-      haloUrl ? loadTex(haloUrl).catch(() => null) : Promise.resolve(null),
-      rigMeta.hasTail ? loadTex(`${dir}/parts/tail.png`).catch(() => null) : Promise.resolve(null),
-      rigMeta.hasHagoromo ? loadTex(`${dir}/parts/hagoromo.png`).catch(() => null) : Promise.resolve(null),
-      rigMeta.hasLayeredEyes ? loadTex(`${dir}/parts/eye_whites.png`).catch(() => null) : Promise.resolve(null),
-      rigMeta.hasLayeredEyes ? loadTex(`${dir}/parts/iris_l.png`).catch(() => null) : Promise.resolve(null),
-      rigMeta.hasLayeredEyes ? loadTex(`${dir}/parts/iris_r.png`).catch(() => null) : Promise.resolve(null),
-      rigMeta.hasLayeredEyes ? loadTex(`${dir}/parts/head_blink.png`).catch(() => null) : Promise.resolve(null),
-      rigMeta.hasLayeredEyes ? loadTex(`${dir}/parts/head_smile.png`).catch(() => null) : Promise.resolve(null),
-      rigMeta.hasLayeredEyes ? loadTex(`${dir}/parts/mouth_closed.png`).catch(() => null) : Promise.resolve(null),
+      opt(Boolean(haloUrl), haloUrl),
+      opt(rigMeta.hasOwnHalo, `${dir}/parts/halo_own.png`),
+      opt(rigMeta.hasTail, `${dir}/parts/tail.png`),
+      opt(rigMeta.hasHagoromo, `${dir}/parts/hagoromo.png`),
+      opt(rigMeta.hasLayeredEyes, `${dir}/parts/eye_whites.png`),
+      opt(rigMeta.hasLayeredEyes, `${dir}/parts/iris_l.png`),
+      opt(rigMeta.hasLayeredEyes, `${dir}/parts/iris_r.png`),
+      opt(rigMeta.hasLayeredEyes, `${dir}/parts/head_blink.png`),
+      opt(rigMeta.hasLayeredEyes, `${dir}/parts/head_smile.png`),
+      opt(rigMeta.hasLayeredEyes, `${dir}/parts/mouth_closed.png`),
+      opt(rigMeta.hasMouthOpen, `${dir}/parts/mouth_open.png`),
+      opt(rigMeta.hasGripHands, `${dir}/parts/grip_hands.png`),
     ]);
 
     const root = new PIXI.Container();
-    root.position.set(renderW / 2, renderH); // Local y=0 is ALWAYS the feet/waist bottom line!
+    root.position.set(renderW / 2, renderH);
 
-    // 0a. Optional dragon tail (behind hagoromo & torso!)
+    // 0a. Optional tail (behind legs & torso!)
     let tailBone = null;
     if (tTail) {
       const tailP = pv("tail", metaW * 0.52, metaH * 0.56);
@@ -206,7 +252,7 @@ export class SDChibiController {
       root.addChild(tailBone);
     }
 
-    // 0b. Optional floating celestial hagoromo ribbon (behind torso & arms!)
+    // 0b. Optional celestial hagoromo ribbon
     let hagoromoBone = null;
     let hagoromoBaseY = 0;
     if (tHagoromo) {
@@ -221,24 +267,49 @@ export class SDChibiController {
       root.addChild(hagoromoBone);
     }
 
-    // 1. Back hair (behind torso & neck)
+    // 1. Back hair
+    const neckP = pv("neck", metaW * 0.5, metaH * 0.25);
     const backHair = new PIXI.Sprite(tBack);
     backHair.width = renderW; backHair.height = renderH;
-    const neckP = pv("neck", metaW * 0.5, metaH * 0.72);
     const backBone = new PIXI.Container();
     backBone.position.set(neckP.x - renderW / 2, neckP.y - renderH);
     backHair.position.set(-neckP.x, -neckP.y);
     backBone.addChild(backHair);
     root.addChild(backBone);
 
-    // 2. Torso (fixed waist/feet at y = 0 in root coords!)
+    // 1b. Walking LEGS (hip-pivoted behind opaque skirt/apron hem!)
+    let legLBone = null, legRBone = null;
+    let hipLBaseY = 0, hipRBaseY = 0;
+    if (tLegL && tLegR) {
+      const hipLP = pv("hipL", metaW * 0.44, metaH * 0.56);
+      legLBone = new PIXI.Container();
+      hipLBaseY = hipLP.y - renderH;
+      legLBone.position.set(hipLP.x - renderW / 2, hipLBaseY);
+      const legLSpr = new PIXI.Sprite(tLegL);
+      legLSpr.width = renderW; legLSpr.height = renderH;
+      legLSpr.position.set(-hipLP.x, -hipLP.y);
+      legLBone.addChild(legLSpr);
+      root.addChild(legLBone);
+
+      const hipRP = pv("hipR", metaW * 0.56, metaH * 0.56);
+      legRBone = new PIXI.Container();
+      hipRBaseY = hipRP.y - renderH;
+      legRBone.position.set(hipRP.x - renderW / 2, hipRBaseY);
+      const legRSpr = new PIXI.Sprite(tLegR);
+      legRSpr.width = renderW; legRSpr.height = renderH;
+      legRSpr.position.set(-hipRP.x, -hipRP.y);
+      legRBone.addChild(legRSpr);
+      root.addChild(legRBone);
+    }
+
+    // 2. Torso + opaque skirt/apron hem
     const torso = new PIXI.Sprite(tTorso);
     torso.width = renderW; torso.height = renderH;
     torso.position.set(-renderW / 2, -renderH);
     root.addChild(torso);
 
-    // 3. Separated Arm R (upper arm -> optional elbow forearm+hand)
-    const shR = pv("shoulderR", metaW * 0.68, metaH * 0.81);
+    // 3. Arm R (2-joint)
+    const shR = pv("shoulderR", metaW * 0.60, metaH * 0.28);
     const armRBone = new PIXI.Container();
     armRBone.position.set(shR.x - renderW / 2, shR.y - renderH);
     const armR = new PIXI.Sprite(tArmR);
@@ -247,7 +318,7 @@ export class SDChibiController {
     armRBone.addChild(armR);
     let forearmRBone = null;
     if (tForeR) {
-      const elR = pv("elbowR", metaW * 0.72, metaH * 0.42);
+      const elR = pv("elbowR", metaW * 0.65, metaH * 0.38);
       forearmRBone = new PIXI.Container();
       forearmRBone.position.set(elR.x - shR.x, elR.y - shR.y);
       const foreR = new PIXI.Sprite(tForeR);
@@ -258,11 +329,11 @@ export class SDChibiController {
     }
     root.addChild(armRBone);
 
-    // 4. Hierarchical Neck/Head Bone -> sideHairL (braid), sideHairR, layered face stack, crownBone (horns)
+    // 4. Neck/Head stack
     const neckBone = new PIXI.Container();
     neckBone.position.set(neckP.x - renderW / 2, neckP.y - renderH);
 
-    const tL = pv("templeL", metaW * 0.27, metaH * 0.45);
+    const tL = pv("templeL", metaW * 0.39, metaH * 0.17);
     const sideLBone = new PIXI.Container();
     sideLBone.position.set(tL.x - neckP.x, tL.y - neckP.y);
     const sideL = new PIXI.Sprite(tSideL);
@@ -270,7 +341,7 @@ export class SDChibiController {
     sideL.position.set(-tL.x, -tL.y);
     sideLBone.addChild(sideL);
 
-    const tR = pv("templeR", metaW * 0.73, metaH * 0.45);
+    const tR = pv("templeR", metaW * 0.61, metaH * 0.17);
     const sideRBone = new PIXI.Container();
     sideRBone.position.set(tR.x - neckP.x, tR.y - neckP.y);
     const sideR = new PIXI.Sprite(tSideR);
@@ -284,7 +355,8 @@ export class SDChibiController {
     const headMesh = makeGridMesh(tHead, renderW, renderH, SEG, subBox);
     headMesh.position.set(-neckP.x, -neckP.y);
 
-    let eyeWhitesSpr = null, irisLSpr = null, irisRSpr = null, headBlinkSpr = null, headSmileSpr = null, mouthClosedSpr = null;
+    let eyeWhitesSpr = null, irisLSpr = null, irisRSpr = null;
+    let headBlinkSpr = null, headSmileSpr = null, mouthClosedSpr = null, mouthOpenSpr = null;
     const headStack = new PIXI.Container();
     if (rigMeta.hasLayeredEyes && tEyeWhites && tIrisL && tIrisR) {
       eyeWhitesSpr = new PIXI.Sprite(tEyeWhites);
@@ -307,6 +379,14 @@ export class SDChibiController {
         mouthClosedSpr.position.set(-neckP.x, -neckP.y);
         headStack.addChild(mouthClosedSpr);
       }
+      if (tMouthOpen) {
+        mouthOpenSpr = new PIXI.Sprite(tMouthOpen);
+        mouthOpenSpr.width = renderW; mouthOpenSpr.height = renderH;
+        mouthOpenSpr.position.set(-neckP.x, -neckP.y);
+        mouthOpenSpr.alpha = 0;
+        mouthOpenSpr.visible = false;
+        headStack.addChild(mouthOpenSpr);
+      }
       if (tHeadBlink) {
         headBlinkSpr = new PIXI.Sprite(tHeadBlink);
         headBlinkSpr.width = renderW; headBlinkSpr.height = renderH;
@@ -325,7 +405,7 @@ export class SDChibiController {
       headStack.addChild(headMesh);
     }
 
-    const crP = pv("crown", metaW * 0.50, metaH * 0.27);
+    const crP = pv("crown", metaW * 0.50, metaH * 0.12);
     const crownBone = new PIXI.Container();
     crownBone.position.set(crP.x - neckP.x, crP.y - neckP.y);
     const crownSpr = new PIXI.Sprite(tCrown);
@@ -336,8 +416,8 @@ export class SDChibiController {
     neckBone.addChild(headStack, sideLBone, sideRBone, crownBone);
     root.addChild(neckBone);
 
-    // 5. Separated Arm L (upper arm -> optional elbow forearm+hand, primary waving arm!)
-    const shL = pv("shoulderL", metaW * 0.32, metaH * 0.81);
+    // 5. Arm L (2-joint)
+    const shL = pv("shoulderL", metaW * 0.40, metaH * 0.28);
     const armLBone = new PIXI.Container();
     armLBone.position.set(shL.x - renderW / 2, shL.y - renderH);
     const armL = new PIXI.Sprite(tArmL);
@@ -346,7 +426,7 @@ export class SDChibiController {
     armLBone.addChild(armL);
     let forearmLBone = null;
     if (tForeL) {
-      const elL = pv("elbowL", metaW * 0.28, metaH * 0.42);
+      const elL = pv("elbowL", metaW * 0.35, metaH * 0.38);
       forearmLBone = new PIXI.Container();
       forearmLBone.position.set(elL.x - shL.x, elL.y - shL.y);
       const foreL = new PIXI.Sprite(tForeL);
@@ -357,24 +437,43 @@ export class SDChibiController {
     }
     root.addChild(armLBone);
 
-    // 6. Optional floating halo (ONLY when modelSpec.haloUrl is provided!)
+    // 6. Floating Halo (own extracted prism halo preferred!)
     let haloSpr = null;
-    if (tHalo) {
+    let haloIsOwn = false;
+    if (tOwnHalo) {
+      haloSpr = new PIXI.Sprite(tOwnHalo);
+      haloSpr.width = renderW; haloSpr.height = renderH;
+      haloSpr.position.set(-renderW / 2, -renderH);
+      haloIsOwn = true;
+      root.addChild(haloSpr);
+    } else if (tHalo) {
       haloSpr = new PIXI.Sprite(tHalo);
       haloSpr.anchor.set(0.5, 0.5);
-      haloSpr.width = 148;
-      haloSpr.height = 36;
+      haloSpr.width = 148; haloSpr.height = 36;
       haloSpr.position.set(0, -renderH + 44);
       root.addChild(haloSpr);
     }
 
+    // 7. Ledge-gripping hands sprite ("손만" — studio-painted cute curled fingers, mounted OUTSIDE `bodyClipWrap`!)
+    let gripHandsSpr = null;
+    if (tGripHands) {
+      gripHandsSpr = new PIXI.Sprite(tGripHands);
+      gripHandsSpr.anchor.set(0.5, 68 / 110);
+      gripHandsSpr.visible = false;
+      gripHandsSpr.alpha = 1.0;
+    }
+
+    const eyeY360 = (rigMeta.face?.eyeL?.[1] ?? 0.17) * renderH;
+
     const bundle = {
       root, tailBone, hagoromoBone, hagoromoBaseY,
-      backBone, torso, armLBone, armRBone, forearmLBone, forearmRBone, neckBone,
+      backBone, legLBone, legRBone, hipLBaseY, hipRBaseY,
+      torso, armLBone, armRBone, forearmLBone, forearmRBone, neckBone,
       sideLBone, sideRBone, headMesh, headStack,
-      eyeWhitesSpr, irisLSpr, irisRSpr, headBlinkSpr, headSmileSpr, mouthClosedSpr,
-      crownBone, haloSpr,
-      tHead, tHeadPanic, rigMeta, renderW, renderH, scale,
+      eyeWhitesSpr, irisLSpr, irisRSpr, headBlinkSpr, headSmileSpr,
+      mouthClosedSpr, mouthOpenSpr, crownBone, haloSpr, haloIsOwn,
+      gripHandsSpr,
+      tHead, tHeadPanic, rigMeta, renderW, renderH, scale, eyeY360,
       neckBaseX: -neckP.x,
       neckBaseY: neckP.y - renderH,
       neckPx: neckP.x,
@@ -386,65 +485,240 @@ export class SDChibiController {
     return bundle;
   }
 
+  _peekModeForMotion(motion) {
+    if (motion === "taskbar_eye_peek" || motion === "window_top_peek") return "eye";
+    if (motion === "taskbar_bust_lean") return "bust";
+    if (motion === "edge_peek_right") return "side_right";
+    if (motion === "edge_peek_left") return "side_left";
+    if (motion === "edge_hang_top") return "top";
+    return "none";
+  }
+
+  _targetSinkForPeekMode(mode, rig) {
+    const eyeY = rig.eyeY360 || 90;
+    const ledgeY = FULL_H - LEDGE_MARGIN; // 530
+    if (mode === "eye" || mode === "top") {
+      // Lower eye/cheek line sits cleanly on the ledge border with crisp face clearance!
+      return clamp(ledgeY - (eyeY + 28), 335, 442);
+    }
+    if (mode === "side_right" || mode === "side_left") {
+      // Side bezel peeks expose ~10px more face so both eyes clear the bezel!
+      return clamp(ledgeY - (eyeY + 32), 330, 440);
+    }
+    if (mode === "bust") {
+      // Chest/waist leans above the ledge border with real 2-joint arms visible & waving!
+      return clamp(ledgeY - (eyeY + 132), 230, 330);
+    }
+    return 0;
+  }
+
+  _applyStageClipAndTransform() {
+    const r = this.activeRig;
+    if (!r || !this.bodyClipWrap || !this.ledgeMask) return;
+    const b = this.bodyClipWrap;
+    const g = this.ledgeMask;
+    g.clear();
+
+    const mode = this.peekMode;
+    if (mode === "none") {
+      b.mask = null;
+      b.pivot.set(0, 0);
+      b.position.set(0, 0);
+      b.rotation = 0;
+      if (r.gripHandsSpr) r.gripHandsSpr.visible = false;
+      r.armLBone.visible = true;
+      r.armRBone.visible = true;
+      return;
+    }
+
+    const ledgeY = FULL_H - LEDGE_MARGIN; // 530
+    g.beginFill(0xffffff, 1);
+    if (mode === "side_right") {
+      const ledgeX = SIZE - LEDGE_MARGIN; // 350
+      b.pivot.set(SIZE / 2, ledgeY);
+      b.position.set(ledgeX, FULL_H / 2);
+      b.rotation = -Math.PI / 2;
+      g.drawRect(0, 0, ledgeX, FULL_H);
+      r.armLBone.visible = false;
+      r.armRBone.visible = false;
+      if (r.gripHandsSpr) {
+        r.gripHandsSpr.visible = true;
+        r.gripHandsSpr.alpha = 1.0;
+        r.gripHandsSpr.position.set(ledgeX, FULL_H / 2);
+        r.gripHandsSpr.rotation = -Math.PI / 2;
+        r.gripHandsSpr.scale.set(0.95);
+      }
+    } else if (mode === "side_left") {
+      const ledgeX = LEDGE_MARGIN; // 10
+      b.pivot.set(SIZE / 2, ledgeY);
+      b.position.set(ledgeX, FULL_H / 2);
+      b.rotation = Math.PI / 2;
+      g.drawRect(ledgeX, 0, SIZE - ledgeX, FULL_H);
+      r.armLBone.visible = false;
+      r.armRBone.visible = false;
+      if (r.gripHandsSpr) {
+        r.gripHandsSpr.visible = true;
+        r.gripHandsSpr.alpha = 1.0;
+        r.gripHandsSpr.position.set(ledgeX, FULL_H / 2);
+        r.gripHandsSpr.rotation = Math.PI / 2;
+        r.gripHandsSpr.scale.set(0.95);
+      }
+    } else if (mode === "top") {
+      b.pivot.set(SIZE / 2, ledgeY);
+      b.position.set(SIZE / 2, LEDGE_MARGIN);
+      b.rotation = Math.PI;
+      g.drawRect(0, LEDGE_MARGIN, SIZE, FULL_H - LEDGE_MARGIN);
+      r.armLBone.visible = false;
+      r.armRBone.visible = false;
+      if (r.gripHandsSpr) {
+        r.gripHandsSpr.visible = true;
+        r.gripHandsSpr.alpha = 1.0;
+        r.gripHandsSpr.position.set(SIZE / 2, LEDGE_MARGIN);
+        r.gripHandsSpr.rotation = Math.PI;
+        r.gripHandsSpr.scale.set(0.95);
+      }
+    } else {
+      // "eye" shows hands-only over edge; "bust" hoists up to real 2-joint arms (ZERO floating hands!)
+      b.pivot.set(0, 0);
+      b.position.set(0, 0);
+      b.rotation = 0;
+      g.drawRect(0, 0, SIZE, ledgeY);
+      const isBust = mode === "bust";
+      const showGripNow = !isBust || this.peekClimbT < 0.32;
+      r.armLBone.visible = isBust && !showGripNow;
+      r.armRBone.visible = isBust && !showGripNow;
+      if (r.gripHandsSpr) {
+        r.gripHandsSpr.visible = showGripNow;
+        r.gripHandsSpr.alpha = showGripNow ? 1.0 : 0.0;
+        r.gripHandsSpr.position.set(SIZE / 2, ledgeY);
+        r.gripHandsSpr.rotation = 0;
+        r.gripHandsSpr.scale.set(0.96);
+      }
+    }
+    g.endFill();
+    b.mask = g;
+  }
+
+  getHeadGlobalOffsetToFull() {
+    const r = this.activeRig;
+    if (!r || this.peekMode === "none") return { dx: 0, dy: 0 };
+    const localHeadX = SIZE / 2;
+    const localHeadY = r.eyeY360 + this.peekSinkY;
+    const curPt = this.bodyClipWrap.toGlobal({ x: localHeadX, y: localHeadY });
+    const fullHeadY = r.eyeY360;
+    return {
+      dx: Math.round(curPt.x - localHeadX),
+      dy: Math.round(curPt.y - fullHeadY),
+    };
+  }
+
+  releasePeekToFullBody() {
+    const off = this.getHeadGlobalOffsetToFull();
+    if (this.peekMode === "none") return { dx: 0, dy: 0, wasPeeking: false };
+    this.peekMode = "none";
+    this.motion = "taskbar_walk";
+    this.peekSinkY = 0;
+    this.peekTargetSinkY = 0;
+    this.anchor = "bottom";
+    this._applyStageClipAndTransform();
+    if (this.activeRig) {
+      this.activeRig.root.position.y = this.activeRig.rootBaseY;
+      this.activeRig.legLBone && (this.activeRig.legLBone.rotation = 0);
+      this.activeRig.legRBone && (this.activeRig.legRBone.rotation = 0);
+    }
+    return { dx: off.dx, dy: off.dy, wasPeeking: true };
+  }
+
+  setWalkState(walking, dir = 1) {
+    // 2D rigs NEVER crab-walk; walking is strictly limited to cartoon-rendered 3D models!
+    this.walking = false;
+    if (dir !== 0) this.walkDir = dir > 0 ? 1 : -1;
+  }
+
+  setDragState(dragging, vx = 0) {
+    this.isDragging = Boolean(dragging);
+    this.dragVX = clamp(vx || 0, -60, 60);
+  }
+
   async preload(modelSpec) {
-    this._ensureApp(this.active ? this.viewH : SIZE);
+    this._ensureApp(this.active ? this.viewH : FULL_H);
     const rig = await this._loadRig(
-      modelSpec.assetsDir || "/models/antigravity-sd",
+      modelSpec.assetsDir || "/models/hisui-tenya",
       modelSpec.haloUrl || null
     );
     if (!this.active) {
       const prevAlpha = rig.root.alpha;
       rig.root.alpha = 0;
-      rig.root.position.set(SIZE / 2, this.viewH);
+      rig.root.position.set(SIZE / 2, rig.renderH);
       rig.root.scale.set(1);
-      if (!rig.root.parent) this.app.stage.addChild(rig.root);
+      if (!rig.root.parent) this.bodyClipWrap.addChild(rig.root);
       try { this.app.renderer.render(this.app.stage); } catch {}
       rig.root.alpha = prevAlpha;
-      this.app.stage.removeChild(rig.root);
+      this.bodyClipWrap.removeChild(rig.root);
       this.app.ticker.stop();
     }
   }
 
-  async loadAndPlay(modelSpec, mood, motion, bubbleSide, anchor = "bottom", framingMode = "bust") {
+  async loadAndPlay(modelSpec, mood, motion, bubbleSide, anchor = "bottom", framingMode = "full") {
     const rig = await this._loadRig(
-      modelSpec.assetsDir || "/models/antigravity-sd",
+      modelSpec.assetsDir || "/models/hisui-tenya",
       modelSpec.haloUrl || null
     );
     const useFull = (framingMode === "full" && Boolean(rig.rigMeta.fullBody));
-    const viewH = useFull ? 540 : SIZE;
+    const viewH = useFull ? FULL_H : SIZE;
     this.framingMode = useFull ? "full" : "bust";
     this._ensureApp(viewH);
 
-    if (rig.rigMeta.fullBody) {
-      if (useFull) {
-        // Anchor shoe soles dead-flush on y = viewH (taskbar top edge: 0px float, upward-only bounce!)
-        // Optional per-rig fullScale leaves side margin for waving 2-joint arms while keeping soles at y=539!
-        rig.baseScale = rig.rigMeta.fullScale || 1.0;
-        rig.rootBaseY = viewH;
-      } else {
-        const bz = rig.rigMeta.bustZoom || 1.68;
-        const bfy = rig.rigMeta.bustFocusY ?? 0.44;
-        rig.baseScale = bz;
-        rig.rootBaseY = Math.round(SIZE + (rig.renderH * (1 - bfy)) * bz);
+    // Swap active rig inside bodyClipWrap & gripHandsSpr outside mask
+    if (this.activeRig && this.activeRig !== rig) {
+      this.bodyClipWrap.removeChild(this.activeRig.root);
+      if (this.activeRig.gripHandsSpr && this.activeRig.gripHandsSpr.parent) {
+        this.stageWrap.removeChild(this.activeRig.gripHandsSpr);
       }
+    }
+    this.activeRig = rig;
+    if (!rig.root.parent) this.bodyClipWrap.addChild(rig.root);
+    if (rig.gripHandsSpr && !rig.gripHandsSpr.parent) {
+      this.stageWrap.addChild(rig.gripHandsSpr);
+    }
+
+    if (rig.rigMeta.fullBody) {
+      rig.baseScale = useFull ? (rig.rigMeta.fullScale || 1.0) : (rig.rigMeta.bustZoom || 1.68);
+      rig.rootBaseY = useFull
+        ? viewH
+        : Math.round(SIZE + (rig.renderH * (1 - (rig.rigMeta.bustFocusY ?? 0.44))) * rig.baseScale);
     } else {
       rig.baseScale = 1.0;
       rig.rootBaseY = viewH;
     }
 
-    if (this.activeRig && this.activeRig !== rig) {
-      this.app.stage.removeChild(this.activeRig.root);
-    }
-    this.activeRig = rig;
-    if (!rig.root.parent) this.app.stage.addChild(rig.root);
-    rig.root.position.set(SIZE / 2, rig.rootBaseY);
-
     this.mood = mood || "happy";
+    this.motion = motion === "taskbar_walk" ? "taskbar_eye_peek" : (motion || "taskbar_eye_peek");
     this.bubbleSide = bubbleSide || "left";
     this.anchor = anchor || "bottom";
     this.poseOverride = null;
+    this.walking = false; // 2D never walks!
+    this.isDragging = false;
+    this.dragVX = 0;
+
+    // Configure native WebGL peek mode & ledge-gripping hands!
+    this.peekMode = useFull ? this._peekModeForMotion(this.motion) : "none";
+    this.peekClimbT = 0;
+    if (this.peekMode === "bust") {
+      this.peekSinkY = this._targetSinkForPeekMode("eye", rig);
+      this.peekTargetSinkY = this._targetSinkForPeekMode("bust", rig);
+    } else if (this.peekMode !== "none") {
+      this.peekSinkY = this._targetSinkForPeekMode(this.peekMode, rig);
+      this.peekTargetSinkY = this.peekSinkY;
+    } else {
+      this.peekSinkY = 0;
+      this.peekTargetSinkY = 0;
+    }
+
+    this._applyStageClipAndTransform();
+    rig.root.position.set(SIZE / 2, rig.rootBaseY + this.peekSinkY);
     this.clipTime = 0;
-    this.bounceImpulse = 1.0;
+    this.bounceImpulse = this.peekMode === "none" ? 0.85 : 0;
     this.talkPhase = 0;
     this.hairLag = { rot: 0, vrot: 0, x: 0, vx: 0, y: 0, vy: 0 };
     this.crownLag = { rot: 0, vrot: 0 };
@@ -453,6 +727,8 @@ export class SDChibiController {
     this.app.ticker.start();
     this._step(0.016);
     this.app.renderer.render(this.app.stage);
+    window.__PEEK_OFFSET__ = this.getHeadGlobalOffsetToFull();
+    window.__CURRENT_PEEK_MODE__ = this.peekMode;
   }
 
   setTalking(v) {
@@ -465,21 +741,37 @@ export class SDChibiController {
   }
 
   setPointer(nx, ny) {
-    this.ptrX = clamp(nx, -1, 1);
-    this.ptrY = clamp(ny, -1, 1);
+    this.ptrX = clamp(nx, -1.2, 1.2);
+    this.ptrY = clamp(ny, -1.2, 1.2);
   }
 
   cyclePose() {
+    // Clicking a peeking character smoothly climbs out step by step!
+    if (this.peekMode === "eye") {
+      this.peekMode = "bust";
+      this.peekTargetSinkY = this._targetSinkForPeekMode("bust", this.activeRig);
+      this.peekClimbT = 0.35;
+      this._applyStageClipAndTransform();
+      window.__CURRENT_PEEK_MODE__ = this.peekMode;
+      return "bust_lean";
+    }
+    if (this.peekMode !== "none") {
+      this.releasePeekToFullBody();
+      window.__CURRENT_PEEK_MODE__ = "none";
+      return "full_body";
+    }
     this.poseIdx = (this.poseIdx + 1) % this.poseOrder.length;
     this.poseOverride = this.poseOrder[this.poseIdx];
     this.clipTime = 0;
-    this.bounceImpulse = 1.0;
+    this.bounceImpulse = 0.9;
     return this.poseOverride;
   }
 
   stop() {
     this.active = false;
     this.talking = false;
+    this.walking = false;
+    this.isDragging = false;
     if (this.app) this.app.ticker.stop();
   }
 
@@ -491,157 +783,212 @@ export class SDChibiController {
     this.bounceImpulse = Math.max(0, this.bounceImpulse - dt * 2.1);
     const t = this.totalTime;
 
-    this.smoothPX += (this.ptrX - this.smoothPX) * Math.min(1, dt * 18);
-    this.smoothPY += (this.ptrY - this.smoothPY) * Math.min(1, dt * 18);
+    this.smoothPX += (this.ptrX - this.smoothPX) * Math.min(1, dt * 16);
+    this.smoothPY += (this.ptrY - this.smoothPY) * Math.min(1, dt * 16);
+    this.smoothDragVX += (this.dragVX - this.smoothDragVX) * Math.min(1, dt * 12);
+
+    // Smooth climb-up choreography for `taskbar_bust_lean`:
+    //   0.00..0.32s: eye peek with hands-only gripping edge
+    //   0.32..0.76s: fade gripHandsSpr away cleanly & reveal real 2-joint waving arms (ZERO 4-arm overlap!)
+    if (this.peekMode === "bust") {
+      this.peekClimbT += dt;
+      if (this.peekClimbT > 0.32) {
+        const k = cubicOut((this.peekClimbT - 0.32) / 0.44);
+        const startY = this._targetSinkForPeekMode("eye", r);
+        this.peekSinkY = startY + (this.peekTargetSinkY - startY) * k;
+        const gripAlpha = clamp(1.0 - (this.peekClimbT - 0.32) / 0.16, 0, 1);
+        if (r.gripHandsSpr) {
+          r.gripHandsSpr.alpha = gripAlpha;
+          r.gripHandsSpr.visible = gripAlpha > 0.01;
+        }
+        r.armLBone.visible = true;
+        r.armRBone.visible = true;
+      } else {
+        if (r.gripHandsSpr) {
+          r.gripHandsSpr.alpha = 1.0;
+          r.gripHandsSpr.visible = true;
+        }
+        r.armLBone.visible = false;
+        r.armRBone.visible = false;
+      }
+    } else {
+      this.peekSinkY += (this.peekTargetSinkY - this.peekSinkY) * Math.min(1, dt * 10);
+    }
 
     const pose = this.poseOverride || (this.mood === "panic" ? "panic" : "wave");
     const isPanic = pose === "panic";
-
-    // Swap normal vs panic separated head texture cleanly!
     r.headMesh.texture = isPanic ? r.tHeadPanic : r.tHead;
 
     const pet = this.petLevel || 0;
-    // 1. Torso squash-stretch & lively bounce (anchored dead-flush on rootBaseY!)
     const bs = r.baseScale || 1.0;
     const isFullRig = Boolean(r.rigMeta.fullBody);
     const amp = isFullRig ? 0.45 : 1.0;
-    const squash = this.bounceImpulse > 0 ? Math.sin(this.clipTime * 15.0) * this.bounceImpulse * 0.05 * amp : 0;
-    const talkHop = this.talking ? Math.abs(Math.sin(t * 10.0)) * 0.024 * amp : 0;
+    const isWalkingNow = false; // 2D walking disabled — only 3D models walk!
+
+    // 1. Walk stride phase + root breathing / upward-only hop
+    let walkBounce = 0;
+    let sWalk = 0;
+    if (isWalkingNow) {
+      this.walkPhase += dt * 7.2;
+      sWalk = Math.sin(this.walkPhase);
+      walkBounce = -Math.abs(sWalk) * 3.8;
+    } else {
+      this.walkPhase *= Math.exp(-6.0 * dt);
+    }
+
+    const squash = this.bounceImpulse > 0 ? Math.sin(this.clipTime * 15.0) * this.bounceImpulse * 0.045 * amp : 0;
+    const talkHop = this.talking && this.peekMode === "none" ? Math.abs(Math.sin(t * 10.0)) * 0.018 * amp : 0;
     const petPurr = pet > 0.02 ? Math.sin(t * 2.8) * 0.012 * pet * amp : 0;
-    const breathS = Math.sin(t * 2.6) * 0.015 * amp;
-    const scaleY = isFullRig && this.framingMode === "full"
-      ? Math.max(1.0, 1.0 + squash + breathS + talkHop - petPurr * 0.35)
+    const breathS = Math.sin(t * 2.6) * 0.012 * amp;
+    const scaleY = isFullRig && this.framingMode === "full" && this.peekMode === "none"
+      ? Math.max(1.0, 1.0 + squash + breathS + talkHop - petPurr * 0.3)
       : (1.0 + squash + breathS + talkHop - petPurr);
     r.root.scale.set(
-      bs * (1.0 - (scaleY - 1.0) * 0.45),
+      bs * (1.0 - (scaleY - 1.0) * 0.40),
       bs * scaleY
     );
-    r.root.position.y = r.rootBaseY;
+    r.root.position.y = r.rootBaseY + this.peekSinkY + walkBounce;
+    r.root.position.x = SIZE / 2 + (isPanic && this.peekMode === "none" ? Math.sin(t * 32.0) * 2.0 : 0);
 
-    // 2. Neck/Head rotation & bobbing (smooth cozy sway during petting!)
-    let targetHeadRot = Math.sin(t * 2.4) * (isFullRig ? 0.055 : 0.09) + this.smoothPX * (isFullRig ? 0.09 : 0.14);
-    let targetNeckY = r.neckBaseY + Math.sin(t * 3.1 - 0.3) * (isFullRig ? 1.8 : 3.5);
+    // Subtle body lean when walking or being dragged
+    const targetRootRot = this.isDragging
+      ? clamp(-this.smoothDragVX * 0.008, -0.22, 0.22)
+      : (isWalkingNow ? this.walkDir * 0.028 : 0);
+    r.root.rotation += (targetRootRot - r.root.rotation) * Math.min(1, dt * 10);
+
+    // Update live grip hands micro breathing sway
+    if (r.gripHandsSpr && r.gripHandsSpr.visible) {
+      const baseX = this.peekMode === "side_right" ? SIZE - LEDGE_MARGIN : (this.peekMode === "side_left" ? LEDGE_MARGIN : SIZE / 2);
+      const baseY = (this.peekMode === "side_right" || this.peekMode === "side_left") ? FULL_H / 2 : (this.peekMode === "top" ? LEDGE_MARGIN : FULL_H - LEDGE_MARGIN);
+      if (this.peekMode === "side_right" || this.peekMode === "side_left") {
+        r.gripHandsSpr.position.set(baseX, baseY + Math.sin(t * 2.6) * 1.2);
+      } else {
+        r.gripHandsSpr.position.set(baseX, baseY + Math.sin(t * 2.6) * 0.8);
+      }
+    }
+
+    // 2. Walking LEGS (`legLBone`, `legRBone`) behind opaque skirt/apron hem!
+    if (r.legLBone && r.legRBone) {
+      if (isWalkingNow) {
+        r.legLBone.rotation = sWalk * 0.20;
+        r.legRBone.rotation = -sWalk * 0.20;
+        r.legLBone.position.y = r.hipLBaseY - Math.max(0, Math.cos(this.walkPhase)) * 4.5;
+        r.legRBone.position.y = r.hipRBaseY - Math.max(0, -Math.cos(this.walkPhase)) * 4.5;
+      } else if (this.isDragging) {
+        const dangle = clamp(-this.smoothDragVX * 0.014, -0.28, 0.28);
+        r.legLBone.rotation += (dangle + Math.sin(t * 4.5) * 0.05 - r.legLBone.rotation) * Math.min(1, dt * 10);
+        r.legRBone.rotation += (dangle - Math.sin(t * 4.5) * 0.05 - r.legRBone.rotation) * Math.min(1, dt * 10);
+        r.legLBone.position.y = r.hipLBaseY;
+        r.legRBone.position.y = r.hipRBaseY;
+      } else {
+        r.legLBone.rotation *= Math.exp(-9.0 * dt);
+        r.legRBone.rotation *= Math.exp(-9.0 * dt);
+        r.legLBone.position.y = r.hipLBaseY;
+        r.legRBone.position.y = r.hipRBaseY;
+      }
+    }
+
+    // 3. Neck/Head rotation & bobbing
+    let targetHeadRot = Math.sin(t * 2.2) * (isFullRig ? 0.048 : 0.08) + this.smoothPX * (isFullRig ? 0.085 : 0.13);
+    let targetNeckY = r.neckBaseY + Math.sin(t * 2.8 - 0.3) * (isFullRig ? 1.5 : 3.2);
     if (pet > 0.01) {
       targetHeadRot += (this.petDir * 0.075 + Math.sin(t * 2.6) * 0.038) * pet;
       targetNeckY += 2.6 * pet;
     }
     this._lastHeadZDeg = (targetHeadRot * 180) / Math.PI;
     if (pose === "curious_tilt") {
-      targetHeadRot = Math.sin(t * 3.8) * (isFullRig ? 0.09 : 0.16) + (isFullRig ? 0.12 : 0.18);
-    } else if (pose === "cheer") {
-      targetHeadRot = Math.sin(t * 6.2) * (isFullRig ? 0.07 : 0.12);
-      targetNeckY -= Math.abs(Math.sin(t * 6.2)) * (isFullRig ? 3.2 : 6.0);
+      targetHeadRot = Math.sin(t * 3.4) * 0.08 + 0.11;
+    } else if (pose === "cheer" && this.peekMode === "none") {
+      targetHeadRot = Math.sin(t * 6.0) * 0.065;
+      targetNeckY -= Math.abs(Math.sin(t * 6.0)) * 2.8;
     } else if (isPanic) {
-      targetHeadRot = Math.sin(t * 26.0) * 0.06;
-      r.root.position.x = SIZE / 2 + Math.sin(t * 32.0) * 2.4;
-    } else {
-      r.root.position.x = SIZE / 2;
+      targetHeadRot = Math.sin(t * 24.0) * 0.055;
     }
-    if (this.talking) targetNeckY += Math.sin(t * 13.0) * (isFullRig ? 1.4 : 2.8);
+    if (this.talking) targetNeckY += Math.sin(t * 13.0) * 1.3;
     r.neckBone.rotation = targetHeadRot;
     r.neckBone.position.y = targetNeckY;
 
-    // 3. Separated Arm L & Arm R shoulder + optional 2-joint elbow articulation!
+    // 4. Arms (bust_lean reaches down to grip edge; walk counter-swings; free stands wave!)
     const restArmL = r.rigMeta.restArmL ?? 0;
     const restArmR = r.rigMeta.restArmR ?? 0;
-    if (r.forearmLBone && r.forearmRBone) {
-      const waveFreq = this.talking ? 6.4 : 4.4;
-      if (pose === "cheer") {
-        const p = Math.sin(t * 7.6);
-        r.armLBone.rotation = restArmL + 0.48 + p * 0.18;
-        r.forearmLBone.rotation = 0.42 + p * 0.28;
-        r.armRBone.rotation = restArmR - 0.48 - p * 0.18;
-        r.forearmRBone.rotation = -0.42 - p * 0.28;
+    if (this.peekMode === "bust") {
+      const sway = Math.sin(t * 2.4) * 0.03;
+      r.armLBone.rotation = restArmL - 0.28 + sway;
+      r.armRBone.rotation = restArmR + 0.28 - sway;
+      if (r.forearmLBone) r.forearmLBone.rotation = 0.22 - sway;
+      if (r.forearmRBone) r.forearmRBone.rotation = -0.22 + sway;
+    } else if (r.forearmLBone && r.forearmRBone) {
+      if (isWalkingNow) {
+        r.armLBone.rotation = restArmL - sWalk * 0.22 + 0.06;
+        r.forearmLBone.rotation = 0.18 + Math.max(0, -sWalk) * 0.22;
+        r.armRBone.rotation = restArmR + sWalk * 0.22 - 0.06;
+        r.forearmRBone.rotation = -0.18 - Math.max(0, sWalk) * 0.22;
+      } else if (pose === "cheer") {
+        const p = Math.sin(t * 7.2);
+        r.armLBone.rotation = restArmL + 0.45 + p * 0.16;
+        r.forearmLBone.rotation = 0.38 + p * 0.24;
+        r.armRBone.rotation = restArmR - 0.45 - p * 0.16;
+        r.forearmRBone.rotation = -0.38 - p * 0.24;
       } else if (isPanic) {
-        const sh = Math.sin(t * 24.0);
-        r.armLBone.rotation = restArmL + 0.30 + sh * 0.18;
-        r.forearmLBone.rotation = 0.34 - sh * 0.24;
-        r.armRBone.rotation = restArmR - 0.30 + sh * 0.18;
-        r.forearmRBone.rotation = -0.34 - sh * 0.24;
-      } else if (pose === "curious_tilt") {
-        r.armLBone.rotation = restArmL + 0.26 + Math.sin(t * 2.8) * 0.08;
-        r.forearmLBone.rotation = 0.44 + Math.sin(t * 2.8 - 0.5) * 0.12;
-        r.armRBone.rotation = restArmR - 0.08 + Math.sin(t * 2.6 - 0.4) * 0.08;
-        r.forearmRBone.rotation = -0.10 + Math.sin(t * 2.6 - 0.9) * 0.10;
+        const sh = Math.sin(t * 22.0);
+        r.armLBone.rotation = restArmL + 0.26 + sh * 0.14;
+        r.forearmLBone.rotation = 0.30 - sh * 0.20;
+        r.armRBone.rotation = restArmR - 0.26 + sh * 0.14;
+        r.forearmRBone.rotation = -0.30 - sh * 0.20;
       } else {
-        // Default lively greeting wave + calm relaxed arm sway while being petted
-        const patFlut = pet > 0.04 ? Math.sin(t * 3.0) * 0.08 * pet : 0;
-        r.armLBone.rotation = restArmL + 0.22 + Math.sin(t * waveFreq) * 0.10 + patFlut * 0.5;
-        r.forearmLBone.rotation = 0.24 + Math.sin(t * waveFreq - 0.45) * 0.26 + patFlut;
+        const waveFreq = this.talking ? 5.8 : 3.6;
+        const patSway = pet > 0.04 ? Math.sin(t * 3.0) * 0.07 * pet : 0;
+        r.armLBone.rotation = restArmL + 0.14 + Math.sin(t * waveFreq) * 0.09 + patSway * 0.5;
+        r.forearmLBone.rotation = 0.16 + Math.sin(t * waveFreq - 0.45) * 0.20 + patSway;
         if (this.talking) {
-          r.armRBone.rotation = restArmR - 0.22 + Math.sin(t * 5.6) * 0.10;
-          r.forearmRBone.rotation = -0.28 + Math.sin(t * 5.6 - 0.5) * 0.22;
+          r.armRBone.rotation = restArmR - 0.16 + Math.sin(t * 5.0) * 0.09;
+          r.forearmRBone.rotation = -0.22 + Math.sin(t * 5.0 - 0.5) * 0.18;
         } else {
-          r.armRBone.rotation = restArmR - 0.10 + Math.sin(t * 3.0 - 0.6) * 0.08 - patFlut * 0.4;
-          r.forearmRBone.rotation = -0.12 + Math.sin(t * 3.0 - 1.1) * 0.10 - patFlut * 0.8;
+          r.armRBone.rotation = restArmR - 0.08 + Math.sin(t * 2.6 - 0.6) * 0.06 - patSway * 0.4;
+          r.forearmRBone.rotation = -0.09 + Math.sin(t * 2.6 - 1.1) * 0.08 - patSway * 0.6;
         }
       }
-      if (typeof this._debugArmPose === "number") {
-        const dp = this._debugArmPose;
-        r.armLBone.rotation = restArmL + (dp > 0 ? 0.48 : 0.14);
-        r.forearmLBone.rotation = dp > 0 ? 0.66 : -0.10;
-        r.armRBone.rotation = restArmR + (dp > 0 ? -0.44 : -0.10);
-        r.forearmRBone.rotation = dp > 0 ? -0.58 : 0.06;
-      }
-    } else {
-      const armAmp = isFullRig ? 0.45 : 1.0;
-      if (pose === "cheer") {
-        const p = Math.sin(t * 7.6);
-        r.armLBone.rotation = restArmL + (0.28 + p * 0.24) * armAmp;
-        r.armRBone.rotation = restArmR + (-0.32 - p * 0.24) * armAmp;
-      } else if (isPanic) {
-        const sh = Math.sin(t * 26.0);
-        r.armLBone.rotation = restArmL + (0.18 + sh * 0.12) * armAmp;
-        r.armRBone.rotation = restArmR + (-0.18 + sh * 0.12) * armAmp;
-      } else if (pose === "curious_tilt") {
-        r.armLBone.rotation = restArmL + (-0.12 + Math.sin(t * 2.8) * 0.10) * armAmp;
-        r.armRBone.rotation = restArmR + (0.08 + Math.sin(t * 2.8 - 0.4) * 0.08) * armAmp;
-      } else {
-        const waveFreq = this.talking ? 6.4 : 4.4;
-        r.armLBone.rotation = restArmL + (Math.sin(t * waveFreq) * 0.26 - 0.06) * armAmp;
-        r.armRBone.rotation = restArmR + (Math.sin(t * 3.1 - 0.6) * 0.12) * armAmp;
-      }
     }
 
-    // 4. Secondary pendulum physics on hair locks, back hair, braid, tail, hagoromo & crown!
+    // 5. Secondary spring physics on hair, tail, hagoromo & crown
     let gravRot = 0;
     let gravX = 0;
-    if (this.anchor === "left") { gravRot = -0.32; gravX = 14; }
-    else if (this.anchor === "right") { gravRot = 0.32; gravX = -14; }
-    else if (this.anchor === "top") { gravRot = 0; gravX = Math.sin(t * 1.8) * 12; }
+    if (this.peekMode === "side_left") { gravRot = -0.28; gravX = 12; }
+    else if (this.peekMode === "side_right") { gravRot = 0.28; gravX = -12; }
+    else if (this.peekMode === "top") { gravX = Math.sin(t * 1.6) * 10; }
 
-    const targetHairRot = -targetHeadRot * 0.65 + gravRot + Math.sin(t * 2.2 - 0.5) * 0.05;
-    this.hairLag.vrot += ((targetHairRot - this.hairLag.rot) * 32 - this.hairLag.vrot * 5.2) * dt;
-    this.hairLag.rot = clamp(this.hairLag.rot + this.hairLag.vrot * dt, -0.55, 0.55);
-    this.hairLag.vx += ((gravX - this.hairLag.x) * 28 - this.hairLag.vx * 5.0) * dt;
-    this.hairLag.x = clamp(this.hairLag.x + this.hairLag.vx * dt, -22, 22);
+    const targetHairRot = -targetHeadRot * 0.62 + gravRot + Math.sin(t * 2.2 - 0.5) * 0.04 - (this.isDragging ? this.smoothDragVX * 0.006 : 0);
+    this.hairLag.vrot += ((targetHairRot - this.hairLag.rot) * 32 - this.hairLag.vrot * 5.4) * dt;
+    this.hairLag.rot = clamp(this.hairLag.rot + this.hairLag.vrot * dt, -0.50, 0.50);
+    this.hairLag.vx += ((gravX - this.hairLag.x) * 28 - this.hairLag.vx * 5.2) * dt;
+    this.hairLag.x = clamp(this.hairLag.x + this.hairLag.vx * dt, -20, 20);
 
-    r.sideLBone.rotation = this.hairLag.rot * (isFullRig ? 0.6 : 1.0);
-    r.sideRBone.rotation = this.hairLag.rot * (isFullRig ? 0.55 : 0.92);
-    r.backBone.rotation = targetHeadRot * 0.35 + this.hairLag.rot * (isFullRig ? 0.45 : 0.72);
-    r.backBone.position.x = r.neckBone.position.x + this.hairLag.x * 0.35;
-    r.backBone.position.y = r.neckBaseY + (r.neckBone.position.y - r.neckBaseY) * 0.75;
+    r.sideLBone.rotation = this.hairLag.rot * 0.55;
+    r.sideRBone.rotation = this.hairLag.rot * 0.50;
+    r.backBone.rotation = targetHeadRot * 0.30 + this.hairLag.rot * 0.40;
+    r.backBone.position.x = r.neckBone.position.x + this.hairLag.x * 0.30;
+    r.backBone.position.y = r.neckBaseY + (r.neckBone.position.y - r.neckBaseY) * 0.72;
 
     if (r.tailBone) {
-      const wagFreq = pet > 0.04 ? 3.6 : 2.1;
+      const wagFreq = pet > 0.04 ? 3.6 : (isWalkingNow ? 5.2 : 2.1);
       const wagAmp = pet > 0.04 ? 0.16 : 0.095;
-      r.tailBone.rotation = Math.sin(t * wagFreq - 0.9) * wagAmp + this.hairLag.rot * 0.25 + (isPanic ? Math.sin(t * 18) * 0.06 : 0);
+      r.tailBone.rotation = Math.sin(t * wagFreq - 0.9) * wagAmp + this.hairLag.rot * 0.25;
     }
     if (r.hagoromoBone) {
-      r.hagoromoBone.position.y = r.hagoromoBaseY + Math.sin(t * 1.9 + 0.4) * 5.5;
-      r.hagoromoBone.rotation = Math.sin(t * 1.4) * 0.032 + this.hairLag.rot * 0.14;
+      r.hagoromoBone.position.y = r.hagoromoBaseY + Math.sin(t * 1.9 + 0.4) * 5.0;
+      r.hagoromoBone.rotation = Math.sin(t * 1.4) * 0.03 + this.hairLag.rot * 0.12;
     }
 
-    const targetCrownRot = -targetHeadRot * 0.55 + Math.sin(t * 3.1 - 0.8) * (isFullRig ? 0.04 : 0.08);
+    const targetCrownRot = -targetHeadRot * 0.50 + Math.sin(t * 3.0 - 0.8) * 0.035;
     this.crownLag.vrot += ((targetCrownRot - this.crownLag.rot) * 44 - this.crownLag.vrot * 5.4) * dt;
-    this.crownLag.rot = clamp(this.crownLag.rot + this.crownLag.vrot * dt, -0.35, 0.35);
+    this.crownLag.rot = clamp(this.crownLag.rot + this.crownLag.vrot * dt, -0.32, 0.32);
     r.crownBone.rotation = this.crownLag.rot;
 
-    // 5. Head mesh interior facial micro-animation + Layered Live2D-style Eyes & Mouth!
+    // 6. Layered Eyes, Smoothstep Eye-Smile & Lip-Sync (`mouthOpenSpr` / `mouthClosedSpr`)
     this.blinkTimer -= dt;
     if (this.blinkTimer <= 0) {
       this.blinkPhase = 0.14;
-      this.blinkTimer = 2.5 + Math.random() * 2.2;
+      this.blinkTimer = 2.6 + Math.random() * 2.2;
     } else if (this.blinkPhase > 0) {
       this.blinkPhase = Math.max(0, this.blinkPhase - dt);
     }
@@ -650,15 +997,15 @@ export class SDChibiController {
     const petSt = clamp((pet - 0.15) / 0.33, 0, 1);
     const petSmile = petSt * petSt * (3 - 2 * petSt);
     const smileAmt = Math.max(petSmile, pose === "cheer" && !isPanic ? 0.85 : 0);
-    if (this.talking) this.talkPhase += dt * 16.5;
+
+    if (this.talking) this.talkPhase += dt * 16.0;
     const mouthOpenNorm = this.talking ? Math.max(0, Math.sin(this.talkPhase)) : 0;
-    const mouthOpen = mouthOpenNorm * (isFullRig ? 3.8 : 5.0);
 
     if (r.rigMeta.hasLayeredEyes && r.irisLSpr && r.irisRSpr) {
-      const el = r.rigMeta.eyeLayer || { maxDX: 6.2, maxDY: 3.8 };
+      const el = r.rigMeta.eyeLayer || { maxDX: 5.5, maxDY: 3.4 };
       const sc = r.scale || (r.renderW / (r.rigMeta.width || 720));
-      const saccX = Math.sin(t * 1.7) * 0.35 + Math.sin(t * 4.3) * 0.15;
-      const saccY = Math.cos(t * 2.1) * 0.25;
+      const saccX = Math.sin(t * 1.7) * 0.30 + Math.sin(t * 4.1) * 0.14;
+      const saccY = Math.cos(t * 2.0) * 0.22;
       const ix = clamp(this.smoothPX * el.maxDX + saccX, -el.maxDX, el.maxDX) * sc;
       const iy = clamp(this.smoothPY * el.maxDY + saccY, -el.maxDY, el.maxDY) * sc;
       r.irisLSpr.position.set(-r.neckPx + ix, -r.neckPy + iy);
@@ -670,6 +1017,10 @@ export class SDChibiController {
         r.mouthClosedSpr.visible = !isPanic;
         r.mouthClosedSpr.alpha = clamp(1.0 - (mouthOpenNorm - 0.14) / 0.28, 0, 1);
       }
+      if (r.mouthOpenSpr) {
+        r.mouthOpenSpr.visible = !isPanic && mouthOpenNorm > 0.08;
+        r.mouthOpenSpr.alpha = clamp((mouthOpenNorm - 0.10) / 0.28, 0, 1);
+      }
       if (r.headSmileSpr) {
         r.headSmileSpr.visible = !isPanic && smileAmt > 0.02;
         r.headSmileSpr.alpha = clamp(smileAmt, 0, 1);
@@ -680,37 +1031,37 @@ export class SDChibiController {
       }
     }
 
-    const fm = r.rigMeta.face || { eyeL: [0.40, 0.50], eyeR: [0.60, 0.50], mouth: [0.50, 0.61], center: [0.50, 0.50] };
-    const eyeR = fm.eyeRadius || 0.045;
-    const mouthR = fm.mouthRadius || 0.055;
-    const faceR = fm.faceRadius || 0.18;
+    const fm = r.rigMeta.face || { eyeL: [0.46, 0.18], eyeR: [0.54, 0.18], mouth: [0.50, 0.21], center: [0.50, 0.18] };
+    const faceR = fm.faceRadius || 0.075;
     const buf = r.headMesh.geometry.getBuffer("aVertexPosition");
     const out = buf.data;
     const base = r.headMesh._baseVerts;
     const uvs = r.headMesh._uvs;
-    const effBlink = (r.rigMeta.hasLayeredEyes && r.headBlinkSpr) ? 0 : (pet > 0.18 ? clamp(pet * 1.05, 0, 1) : blinkAmt);
     for (let i = 0; i < uvs.length; i += 2) {
       const u = uvs[i], v = uvs[i + 1];
-      let dx = this.smoothPX * (isFullRig ? 3.2 : 6.0) * gauss(u, v, fm.center[0], fm.center[1], faceR);
-      let dy = this.smoothPY * (isFullRig ? 2.0 : 3.8) * gauss(u, v, fm.center[0], fm.center[1], faceR);
-      if (effBlink > 0.01 && !isPanic) {
-        dy += (gauss(u, v, fm.eyeL[0], fm.eyeL[1] - eyeR * 0.3, eyeR) + gauss(u, v, fm.eyeR[0], fm.eyeR[1] - eyeR * 0.3, eyeR)) * effBlink * (isFullRig ? 6.5 : 11.0);
-      }
-      if (mouthOpen > 0.1 && !(r.rigMeta.hasLayeredEyes && r.mouthClosedSpr)) {
-        dy += gauss(u, v, fm.mouth[0], fm.mouth[1] + mouthR * 0.35, mouthR) * mouthOpen;
-      }
-      out[i] = base[i] + dx;
-      out[i + 1] = base[i + 1] + dy;
+      out[i] = base[i] + this.smoothPX * 3.0 * gauss(u, v, fm.center[0], fm.center[1], faceR);
+      out[i + 1] = base[i + 1] + this.smoothPY * 1.9 * gauss(u, v, fm.center[0], fm.center[1], faceR);
     }
     buf.update();
 
-    // 6. Optional floating halo (Antigravity-chan SD only!)
+    // 7. Floating Halo (own extracted prism halo floats gently above head!)
     if (r.haloSpr) {
-      r.haloSpr.position.set(
-        r.neckBone.position.x * 0.5 + targetHeadRot * 72 + this.smoothPX * 4.0,
-        -r.renderH + 44 + Math.sin(t * 2.9) * 3.5 + (r.neckBone.position.y - r.neckBaseY)
-      );
-      r.haloSpr.rotation = targetHeadRot * 0.65;
+      if (r.haloIsOwn) {
+        r.haloSpr.position.set(
+          -r.renderW / 2 + targetHeadRot * 36 + this.smoothPX * 2.5,
+          -r.renderH + Math.sin(t * 2.8) * 3.2 + (r.neckBone.position.y - r.neckBaseY) * 0.7
+        );
+        r.haloSpr.rotation = targetHeadRot * 0.22;
+      } else {
+        r.haloSpr.position.set(
+          r.neckBone.position.x * 0.5 + targetHeadRot * 72 + this.smoothPX * 4.0,
+          -r.renderH + 44 + Math.sin(t * 2.9) * 3.5 + (r.neckBone.position.y - r.neckBaseY)
+        );
+        r.haloSpr.rotation = targetHeadRot * 0.65;
+      }
     }
+
+    window.__PEEK_OFFSET__ = this.getHeadGlobalOffsetToFull();
+    window.__CURRENT_PEEK_MODE__ = this.peekMode;
   }
 }

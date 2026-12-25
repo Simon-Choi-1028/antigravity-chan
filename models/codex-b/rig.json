@@ -1,0 +1,95 @@
+{
+  "width": 720,
+  "height": 1080,
+  "fullBody": true,
+  "bustZoom": 1.68,
+  "bustFocusY": 0.42,
+  "hasTail": false,
+  "hasHagoromo": false,
+  "hasCrownAcc": false,
+  "hasLayeredEyes": true,
+  "hasMouthOpen": true,
+  "hasForearms": true,
+  "hasLegs": true,
+  "hasGripHands": true,
+  "hasOwnHalo": false,
+  "restArmL": 0.0,
+  "restArmR": 0.0,
+  "headBox": [
+    244,
+    14,
+    480,
+    274
+  ],
+  "eyeLayer": {
+    "maxDX": 5.5,
+    "maxDY": 3.4
+  },
+  "pivots": {
+    "neck": [
+      360,
+      258
+    ],
+    "shoulderL": [
+      286,
+      304
+    ],
+    "elbowL": [
+      252,
+      412
+    ],
+    "shoulderR": [
+      434,
+      304
+    ],
+    "elbowR": [
+      468,
+      412
+    ],
+    "hipL": [
+      322,
+      568
+    ],
+    "hipR": [
+      398,
+      568
+    ],
+    "templeL": [
+      286,
+      178
+    ],
+    "templeR": [
+      428,
+      128
+    ],
+    "crown": [
+      360,
+      74
+    ],
+    "tail": [
+      428,
+      636
+    ]
+  },
+  "face": {
+    "eyeL": [
+      0.4597,
+      0.1528
+    ],
+    "eyeR": [
+      0.5403,
+      0.1528
+    ],
+    "mouth": [
+      0.5,
+      0.1833
+    ],
+    "center": [
+      0.5,
+      0.1528
+    ],
+    "eyeRadius": 0.022,
+    "mouthRadius": 0.02,
+    "faceRadius": 0.075
+  }
+}

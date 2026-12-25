@@ -33,6 +33,12 @@ export class Live2DController {
     this.activeHideParts = [];
     this.activeDefaultParams = null;
     this.activeHalo = null;
+    this.gripHandsCache = new Map();
+    this.activeGripHands = null;
+    this.activeGripHandL = null;
+    this.activeGripHandR = null;
+    this.ledgeMask = null;
+    this.peekMode = "none";
     this._lastDtSec = 1 / 120;
     this.active = false;
     this.styleMode = "anime";
@@ -487,6 +493,125 @@ export class Live2DController {
     }
     model.visible = true;
 
+    // Optional proportional ledge-gripping hands ("손만") for Live2D strictly on eye_peek / window_top_peek / side peeks!
+    // Uses exact anatomical eye-distance ratios (eyeMidY = ledgeY - 0.66*E, handW = 0.88*E, handOffsetX = ±1.24*E).
+    if (!this.ledgeMask) {
+      this.ledgeMask = new PIXI.Graphics();
+      this.app.stage.addChild(this.ledgeMask);
+    }
+    for (const oldSpr of [this.activeGripHands, this.activeGripHandL, this.activeGripHandR]) {
+      if (oldSpr && oldSpr.parent) {
+        oldSpr.visible = false;
+        this.app.stage.removeChild(oldSpr);
+      }
+    }
+    this.activeGripHands = null;
+    this.activeGripHandL = null;
+    this.activeGripHandR = null;
+
+    const isEyePeek = (motion === "taskbar_eye_peek" || motion === "window_top_peek" || motion === "edge_peek_right" || motion === "edge_peek_left");
+    this.peekMode = isEyePeek ? (motion === "edge_peek_right" ? "side_right" : (motion === "edge_peek_left" ? "side_left" : "eye")) : "none";
+    this.ledgeMask.clear();
+    const ledgeY = viewH - 10;
+
+    if (isEyePeek) {
+      // Scale Fubuki down to 0.78x so her head matches the taskbar peek frame cleanly (not giant!)
+      model.scale.set(model.scale.x * 0.78, model.scale.y * 0.78);
+      // Force calm Idle expression/motion BEFORE measuring eye bounds (prevents TapBody ear-tilt dipping eyes into taskbar!)
+      const [idleGrp] = (() => {
+        const defs = this._getMotionDefs(model, "Idle");
+        return defs.length > 0 ? ["Idle", defs.length] : [null, 0];
+      })();
+      if (idleGrp) { try { model.motion(idleGrp, 0); } catch {} }
+      try {
+        const core0 = model.internalModel?.coreModel;
+        if (core0 && typeof core0.setParameterValueById === "function") {
+          core0.setParameterValueById("ParamAngleX", 0);
+          core0.setParameterValueById("ParamAngleY", 0);
+          core0.setParameterValueById("ParamAngleZ", 0);
+          core0.setParameterValueById("ParamBodyAngleZ", 0);
+        }
+      } catch {}
+      model.update(16);
+
+      // Measure exact live pupil-to-pupil distance E in Pixi stage coordinates!
+      let eyeDist = 64.0;
+      let eyeMidX = 180.0;
+      let eyeMidY = ledgeY - 46.0;
+      const internal = model.internalModel;
+      const pair = this._findEyeDrawableIndices(model);
+      if (pair && internal && typeof internal.getDrawableBounds === "function" && this.app) {
+        const bR = internal.getDrawableBounds(pair.idxR);
+        const bL = internal.getDrawableBounds(pair.idxL);
+        if (bR && bL && bR.width > 1 && bL.width > 1) {
+          const pR = this.app.stage.toLocal(new PIXI.Point(bR.x + bR.width * 0.5, bR.y + bR.height * 0.5), model);
+          const pL = this.app.stage.toLocal(new PIXI.Point(bL.x + bL.width * 0.5, bL.y + bL.height * 0.5), model);
+          const d = Math.hypot(pR.x - pL.x, pR.y - pL.y);
+          if (Number.isFinite(d) && d > 18) {
+            eyeDist = d;
+            eyeMidX = 0.5 * (pL.x + pR.x);
+            eyeMidY = 0.5 * (pL.y + pR.y);
+          }
+        }
+      }
+      // Align eyes cleanly at `0.66 * E` (~43px) above ledge line so cheeks/nose/eyes are NEVER buried!
+      const targetEyeY = ledgeY - 0.66 * eyeDist;
+      model.position.y += (targetEyeY - eyeMidY);
+      model.update(16);
+
+      // Mount independent studio-painted left/right hands scaled precisely to `0.88 * E` at `eyeMidX ± 1.24 * E`!
+      const handW = Math.max(40, Math.min(72, 0.88 * eyeDist));
+      const handOffX = 1.24 * eyeDist;
+      const loadShared = async (url) => {
+        let sp = this.gripHandsCache.get(url);
+        if (!sp) {
+          sp = await this._loadHaloTexture(url);
+          sp.anchor.set(0.5, 57 / 92);
+          this.gripHandsCache.set(url, sp);
+        }
+        return sp;
+      };
+      try {
+        const [sprL, sprR] = await Promise.all([
+          loadShared("/models/shared_hands/hand_left.png"),
+          loadShared("/models/shared_hands/hand_right.png"),
+        ]);
+        const twL = Math.max(1, sprL.texture?.orig?.width || 184);
+        const twR = Math.max(1, sprR.texture?.orig?.width || 184);
+        sprL.scale.set(handW / twL);
+        sprR.scale.set(handW / twR);
+        sprL.position.set(eyeMidX - handOffX, ledgeY);
+        sprR.position.set(eyeMidX + handOffX, ledgeY);
+        sprL.rotation = 0;
+        sprR.rotation = 0;
+        sprL.visible = true;
+        sprR.visible = true;
+        this.activeGripHandL = sprL;
+        this.activeGripHandR = sprR;
+        this.app.stage.addChild(sprL);
+        this.app.stage.addChild(sprR);
+        this.app.stage.setChildIndex(sprL, this.app.stage.children.length - 2);
+        this.app.stage.setChildIndex(sprR, this.app.stage.children.length - 1);
+        window.__LIVE2D_PEEK_DEBUG__ = {
+          eyeDist: Math.round(eyeDist * 10) / 10,
+          eyeMidX: Math.round(eyeMidX * 10) / 10,
+          targetEyeY: Math.round(targetEyeY * 10) / 10,
+          handW: Math.round(handW * 10) / 10,
+          handLX: Math.round((eyeMidX - handOffX) * 10) / 10,
+          handRX: Math.round((eyeMidX + handOffX) * 10) / 10,
+        };
+      } catch (err) {
+        console.warn("[Live2D] shared hands load failed:", err);
+      }
+
+      this.ledgeMask.beginFill(0xffffff, 1);
+      this.ledgeMask.drawRect(0, 0, SIZE, ledgeY);
+      this.ledgeMask.endFill();
+      model.mask = this.ledgeMask;
+    } else {
+      model.mask = null;
+    }
+
     await this._ensureHalo(modelSpec.haloUrl || null);
     if (this.activeHalo && this.activeHalo.parent) {
       this.app.stage.setChildIndex(this.activeHalo, this.app.stage.children.length - 1);
@@ -542,7 +667,11 @@ export class Live2DController {
       }
       return [null, 0];
     };
-    if (motion !== "idle") {
+    if (isEyePeek) {
+      // Stay calm Idle during eye_peek so her head never tilts an eye below the taskbar ledge!
+      const [grp] = pickMotion("Idle");
+      if (grp) { try { model.motion(grp, 0); } catch {} }
+    } else if (motion !== "idle") {
       const [grp, cnt] = this.mood === "panic"
         ? pickMotion("Shake", "TapBody", "Tap", "Idle")
         : this.mood === "explain"
@@ -619,7 +748,17 @@ export class Live2DController {
       this.app.stage.removeChild(this.activeHalo);
       this.activeHalo = null;
     }
+    for (const spr of [this.activeGripHands, this.activeGripHandL, this.activeGripHandR]) {
+      if (spr && this.app) {
+        spr.visible = false;
+        if (spr.parent) this.app.stage.removeChild(spr);
+      }
+    }
+    this.activeGripHands = null;
+    this.activeGripHandL = null;
+    this.activeGripHandR = null;
     if (this.currentModel && this.app) {
+      this.currentModel.mask = null;
       this.currentModel.visible = false;
       this.app.stage.removeChild(this.currentModel);
     }

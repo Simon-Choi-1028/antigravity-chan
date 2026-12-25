@@ -162,16 +162,25 @@ SOURCE_MENU_ITEMS: list[tuple[str, str, str]] = [
 ]
 
 MOTIONS: list[tuple[str, str]] = [
-    ("taskbar_climb", "작업표시줄 잡고 올라오기"),
-    ("taskbar_pop", "작업표시줄 아래서 뿅 점프"),
-    ("edge_peek_left", "왼쪽 화면 끝에서 빼꼼"),
-    ("edge_peek_right", "오른쪽 화면 끝에서 빼꼼"),
-    ("corner_bottom_right", "오른쪽 아래 모서리 빼꼼"),
-    ("corner_bottom_left", "왼쪽 아래 모서리 빼꼼"),
-    ("edge_hang_top", "화면 상단에서 반중력 거꾸로 빼꼼"),
-    ("corner_dramatic_slam", "모서리 극화체 두둥!! 난입"),
+    ("taskbar_eye_peek", "작업표시줄 잡고 손만 빼꼼"),
+    ("taskbar_bust_lean", "작업표시줄 짚고 상반신 내밀기"),
+    ("window_top_peek", "열려있는 창 상단 잡고 빼꼼"),
+    ("taskbar_walk", "작업표시줄 위 3D 카툰 산책"),
+    ("edge_peek_right", "오른쪽 베젤 잡고 빼꼼"),
+    ("edge_peek_left", "왼쪽 베젤 잡고 빼꼼"),
+    ("edge_hang_top", "화면 상단에서 반중력 빼꼼"),
 ]
 MOTION_LABELS = dict(MOTIONS)
+
+
+def _is_3d_walking_model(m: dict[str, Any] | None) -> bool:
+    if not m:
+        return False
+    return str(m.get("kind", "")).lower() in ("toon3d", "3d", "vrm", "mmd") and bool(m.get("canWalk", True))
+LEDGE_MARGIN = 10
+DWMWA_EXTENDED_FRAME_BOUNDS = 9
+DWMWA_CLOAKED = 14
+WS_EX_TOOLWINDOW = 0x00000080
 
 
 class ReusableThreadingHTTPServer(http.server.ThreadingHTTPServer):
@@ -197,6 +206,10 @@ def load_models() -> list[dict[str, Any]]:
                     rel = m.get("glb", "").lstrip("/")
                     if not (ROOT_DIR / rel).exists():
                         continue
+                elif kind == "toon3d":
+                    rel = m.get("walkGlb", "").lstrip("/")
+                    if not rel or not (ROOT_DIR / rel).exists():
+                        continue
                 elif kind == "vrm":
                     rel = m.get("vrm", "").lstrip("/")
                     if not (ROOT_DIR / rel).exists():
@@ -204,10 +217,6 @@ def load_models() -> list[dict[str, Any]]:
                 elif kind == "live2d":
                     rel = m.get("model3", "").lstrip("/")
                     if not rel or not (ROOT_DIR / rel).exists():
-                        continue
-                elif kind == "gekkiga":
-                    rel = m.get("assetsDir", "").lstrip("/")
-                    if not rel or not (ROOT_DIR / rel / "normal.png").exists():
                         continue
                 elif kind == "sd":
                     rel = m.get("assetsDir", "").lstrip("/")
@@ -223,7 +232,7 @@ def load_models() -> list[dict[str, Any]]:
             print(f"[WARN] Failed reading registry.json: {exc}")
 
     # Auto-discover any extra custom models dropped in models/<folder>/ or %LOCALAPPDATA%\Antigravity-chan\custom_models\<folder>\
-    legacy_skip = {"anime-2d", "gekkiga-manga", "pixel-retro"}
+    legacy_skip = {"anime-2d", "pixel-retro", "shared_hands"}
     if os.environ.get("AG_ALLOW_MMD_SMOKE") != "1":
         legacy_skip.add("_mmd_smoke_test")
     scan_roots: list[tuple[Path, str]] = [(MODELS_DIR, "/models")]
@@ -466,7 +475,7 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         if req_path == "/" or req_path == "/index.html":
             self._serve_file(WEB_DIR / "index.html", cacheable=False)
             return
-        if req_path in ("/live2d_ctrl.js", "/vrm3d.js", "/mmd3d.js", "/pixel_rig.js", "/gekkiga_rig.js", "/sd_rig.js"):
+        if req_path in ("/live2d_ctrl.js", "/toon3d.js", "/vrm3d.js", "/mmd3d.js", "/pixel_rig.js", "/sd_rig.js"):
             self._serve_file(WEB_DIR / req_path.lstrip("/"), cacheable=False)
             return
         if req_path in ("/halo.png", "/halo_codex.png", "/halo_claude.png", "/horns_codex.png", "/flower_claude.png"):
@@ -609,9 +618,26 @@ class MascotOverlayWindow(QMainWindow):
         self._last_ptr_sent_xy: tuple[float, float] | None = None
         self._last_ptr_flags: tuple[int, int] | None = None
         self._pet_since: float | None = None
-        self._dragging_bubble: bool = False
+        self._dragging_window: bool = False
+        self._press_global: tuple[int, int] | None = None
         self._drag_last_global: tuple[int, int] | None = None
-        self._win_h: int = WINDOW_H_BUST
+        self._drag_origin_char: bool = False
+        self._current_is_full: bool = True
+        self._current_anchor: str = "bottom"
+        self._current_motion: str = "taskbar_eye_peek"
+        self._current_model_can_walk: bool = False
+        self._is_peeking: bool = False
+        self._peek_offset: tuple[int, int] = (0, 0)
+        self._tracked_ledge_hwnd: int = 0
+        self._tracked_ledge_rel_x: int = 0
+        self._walking_active: bool = False
+        self._walk_fx: float = 0.0
+        self._walk_dir: int = 1
+        self._walk_paused_js: bool = False
+        self._last_walk_ts: float = 0.0
+        self._walk_min_x: int = 20
+        self._walk_max_x: int = 1000
+        self._win_h: int = WINDOW_H_FULL
 
         self.setWindowTitle("Antigravity-chan")
         self.setFixedSize(WINDOW_W, WINDOW_H_BUST)
@@ -735,28 +761,126 @@ class MascotOverlayWindow(QMainWindow):
             except Exception:
                 lbtn_down = False
         cur = QCursor.pos()
-        if self._dragging_bubble:
-            if lbtn_down and self._drag_last_global is not None:
-                dx = cur.x() - self._drag_last_global[0]
-                dy = cur.y() - self._drag_last_global[1]
-                if dx or dy:
-                    self.move(self.x() + dx, self.y() + dy)
-                self._drag_last_global = (cur.x(), cur.y())
+        if self._press_global is not None or self._dragging_window:
+            if lbtn_down:
+                if not self._dragging_window and self._press_global is not None:
+                    if abs(cur.x() - self._press_global[0]) + abs(cur.y() - self._press_global[1]) >= 6:
+                        self._dragging_window = True
+                        self._drag_last_global = cur.x(), cur.y()
+                        if self._is_peeking and self._current_is_full:
+                            # Pull-out full-body transition clamped cleanly inside monitor work area!
+                            ox, oy = self._peek_offset
+                            self._is_peeking = False
+                            self._walking_active = False
+                            self._tracked_ledge_hwnd = 0
+                            self._current_anchor = "bottom"
+                            nx = self.x() + ox
+                            ny = self.y() + oy
+                            scr_d = QGuiApplication.screenAt(QPoint(cur.x(), cur.y())) or QGuiApplication.primaryScreen()
+                            if scr_d:
+                                av_d = scr_d.availableGeometry()
+                                nx = max(av_d.left() - 40, min(nx, av_d.left() + av_d.width() - WINDOW_W + 40))
+                                ny = max(av_d.top(), min(ny, av_d.top() + av_d.height() - self._win_h))
+                            self.move(nx, ny)
+                            self._drag_last_global = (cur.x(), cur.y())
+                            try:
+                                self.view.page().runJavaScript("window.releasePeekToFullBody && window.releasePeekToFullBody();")
+                            except Exception:
+                                pass
+                        elif self._walking_active:
+                            self._set_js_walk_paused(True)
+                        if self._drag_origin_char:
+                            try:
+                                self.view.page().runJavaScript("window.__SUPPRESS_NEXT_CLICK__ = true;")
+                            except Exception:
+                                pass
+                        try:
+                            self.view.page().runJavaScript("window.setDragState && window.setDragState(true, 0);")
+                        except Exception:
+                            pass
+                if self._dragging_window and self._drag_last_global is not None:
+                    dx = cur.x() - self._drag_last_global[0]
+                    dy = cur.y() - self._drag_last_global[1]
+                    if dx or dy:
+                        self.move(self.x() + dx, self.y() + dy)
+                        try:
+                            self.view.page().runJavaScript(f"window.setDragState && window.setDragState(true, {dx});")
+                        except Exception:
+                            pass
+                    self._drag_last_global = (cur.x(), cur.y())
                 return
-            self._dragging_bubble = False
+            was_dragging = self._dragging_window
+            self._press_global = None
+            self._dragging_window = False
             self._drag_last_global = None
+            self._drag_origin_char = False
+            if was_dragging:
+                try:
+                    self.view.page().runJavaScript("window.setDragState && window.setDragState(false, 0);")
+                except Exception:
+                    pass
+                if not self._current_is_full:
+                    self._dock_bust_to_nearest_edge()
+                else:
+                    # If dropped close to taskbar bottom, snap softly flush onto taskbar!
+                    scr = QGuiApplication.screenAt(QPoint(self.x() + WINDOW_W // 2, self.y() + self._win_h // 2)) or QGuiApplication.primaryScreen()
+                    if scr:
+                        avail = scr.availableGeometry()
+                        snap_y = avail.top() + avail.height() - self._win_h
+                        if abs(self.y() - snap_y) <= 48:
+                            self.move(self.x(), snap_y)
+                            self._walk_fx = float(self.x())
+                            self._walk_min_x = avail.left() + 12
+                            self._walk_max_x = max(self._walk_min_x, avail.left() + avail.width() - WINDOW_W - 12)
+                            if self._current_motion == "taskbar_walk" and self._current_model_can_walk:
+                                self._walking_active = True
+                                self._last_walk_ts = time.monotonic()
+                                self._set_js_walk_paused(False)
+                            else:
+                                self._walking_active = False
+            return
         if lbtn_down and self._is_click_through is False:
             lx0 = cur.x() - self.x()
             ly0 = cur.y() - self.y()
-            in_b0, _ = self._point_hits_ui(lx0, ly0)
+            in_b0, in_c0 = self._point_hits_ui(lx0, ly0)
             b = self._hitmap.get("bubble")
             on_close = isinstance(b, (list, tuple)) and len(b) == 4 and lx0 >= (b[0] + b[2] - 24) and ly0 <= (b[1] + 22)
-            if in_b0 and not on_close:
-                self._dragging_bubble = True
-                self._drag_last_global = (cur.x(), cur.y())
+            if (in_b0 and not on_close) or in_c0:
+                self._press_global = (cur.x(), cur.y())
+                self._drag_origin_char = bool(in_c0 and not in_b0)
             return  # Keep interactive during click/drag!
+
+        # Follow tracked open window top border if peeking over it!
+        if self._tracked_ledge_hwnd and sys.platform == "win32":
+            self._sync_tracked_window_ledge()
+
+        # Taskbar full-body walking (smooth 125Hz movement, pauses cleanly while hovered/petted!)
         lx = cur.x() - self.x()
         ly = cur.y() - self.y()
+        in_bubble, in_char = self._point_hits_ui(lx, ly)
+        if self._walking_active and self._current_model_can_walk and not self._is_peeking and self._current_is_full:
+            now_w = time.monotonic()
+            dt_w = min(0.05, max(0.0, now_w - (self._last_walk_ts or now_w)))
+            self._last_walk_ts = now_w
+            hovering_now = in_bubble or in_char
+            if hovering_now:
+                if not self._walk_paused_js:
+                    self._set_js_walk_paused(True)
+            else:
+                if self._walk_paused_js:
+                    self._set_js_walk_paused(False)
+                self._walk_fx += self._walk_dir * 66.0 * dt_w
+                if self._walk_fx <= self._walk_min_x:
+                    self._walk_fx = float(self._walk_min_x)
+                    self._walk_dir = 1
+                    self._sync_walk_dir_js()
+                elif self._walk_fx >= self._walk_max_x:
+                    self._walk_fx = float(self._walk_max_x)
+                    self._walk_dir = -1
+                    self._sync_walk_dir_js()
+                nx_w = int(round(self._walk_fx))
+                if nx_w != self.x():
+                    self.move(nx_w, self.y())
 
         # Global mouse gaze tracking & head-patting (throttled ~62Hz / >=1.5px to prevent IPC flooding!)
         mt = 1 if bool(self.settings.get("mouse_tracking", True)) else 0
@@ -781,7 +905,6 @@ class MascotOverlayWindow(QMainWindow):
                 except Exception:
                     pass
 
-        in_bubble, in_char = self._point_hits_ui(lx, ly)
         if in_bubble:
             if self._bubble_hover_since is None:
                 self._bubble_hover_since = time.monotonic()
@@ -801,11 +924,218 @@ class MascotOverlayWindow(QMainWindow):
             return
         self._on_dismissed()
 
+    def _set_js_walk_paused(self, paused: bool) -> None:
+        self._walk_paused_js = paused
+        try:
+            self.view.page().runJavaScript(
+                f"window.setWalkState && window.setWalkState({'false' if paused else 'true'}, {self._walk_dir});"
+            )
+        except Exception:
+            pass
+
+    def _sync_walk_dir_js(self) -> None:
+        try:
+            self.view.page().runJavaScript(
+                f"window.setWalkState && window.setWalkState({'false' if self._walk_paused_js else 'true'}, {self._walk_dir});"
+            )
+        except Exception:
+            pass
+
+    def _get_dwm_rect_phys(self, hwnd: int) -> tuple[int, int, int, int] | None:
+        class RECT_W(ctypes.Structure):
+            _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long), ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+        rc = RECT_W()
+        try:
+            hr = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+                ctypes.c_void_p(hwnd), DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(rc), ctypes.sizeof(rc)
+            )
+            if hr == 0:
+                return int(rc.left), int(rc.top), int(rc.right), int(rc.bottom)
+        except Exception:
+            pass
+        try:
+            if ctypes.windll.user32.GetWindowRect(ctypes.c_void_p(hwnd), ctypes.byref(rc)):
+                return int(rc.left), int(rc.top), int(rc.right), int(rc.bottom)
+        except Exception:
+            pass
+        return None
+
+    def _find_open_window_ledge(self, win_h: int = WINDOW_H_FULL) -> tuple[int, QPoint, str, int] | None:
+        """Find a real visible non-minimized, non-maximized floating desktop window and return (hwnd, pos, side, rel_x)."""
+        if sys.platform != "win32":
+            return None
+        user32 = ctypes.windll.user32
+        dwmapi = ctypes.windll.dwmapi
+        my_pid = os.getpid()
+        skip_classes = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow"}
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_ssize_t)
+        candidates: list[tuple[int, int, int, int, int]] = []
+
+        def cb(hwnd, _):
+            h = int(hwnd or 0)
+            if not h or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd) or user32.IsZoomed(hwnd):
+                return True
+            ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            if ex & WS_EX_TOOLWINDOW:
+                return True
+            pid = ctypes.c_ulong(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == my_pid:
+                return True
+            cls_buf = ctypes.create_unicode_buffer(128)
+            user32.GetClassNameW(hwnd, cls_buf, 128)
+            if cls_buf.value in skip_classes:
+                return True
+            cloaked = ctypes.c_int(0)
+            try:
+                dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+                if cloaked.value != 0:
+                    return True
+            except Exception:
+                pass
+            rc = self._get_dwm_rect_phys(h)
+            if not rc:
+                return True
+            l_p, t_p, r_p, b_p = rc
+            if (r_p - l_p) < 320 or (b_p - t_p) < 180:
+                return True
+            candidates.append((h, l_p, t_p, r_p, b_p))
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(cb), 0)
+        screens = QGuiApplication.screens()
+        prim = QGuiApplication.primaryScreen() or (screens[0] if screens else None)
+        if not prim:
+            return None
+
+        class PT(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+        for hwnd, l_p, t_p, r_p, b_p in candidates:
+            # Find matching Qt screen & DPI ratio
+            dpr = prim.devicePixelRatio() or 1.0
+            mid_l = QPoint(int(((l_p + r_p) / 2) / dpr), int(((t_p + b_p) / 2) / dpr))
+            scr = QGuiApplication.screenAt(mid_l) or prim
+            dpr = scr.devicePixelRatio() or 1.0
+            avail = scr.availableGeometry()
+            wl, wt, wr = int(round(l_p / dpr)), int(round(t_p / dpr)), int(round(r_p / dpr))
+            if not (avail.top() + 120 <= wt <= avail.top() + avail.height() - 100):
+                continue
+            # Sample candidate X across window top edge ensuring it's uncovered right above titlebar
+            lo_x = wl + 90
+            hi_x = wr - 90
+            if hi_x < lo_x:
+                lo_x = wl + 40
+                hi_x = wr - 40
+            if hi_x < lo_x:
+                continue
+            chosen_lx = None
+            for frac in (0.5, 0.32, 0.68, 0.22, 0.78):
+                cx_log = int(round(lo_x + (hi_x - lo_x) * frac))
+                pt_above = PT(int(round(cx_log * dpr)), int(t_p - 6))
+                hit_h = int(user32.WindowFromPoint(pt_above) or 0)
+                if hit_h:
+                    root_h = int(user32.GetAncestor(ctypes.c_void_p(hit_h), 2) or hit_h)  # GA_ROOT=2
+                    if root_h == hwnd:
+                        continue
+                chosen_lx = cx_log
+                break
+            if chosen_lx is None:
+                chosen_lx = int(round((wl + wr) / 2))
+            # Position mascot window so `ledgeY` (`self.y() + win_h - LEDGE_MARGIN`) aligns DEAD-FLUSH on `wt`!
+            bubble_side = "left" if (chosen_lx > avail.center().x()) else "right"
+            # With `#char-slot` (360px) anchored on right when bubble_side=="left", char center is at x+460; else x+180
+            char_off_x = (WINDOW_W - 180) if bubble_side == "left" else 180
+            wx = chosen_lx - char_off_x
+            wx = max(avail.left() - 20, min(wx, avail.left() + avail.width() - WINDOW_W + 20))
+            wy = wt - win_h + LEDGE_MARGIN
+            return hwnd, QPoint(wx, wy), bubble_side, (wx - wl)
+        return None
+
+    def _sync_tracked_window_ledge(self) -> None:
+        hwnd = self._tracked_ledge_hwnd
+        user32 = ctypes.windll.user32
+        if not hwnd or not user32.IsWindow(ctypes.c_void_p(hwnd)) or user32.IsIconic(ctypes.c_void_p(hwnd)) or not user32.IsWindowVisible(ctypes.c_void_p(hwnd)):
+            self._tracked_ledge_hwnd = 0
+            return
+        rc = self._get_dwm_rect_phys(hwnd)
+        if not rc:
+            self._tracked_ledge_hwnd = 0
+            return
+        scr = QGuiApplication.screenAt(QPoint(self.x() + WINDOW_W // 2, self.y() + self._win_h // 2)) or QGuiApplication.primaryScreen()
+        dpr = (scr.devicePixelRatio() if scr else 1.0) or 1.0
+        wl = int(round(rc[0] / dpr))
+        wt = int(round(rc[1] / dpr))
+        nx = wl + self._tracked_ledge_rel_x
+        ny = wt - self._win_h + LEDGE_MARGIN
+        if nx != self.x() or ny != self.y():
+            self.move(nx, ny)
+
+    def _estimate_peek_offset(self, motion: str) -> tuple[int, int]:
+        """Immediate synchronous fallback head-pin offset matching SDChibiController `releasePeekToFullBody`."""
+        if motion in ("taskbar_eye_peek", "window_top_peek"):
+            return (0, 415)
+        if motion == "taskbar_bust_lean":
+            return (0, 305)
+        if motion == "edge_peek_right":
+            return (-260, 175)
+        if motion == "edge_peek_left":
+            return (260, 175)
+        if motion == "edge_hang_top":
+            return (0, -350)
+        return (0, 0)
+
+    def _on_peek_offset_read(self, val: Any) -> None:
+        if isinstance(val, dict):
+            dx = val.get("dx")
+            dy = val.get("dy")
+            if isinstance(dx, (int, float)) and isinstance(dy, (int, float)):
+                self._peek_offset = (int(round(dx)), int(round(dy)))
+
+    def _dock_bust_to_nearest_edge(self) -> None:
+        center = QPoint(self.x() + WINDOW_W // 2, self.y() + self._win_h // 2)
+        scr = QGuiApplication.screenAt(center) or QGuiApplication.primaryScreen()
+        if not scr:
+            return
+        avail = scr.availableGeometry()
+        dists = {
+            "bottom": abs((avail.top() + avail.height()) - (self.y() + self._win_h)),
+            "top": abs(self.y() - avail.top()),
+            "left": abs(self.x() - avail.left()),
+            "right": abs((avail.left() + avail.width()) - (self.x() + WINDOW_W)),
+        }
+        edge = min(dists, key=lambda k: dists[k])
+        nx, ny = self.x(), self.y()
+        if edge == "bottom":
+            nx = max(avail.left(), min(nx, avail.left() + avail.width() - WINDOW_W))
+            ny = avail.top() + avail.height() - self._win_h
+            side = "right" if (nx + WINDOW_W / 2) < avail.center().x() else "left"
+        elif edge == "top":
+            nx = max(avail.left(), min(nx, avail.left() + avail.width() - WINDOW_W))
+            ny = avail.top()
+            side = "right" if (nx + WINDOW_W / 2) < avail.center().x() else "left"
+        elif edge == "left":
+            nx = avail.left()
+            ny = max(avail.top(), min(ny, avail.top() + avail.height() - self._win_h))
+            side = "right"
+        else:
+            nx = avail.left() + avail.width() - WINDOW_W
+            ny = max(avail.top(), min(ny, avail.top() + avail.height() - self._win_h))
+            side = "left"
+        self.move(nx, ny)
+        self._current_anchor = edge
+        try:
+            self.view.page().runJavaScript(
+                f"window.setBustEdgeAnchor && window.setBustEdgeAnchor({json.dumps(edge)}, {json.dumps(side)});"
+            )
+        except Exception:
+            pass
+
     def _load_settings(self) -> dict[str, Any]:
         defaults: dict[str, Any] = {
             "model_mode": "random",  # "random" or specific model id
             "motion_mode": "random",  # "random" or specific motion key
-            "framing_mode": "bust",  # "bust" or "full"
+            "framing_mode": "full",  # "full" (default unclipped) or "bust"
             "click_through": False,  # True = always pass all clicks through
             "mouse_tracking": True,  # Global desktop gaze tracking
             "head_patting": True,  # Head-patting reaction + hearts
@@ -870,7 +1200,13 @@ class MascotOverlayWindow(QMainWindow):
         if ready:
             self._on_module_ready()
 
-    def _pick_model(self, requested_id: str | None, persona: str | None = None, framing_mode: str | None = None) -> dict[str, Any]:
+    def _pick_model(
+        self,
+        requested_id: str | None,
+        persona: str | None = None,
+        framing_mode: str | None = None,
+        requested_motion: str | None = None,
+    ) -> dict[str, Any]:
         if not self.models:
             self.models = load_models()
         if requested_id and requested_id != "random":
@@ -878,8 +1214,38 @@ class MascotOverlayWindow(QMainWindow):
                 if m["id"] == requested_id:
                     return m
 
+        want_walk = (requested_motion == "taskbar_walk")
+        want_peek = requested_motion in (
+            "taskbar_eye_peek", "taskbar_bust_lean", "window_top_peek",
+            "edge_peek_right", "edge_peek_left", "edge_hang_top",
+        )
         mode = self.settings.get("model_mode", "random")
-        eff_framing = str(framing_mode or self.settings.get("framing_mode", "bust")).lower()
+        eff_framing = str(framing_mode or self.settings.get("framing_mode", "full")).lower()
+
+        if want_walk:
+            walkers = [m for m in self.models if _is_3d_walking_model(m)]
+            if persona in AI_PERSONA_KEYS:
+                pw = [m for m in walkers if m.get("persona") == persona]
+                if pw:
+                    return pw[0]
+            if walkers:
+                cands_w = [m for m in walkers if m["id"] != self.last_model_id] or walkers
+                return random.choice(cands_w)
+
+        if want_peek:
+            if mode and mode != "random" and not persona:
+                pinned = next((m for m in self.models if m["id"] == mode), None)
+                if pinned and not _is_3d_walking_model(pinned) and (eff_framing != "full" or pinned.get("supportsFullBody", True)):
+                    return pinned
+            peekers = [m for m in self.models if not _is_3d_walking_model(m) and (eff_framing != "full" or m.get("supportsFullBody", True))]
+            if persona in AI_PERSONA_KEYS:
+                pp = [m for m in peekers if m.get("persona") == persona]
+                if pp:
+                    return random.choice(pp)
+            if peekers:
+                cands_p = [m for m in peekers if m["id"] != self.last_model_id] or peekers
+                return random.choice(cands_p)
+
         # Alarm-type persona routing (Antigravity-chan / Codex-chan / Claude Code-chan)
         if persona in AI_PERSONA_KEYS:
             p_models = [m for m in self.models if m.get("persona") == persona]
@@ -905,28 +1271,46 @@ class MascotOverlayWindow(QMainWindow):
         return random.choice(candidates)
 
     def _pick_motion(self, requested_motion: str | None, model: dict[str, Any]) -> str:
+        can_walk = _is_3d_walking_model(model)
+        if str(model.get("kind", "")).lower() == "toon3d":
+            return "taskbar_walk"
         m = requested_motion or self.settings.get("motion_mode", "random")
         if m and m != "random" and m in MOTION_LABELS:
+            if m == "taskbar_walk" and not can_walk:
+                return "taskbar_eye_peek"
             return m
-        # Weighted edge/corner/taskbar choreography — never random mid-screen!
-        if model.get("style") == "gekkiga" or model.get("kind") == "gekkiga":
-            if random.random() < 0.40:
-                return "corner_dramatic_slam"
-        weighted_pool = [
-            ("taskbar_climb", 22),
-            ("taskbar_pop", 14),
-            ("edge_peek_left", 15),
-            ("edge_peek_right", 15),
-            ("corner_bottom_right", 13),
-            ("corner_bottom_left", 11),
-            ("edge_hang_top", 6),
-            ("corner_dramatic_slam", 4),
-        ]
+        if can_walk:
+            return "taskbar_walk"
+        # Strict 2D motion pool: HANDS-ONLY peeks & bust-lean (ZERO crab-walk!)
+        if str(self.settings.get("framing_mode", "full")).lower() == "bust":
+            weighted_pool = [
+                ("taskbar_bust_lean", 50),
+                ("taskbar_eye_peek", 16),
+                ("window_top_peek", 12),
+                ("edge_peek_right", 9),
+                ("edge_peek_left", 9),
+                ("edge_hang_top", 4),
+            ]
+        else:
+            weighted_pool = [
+                ("taskbar_eye_peek", 28),
+                ("taskbar_bust_lean", 22),
+                ("window_top_peek", 22),
+                ("edge_peek_right", 11),
+                ("edge_peek_left", 11),
+                ("edge_hang_top", 6),
+            ]
         keys = [k for k, _ in weighted_pool]
         weights = [w for _, w in weighted_pool]
         return random.choices(keys, weights=weights, k=1)[0]
 
-    def _compute_placement(self, motion: str, win_h: int = WINDOW_H_BUST) -> tuple[QPoint, str, str]:
+    def _has_neighbor_screen(self, pt: QPoint, cur_screen: Any) -> bool:
+        for s in QGuiApplication.screens():
+            if s != cur_screen and s.geometry().contains(pt):
+                return True
+        return False
+
+    def _compute_placement(self, motion: str, win_h: int = WINDOW_H_FULL) -> tuple[QPoint, str, str]:
         screens = QGuiApplication.screens()
         if not screens:
             return QPoint(200, 200), "right", "bottom"
@@ -935,56 +1319,43 @@ class MascotOverlayWindow(QMainWindow):
         else:
             screen = QGuiApplication.primaryScreen() or screens[0]
 
+        full_geo = screen.geometry()
         avail = screen.availableGeometry()
         left_x = avail.left()
         right_x = avail.left() + avail.width() - WINDOW_W
         top_y = avail.top()
         bottom_y = avail.top() + avail.height() - win_h
-        min_x = left_x + 8
-        max_x = max(min_x, right_x - 8)
-        min_y = top_y + 8
-        max_y = max(min_y, bottom_y - 8)
+        min_x = left_x + 12
+        max_x = max(min_x, right_x - 12)
+        min_y = top_y + 12
+        max_y = max(min_y, bottom_y - 12)
 
-        if motion in ("taskbar_climb", "taskbar_pop"):
+        if motion in ("taskbar_eye_peek", "taskbar_bust_lean"):
+            x = random.randint(min_x, max_x)
+            # 10px overhang so curled fingers drape directly OVER the taskbar border!
+            y = bottom_y + LEDGE_MARGIN
+            bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
+            anchor = "bottom"
+        elif motion == "taskbar_walk":
             x = random.randint(min_x, max_x)
             y = bottom_y
             bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
             anchor = "bottom"
         elif motion == "edge_peek_left":
-            x = left_x
             y = random.randint(min_y, max_y)
+            x = full_geo.left() - LEDGE_MARGIN
             bubble_side = "right"
             anchor = "left"
         elif motion == "edge_peek_right":
-            x = right_x
             y = random.randint(min_y, max_y)
+            x = full_geo.left() + full_geo.width() - WINDOW_W + LEDGE_MARGIN
             bubble_side = "left"
             anchor = "right"
-        elif motion == "corner_bottom_right":
-            x = right_x
-            y = bottom_y
-            bubble_side = "left"
-            anchor = "br"
-        elif motion == "corner_bottom_left":
-            x = left_x
-            y = bottom_y
-            bubble_side = "right"
-            anchor = "bl"
         elif motion == "edge_hang_top":
             x = random.randint(min_x, max_x)
-            y = top_y
+            y = top_y - LEDGE_MARGIN
             bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
             anchor = "top"
-        elif motion == "corner_dramatic_slam":
-            if random.random() < 0.5:
-                x = left_x
-                bubble_side = "right"
-                anchor = "bl"
-            else:
-                x = right_x
-                bubble_side = "left"
-                anchor = "br"
-            y = bottom_y
         else:
             x = random.randint(min_x, max_x)
             y = bottom_y
@@ -1016,19 +1387,53 @@ class MascotOverlayWindow(QMainWindow):
             return
 
         self.last_notification = dict(raw)
-        req_framing = str(raw.get("framing_mode") or self.settings.get("framing_mode", "bust")).lower()
-        model = self._pick_model(raw.get("model_id"), persona=persona, framing_mode=req_framing)
+        req_framing = str(raw.get("framing_mode") or self.settings.get("framing_mode", "full")).lower()
+        req_motion = raw.get("motion")
+        model = self._pick_model(raw.get("model_id"), persona=persona, framing_mode=req_framing, requested_motion=req_motion)
         self.last_model_id = model["id"]
+        self._current_model_can_walk = _is_3d_walking_model(model)
 
         mood = raw.get("mood") or "happy"
         if mood not in ("happy", "explain", "panic"):
             mood = "happy"
 
-        motion = self._pick_motion(raw.get("motion"), model)
-        use_full = (req_framing == "full" and bool(model.get("supportsFullBody", True)))
+        motion = self._pick_motion(req_motion, model)
+        use_full = (req_framing == "full" and bool(model.get("supportsFullBody", True))) or (model.get("kind") == "toon3d" and motion == "taskbar_walk")
         win_h = WINDOW_H_FULL if use_full else WINDOW_H_BUST
         self._win_h = win_h
-        pos, bubble_side, anchor = self._compute_placement(motion, win_h)
+        self._current_is_full = use_full
+
+        # Try real Win32 floating window top-border peek when requested!
+        self._tracked_ledge_hwnd = 0
+        self._tracked_ledge_rel_x = 0
+        if motion == "window_top_peek":
+            found = self._find_open_window_ledge(win_h)
+            if found is not None:
+                self._tracked_ledge_hwnd, pos, bubble_side, self._tracked_ledge_rel_x = found
+                anchor = "bottom"
+            else:
+                motion = "taskbar_eye_peek"
+                pos, bubble_side, anchor = self._compute_placement(motion, win_h)
+        else:
+            pos, bubble_side, anchor = self._compute_placement(motion, win_h)
+
+        self._current_anchor = anchor
+        self._current_motion = motion
+        self._is_peeking = motion in (
+            "taskbar_eye_peek", "taskbar_bust_lean", "window_top_peek",
+            "edge_peek_right", "edge_peek_left", "edge_hang_top",
+        )
+        self._peek_offset = self._estimate_peek_offset(motion) if (self._is_peeking and use_full) else (0, 0)
+        self._walking_active = (motion == "taskbar_walk" and use_full and self._current_model_can_walk)
+        self._walk_paused_js = False
+        self._walk_fx = float(pos.x())
+        self._walk_dir = -1 if bubble_side == "left" else 1
+        self._last_walk_ts = time.monotonic()
+        scr_p = QGuiApplication.screenAt(QPoint(pos.x() + WINDOW_W // 2, pos.y() + win_h // 2)) or QGuiApplication.primaryScreen()
+        if scr_p:
+            av_p = scr_p.availableGeometry()
+            self._walk_min_x = av_p.left() + 12
+            self._walk_max_x = max(self._walk_min_x, av_p.left() + av_p.width() - WINDOW_W - 12)
 
         greetings = model.get("greetings", {}).get(mood) or model.get("greetings", {}).get("happy") or [
             "작업 완료됐어요! ✨"
@@ -1062,8 +1467,10 @@ class MascotOverlayWindow(QMainWindow):
         self._last_ptr_sent_xy = None
         self._last_ptr_flags = None
         self._pet_since = None
-        self._dragging_bubble = False
+        self._press_global = None
+        self._dragging_window = False
         self._drag_last_global = None
+        self._drag_origin_char = False
         self._set_click_through(True, force=True)
 
         # Enforce exact screen-edge geometry before and after show() (Qt6/DWM quirk fix)
@@ -1081,6 +1488,11 @@ class MascotOverlayWindow(QMainWindow):
             self._failsafe_timer.stop()
         script = f"window.showMascot({json.dumps(js_payload, ensure_ascii=False)});"
         self.view.page().runJavaScript(script)
+        if self._is_peeking and use_full:
+            QTimer.singleShot(
+                900,
+                lambda: self.view.page().runJavaScript("window.__PEEK_OFFSET__", self._on_peek_offset_read),
+            )
 
     def cycle_next_style(self) -> None:
         if not self.models:
@@ -1110,16 +1522,22 @@ class MascotOverlayWindow(QMainWindow):
         self._last_ptr_sent_xy = None
         self._last_ptr_flags = None
         self._pet_since = None
-        self._dragging_bubble = False
+        self._press_global = None
+        self._dragging_window = False
         self._drag_last_global = None
+        self._drag_origin_char = False
+        self._is_peeking = False
+        self._walking_active = False
+        self._tracked_ledge_hwnd = 0
         self._set_click_through(True)
         self.hide()
 
 
 def make_tray_icon() -> QIcon:
     for icon_src in (
+        MODELS_DIR / "hisui-tenya" / "thumb.png",
+        MODELS_DIR / "fubuki-live2d" / "thumb.png",
         ROOT_DIR / "assets" / "meshy_live2d" / "raw" / "00_master.png",
-        MODELS_DIR / "anime-2d" / "happy.png",
     ):
         if icon_src.exists():
             pix = QPixmap(str(icon_src))
@@ -1267,8 +1685,8 @@ class AntigravityTrayApp:
         act_cl.triggered.connect(lambda: self.window.handle_notification({"persona": "claude", "mood": "explain", "summary": "Claude Code 작업 완료했어요! ✳"}))
         menu.addAction(act_cl)
 
-        act_hi = QAction("🐉 히스이 텐야 테스트 (전신)", menu)
-        act_hi.triggered.connect(lambda: self.window.handle_notification({"model_id": "hisui-tenya", "framing_mode": "full", "motion": "taskbar_climb", "mood": "happy", "summary": "히스이 텐야 등장! 용 꼬리 흔들~ 🐉"}))
+        act_hi = QAction("🐉 히스이 텐야 테스트 (빼꼼)", menu)
+        act_hi.triggered.connect(lambda: self.window.handle_notification({"model_id": "hisui-tenya", "framing_mode": "full", "motion": "taskbar_bust_lean", "mood": "happy", "summary": "히스이 텐야 등장! 용 꼬리 흔들~ 🐉"}))
         menu.addAction(act_hi)
 
         act_panic = QAction("💦 에러(패닉) 연출 테스트", menu)
@@ -1437,11 +1855,12 @@ class AntigravityTrayApp:
             full_m = next((m for m in self.window.models if m.get("supportsFullBody")), None)
             if full_m:
                 mid = full_m["id"]
+        target_m = next((m for m in self.window.models if m["id"] == mid), None)
         self.window.handle_notification(
             {
                 "model_id": mid,
                 "framing_mode": mode,
-                "motion": "taskbar_climb",
+                "motion": "taskbar_walk" if (mode == "full" and _is_3d_walking_model(target_m)) else ("taskbar_bust_lean" if mode == "bust" else "taskbar_eye_peek"),
                 "mood": "happy",
                 "summary": "전신 모드로 전환했어요! ✨" if mode == "full" else "상반신 모드로 전환했어요! ✨",
                 "duration_ms": 4500,

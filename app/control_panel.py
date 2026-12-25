@@ -156,6 +156,14 @@ QLabel.badge-mmd {
     font-size: 10.5px;
     font-weight: 700;
 }
+QLabel.badge-toon3d {
+    background-color: #0e7490;
+    color: #cffafe;
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-size: 10.5px;
+    font-weight: 700;
+}
 QPushButton {
     background-color: #1e293b;
     color: #e2e8f0;
@@ -261,21 +269,22 @@ def _find_thumb_path(model: dict[str, Any], root_dir: Path, custom_dir: Path | N
         p = root_dir / r
         return p if p.exists() else None
 
+    # Always prefer curated bust showcase thumbnail first (`models/<id>/thumb.png`)!
+    mid = str(model.get("id", "")).strip()
+    if mid:
+        id_thumb = root_dir / "models" / mid / "thumb.png"
+        if id_thumb.exists():
+            return id_thumb
     if model.get("assetsDir"):
         d = resolve_rel(model["assetsDir"])
         if d:
-            for cand in ("normal.png", "happy.png", "parts/head_face.png"):
+            for cand in ("thumb.png", "normal.png", "happy.png", "parts/head_face.png"):
                 if (d / cand).exists():
                     return d / cand
     if model.get("spriteUrl"):
         p = resolve_rel(model["spriteUrl"])
         if p:
             return p
-    mid = str(model.get("id", "")).strip()
-    if mid:
-        id_thumb = root_dir / "models" / mid / "thumb.png"
-        if id_thumb.exists():
-            return id_thumb
     if model.get("model3"):
         m3 = resolve_rel(model["model3"])
         if m3:
@@ -295,9 +304,9 @@ def _find_thumb_path(model: dict[str, Any], root_dir: Path, custom_dir: Path | N
     return None
 
 
-def _make_card_pixmap(model: dict[str, Any], root_dir: Path, custom_dir: Path | None, w: int = 230, h: int = 128) -> QPixmap:
+def _make_card_pixmap(model: dict[str, Any], root_dir: Path, custom_dir: Path | None, w: int = 236, h: int = 130) -> QPixmap:
     pix = QPixmap(w, h)
-    pix.fill(QColor("#0b1222"))
+    pix.fill(QColor("#0d1526"))
     src = _find_thumb_path(model, root_dir, custom_dir)
     if src is not None:
         img = QPixmap(str(src))
@@ -306,28 +315,25 @@ def _make_card_pixmap(model: dict[str, Any], root_dir: Path, custom_dir: Path | 
             painter = QPainter(pix)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, kind != "pixel")
             if kind == "live2d" and img.width() >= 1024 and img.height() >= 1024:
-                # Texture atlas: crop gently centered or show clean icon label
                 painter.drawPixmap(
                     (w - h) // 2, 4, h - 8, h - 8, img.scaled(h - 8, h - 8, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
                 )
             else:
-                # For tall full-body portraits, crop upper half cleanly so face shines!
                 src_crop = img
                 if img.height() > img.width() * 1.25:
-                    src_crop = img.copy(0, 0, img.width(), int(img.height() * 0.56))
+                    src_crop = img.copy(0, 0, img.width(), int(img.height() * 0.52))
                 mode = Qt.TransformationMode.FastTransformation if kind == "pixel" else Qt.TransformationMode.SmoothTransformation
-                scaled = src_crop.scaled(w - 16, h - 12, Qt.AspectRatioMode.KeepAspectRatio, mode)
-                painter.drawPixmap((w - scaled.width()) // 2, (h - scaled.height()) // 2, scaled)
+                scaled = src_crop.scaled(w - 6, h - 2, Qt.AspectRatioMode.KeepAspectRatio, mode)
+                painter.drawPixmap((w - scaled.width()) // 2, h - scaled.height(), scaled)
             painter.end()
             return pix
-    # Clean persona fallback
     painter = QPainter(pix)
     painter.setPen(QColor("#94a3b8"))
     f = painter.font()
-    f.setPointSize(24)
+    f.setPointSize(22)
     f.setBold(True)
     painter.setFont(f)
-    icon_txt = {"mmd": "MMD 3D", "vrm": "VRM 3D", "live2d": "Live2D", "pixel": "DOT", "gekkiga": "극화"}.get(model.get("kind", ""), "AI")
+    icon_txt = {"toon3d": "3D", "mmd": "MMD", "vrm": "VRM", "live2d": "Live2D", "pixel": "도트"}.get(model.get("kind", ""), "AI")
     painter.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, icon_txt)
     painter.end()
     return pix
@@ -342,7 +348,7 @@ class ModelCard(QFrame):
         self.setProperty("class", "card")
         self.setProperty("selected", "true" if selected else "false")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(208)
+        self.setFixedHeight(216)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 10, 10, 10)
@@ -351,25 +357,39 @@ class ModelCard(QFrame):
         img_lbl = QLabel()
         img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         img_lbl.setPixmap(thumb)
-        img_lbl.setStyleSheet("border-radius: 9px; background-color: #0b1222;")
+        img_lbl.setStyleSheet("border-radius: 9px; background-color: #0d1526;")
         lay.addWidget(img_lbl)
 
         name_lbl = QLabel(model.get("name", self.model_id))
         name_lbl.setWordWrap(True)
-        name_lbl.setStyleSheet("font-weight: 700; font-size: 12px; color: #f1f5f9;")
+        name_lbl.setStyleSheet("font-weight: 700; font-size: 12px; color: #f1f5f9; padding-top: 2px;")
         lay.addWidget(name_lbl)
 
         badge_row = QHBoxLayout()
-        badge_row.setSpacing(4)
-        kind = str(model.get("kind", "2d")).upper()
-        b_kind = QLabel(kind)
-        if kind == "MMD":
+        badge_row.setSpacing(5)
+        raw_kind = str(model.get("kind", "2d")).lower()
+        kind_labels = {
+            "toon3d": "3D 카툰",
+            "sd": "2D 리깅",
+            "live2d": "Live2D",
+            "mmd": "MMD 3D",
+            "vrm": "VRM 3D",
+            "pixel": "도트",
+        }
+        b_kind = QLabel(kind_labels.get(raw_kind, raw_kind.upper()))
+        if raw_kind == "mmd":
             b_kind.setProperty("class", "badge-mmd")
+        elif raw_kind == "toon3d":
+            b_kind.setProperty("class", "badge-toon3d")
         else:
             b_kind.setProperty("class", "badge")
         badge_row.addWidget(b_kind)
-        if model.get("supportsFullBody"):
-            b_full = QLabel("전신 지원")
+        if model.get("canWalk"):
+            b_walk = QLabel("3D 산책")
+            b_walk.setProperty("class", "badge-full")
+            badge_row.addWidget(b_walk)
+        elif model.get("supportsFullBody"):
+            b_full = QLabel("손 빼꼼")
             b_full.setProperty("class", "badge-full")
             badge_row.addWidget(b_full)
         else:
@@ -480,10 +500,10 @@ class ControlPanelWindow(QMainWindow):
             ("✨ 안티그래비티", {"persona": "antigravity", "mood": "happy"}),
             ("🟢 코덱스", {"persona": "codex", "mood": "explain"}),
             ("🟠 클로드코드", {"persona": "claude", "mood": "explain"}),
-            ("🐉 히스이 텐야", {"model_id": "hisui-tenya", "framing_mode": "full", "motion": "taskbar_climb", "mood": "happy"}),
+            ("👀 창 위 빼꼼", {"motion": "window_top_peek", "mood": "happy"}),
+            ("🚶 3D 산책", {"motion": "taskbar_walk", "mood": "happy"}),
+            ("🐉 히스이", {"model_id": "hisui-tenya", "motion": "taskbar_bust_lean", "mood": "happy"}),
             ("🦊 후부키", {"model_id": "fubuki-live2d", "mood": "happy"}),
-            ("💦 에러 패닉", {"mood": "panic"}),
-            ("🎲 랜덤", {"mood": "happy"}),
         ]
         for label, extra in quick_defs:
             b = QPushButton(label)
@@ -509,7 +529,7 @@ class ControlPanelWindow(QMainWindow):
         self.btn_bust = QPushButton("상반신 모드")
         self.btn_bust.setProperty("class", "seg")
         self.btn_bust.clicked.connect(lambda: self._on_framing_clicked("bust"))
-        self.btn_full = QPushButton("전신 모드")
+        self.btn_full = QPushButton("전신 모드 (기본)")
         self.btn_full.setProperty("class", "seg")
         self.btn_full.clicked.connect(lambda: self._on_framing_clicked("full"))
         top.addWidget(self.btn_bust)
@@ -524,7 +544,7 @@ class ControlPanelWindow(QMainWindow):
         top.addWidget(btn_folder)
         lay.addLayout(top)
 
-        hint = QLabel("💡 커스텀 Live2D (.model3.json) · MMD (.pmx/.pmd + 선택 .vmd) · VRM (.vrm) · 2D PNG 폴더를 넣은 뒤 '모델 다시 스캔'을 누르면 바로 추가돼요!")
+        hint = QLabel("💡 3D 카툰 모델은 작업표시줄 위를 자연스럽게 산책하고, 2D 모델은 손만 빼꼼·창 상단 빼꼼으로 등장해요! (커스텀 Live2D · MMD · VRM · GLB · 2D 추가 지원)")
         hint.setProperty("class", "hint")
         lay.addWidget(hint)
 
@@ -648,7 +668,7 @@ class ControlPanelWindow(QMainWindow):
             model_mode = s.get("model_mode", "random")
             self.chk_random.setChecked(model_mode == "random")
 
-            frame_mode = s.get("framing_mode", "bust")
+            frame_mode = s.get("framing_mode", "full")
             self.btn_bust.setProperty("active", "true" if frame_mode == "bust" else "false")
             self.btn_full.setProperty("active", "true" if frame_mode == "full" else "false")
             self.btn_bust.style().unpolish(self.btn_bust); self.btn_bust.style().polish(self.btn_bust)
@@ -716,10 +736,12 @@ class ControlPanelWindow(QMainWindow):
             fm = next((m for m in models if m.get("supportsFullBody")), None)
             if fm:
                 mid = fm["id"]
+        target_m = next((m for m in models if m["id"] == mid), None)
+        is_walker = bool(target_m and str(target_m.get("kind", "")).lower() in ("toon3d", "3d", "vrm", "mmd") and target_m.get("canWalk", True))
         self._on_trigger({
             "model_id": None if mid == "random" else mid,
             "framing_mode": mode,
-            "motion": "taskbar_climb",
+            "motion": "taskbar_walk" if (mode == "full" and is_walker) else ("taskbar_bust_lean" if mode == "bust" else "taskbar_eye_peek"),
             "mood": "happy",
             "summary": "전신 모드로 전환했어요! ✨" if mode == "full" else "상반신 모드로 전환했어요! ✨",
             "force": True,
