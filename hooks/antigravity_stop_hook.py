@@ -1,26 +1,28 @@
 """
-Antigravity Global Stop Hook -> Antigravity-chan Desktop Mascot Bridge.
+Multi-Agent Global Stop Hook -> Antigravity-chan Desktop Mascot Bridge.
 
-Reads Antigravity Stop hook JSON payload from stdin, extracts a clean summary
-of the just-completed task from transcript.jsonl, ensures the Antigravity-chan
-desktop overlay daemon is running, and triggers a cute random pop-in notification!
+Supports:
+- Antigravity (`terminationReason`, `transcriptPath`, `lastUserInput`)
+- Claude Code (`stop_hook_active`, `last_assistant_message`, `transcript_path`)
+- Gemini CLI (`prompt_response`, `transcript_path`)
 
-Always prints `{}` on stdout and exits 0 so it never blocks Antigravity.
+Respects `settings.json -> sources.ai_agents`. Always prints `{}` and exits 0.
 """
 from __future__ import annotations
 
+import argparse
 import json
-import os
 import re
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 APP_SCRIPT = ROOT_DIR / "app" / "mascot_app.py"
+LAUNCH_VBS = ROOT_DIR / "launch_daemon_silent.vbs"
+SETTINGS_PATH = ROOT_DIR / "settings.json"
 VENV_PYTHONW = ROOT_DIR / ".venv" / "Scripts" / "pythonw.exe"
 VENV_PYTHON = ROOT_DIR / ".venv" / "Scripts" / "python.exe"
 LOG_PATH = ROOT_DIR / "hooks" / "last_hook.log"
@@ -36,6 +38,19 @@ def log_debug(msg: str) -> None:
         pass
 
 
+def is_ai_agents_enabled() -> bool:
+    if not SETTINGS_PATH.exists():
+        return True
+    try:
+        data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+        sources = data.get("sources")
+        if isinstance(sources, dict) and "ai_agents" in sources:
+            return bool(sources["ai_agents"])
+    except Exception:
+        pass
+    return True
+
+
 def is_daemon_alive() -> bool:
     try:
         with urllib.request.urlopen(f"{DAEMON_BASE}/health", timeout=0.6) as resp:
@@ -47,23 +62,33 @@ def is_daemon_alive() -> bool:
 def ensure_daemon_running() -> bool:
     if is_daemon_alive():
         return True
-    exe = VENV_PYTHONW if VENV_PYTHONW.exists() else (VENV_PYTHON if VENV_PYTHON.exists() else Path(sys.executable))
-    creation_flags = 0x00000008 | 0x08000000  # DETACHED_PROCESS | CREATE_NO_WINDOW
     try:
-        subprocess.Popen(
-            [str(exe), str(APP_SCRIPT)],
-            cwd=str(ROOT_DIR),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=creation_flags,
-            close_fds=True,
-        )
+        if LAUNCH_VBS.exists():
+            subprocess.Popen(
+                ["wscript.exe", "//B", str(LAUNCH_VBS)],
+                cwd=str(ROOT_DIR),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+            )
+        else:
+            exe = VENV_PYTHONW if VENV_PYTHONW.exists() else (VENV_PYTHON if VENV_PYTHON.exists() else Path(sys.executable))
+            creation_flags = 0x00000008 | 0x08000000  # DETACHED_PROCESS | CREATE_NO_WINDOW
+            subprocess.Popen(
+                [str(exe), str(APP_SCRIPT)],
+                cwd=str(ROOT_DIR),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creation_flags,
+                close_fds=True,
+            )
     except Exception as exc:
         log_debug(f"Failed launching daemon: {exc}")
         return False
 
-    for _ in range(25):
+    for _ in range(30):
         time.sleep(0.15)
         if is_daemon_alive():
             return True
@@ -73,14 +98,12 @@ def ensure_daemon_running() -> bool:
 def clean_markdown(text: str, max_chars: int = 62) -> str:
     if not text:
         return ""
-    # Remove fenced code blocks, URLs, and markdown noise
     text = re.sub(r"```[\s\S]*?```", "", text)
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
     text = re.sub(r"https?://\S+", "", text)
     text = re.sub(r"^#{1,6}\s+", "", text, flags=re.MULTILINE)
     text = re.sub(r"^\s*[-*>]\s+", "", text, flags=re.MULTILINE)
     text = text.replace("**", "").replace("__", "").replace("`", "")
-    # Pick the first meaningful short sentence!
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     if not lines:
         return "작업 완료했어요! ✨"
@@ -92,13 +115,23 @@ def clean_markdown(text: str, max_chars: int = 62) -> str:
     return sent
 
 
-def extract_latest_summary(transcript_path: str, last_user_input: str, error_msg: str) -> str:
+def extract_latest_summary(hook_data: dict, agent_name: str, error_msg: str) -> str:
     if error_msg:
-        return clean_markdown(f"오류 내용: {error_msg}", max_chars=210)
+        return clean_markdown(f"🤖 {agent_name} · 오류: {error_msg}", max_chars=62)
 
+    # Claude Code direct field
+    last_msg = hook_data.get("last_assistant_message")
+    if isinstance(last_msg, str) and last_msg.strip():
+        return clean_markdown(last_msg)
+
+    # Gemini CLI direct field
+    prompt_resp = hook_data.get("prompt_response")
+    if isinstance(prompt_resp, str) and prompt_resp.strip():
+        return clean_markdown(prompt_resp)
+
+    transcript_path = str(hook_data.get("transcriptPath") or hook_data.get("transcript_path") or "")
     if transcript_path:
         p = Path(transcript_path)
-        # Prefer transcript_full.jsonl if present so nothing is truncated
         full_p = p.with_name("transcript_full.jsonl")
         candidate = full_p if full_p.exists() else p
         if candidate.exists():
@@ -112,22 +145,32 @@ def extract_latest_summary(transcript_path: str, last_user_input: str, error_msg
                         entry = json.loads(raw_line)
                     except Exception:
                         continue
-                    if entry.get("source") != "MODEL" or entry.get("type") != "PLANNER_RESPONSE":
-                        continue
-                    # Extract assistant visible text (never internal thinking)
-                    for key in ("content", "response", "text", "message"):
-                        val = entry.get(key)
-                        if isinstance(val, str) and val.strip():
-                            cleaned = clean_markdown(val)
-                            if cleaned:
-                                return cleaned
+                    # Antigravity schema
+                    if entry.get("source") == "MODEL" and entry.get("type") == "PLANNER_RESPONSE":
+                        for key in ("content", "response", "text", "message"):
+                            val = entry.get(key)
+                            if isinstance(val, str) and val.strip():
+                                cleaned = clean_markdown(val)
+                                if cleaned:
+                                    return cleaned
+                    # Claude Code / generic JSONL assistant message
+                    if entry.get("type") == "assistant" or entry.get("role") == "assistant":
+                        msg = entry.get("message") or entry
+                        content = msg.get("content") if isinstance(msg, dict) else None
+                        if isinstance(content, str) and content.strip():
+                            return clean_markdown(content)
+                        if isinstance(content, list):
+                            for blk in content:
+                                if isinstance(blk, dict) and blk.get("type") == "text" and blk.get("text"):
+                                    return clean_markdown(str(blk["text"]))
             except Exception as exc:
                 log_debug(f"Transcript parse error: {exc}")
 
+    last_user_input = str(hook_data.get("lastUserInput") or "")
     if last_user_input:
-        cleaned_req = clean_markdown(last_user_input, max_chars=130)
-        return f"요청하신 작업을 완료했어요!\n「{cleaned_req}」"
-    return "Antigravity 작업이 완료되었습니다!"
+        cleaned_req = clean_markdown(last_user_input, max_chars=48)
+        return f"🤖 {agent_name} · 「{cleaned_req}」 완료!"
+    return f"🤖 {agent_name} 작업이 완료되었어요!"
 
 
 def post_notification(payload: dict) -> None:
@@ -143,7 +186,15 @@ def post_notification(payload: dict) -> None:
 
 
 def main() -> None:
-    raw_in = ""
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--agent", default="Antigravity")
+    args, _ = parser.parse_known_args()
+
+    # Check toggle FIRST — do not even spawn the daemon when AI Agents alerts are OFF!
+    if not is_ai_agents_enabled():
+        print("{}")
+        return
+
     try:
         raw_in = sys.stdin.read()
         hook_data = json.loads(raw_in) if raw_in.strip() else {}
@@ -154,37 +205,34 @@ def main() -> None:
     reason = str(hook_data.get("terminationReason", "NO_TOOL_CALL"))
     fully_idle = hook_data.get("fullyIdle", True)
     error_msg = str(hook_data.get("error", "") or "")
-    transcript_path = str(hook_data.get("transcriptPath", "") or "")
-    last_user_input = str(hook_data.get("lastUserInput", "") or "")
 
-    # Skip if user manually canceled
     if reason == "USER_CANCELED":
         print("{}")
         return
-
-    # Only pop up when finished (fully idle) or when an error happened
     if not fully_idle and reason != "ERROR" and not error_msg:
         print("{}")
         return
 
     mood = "panic" if (reason == "ERROR" or error_msg) else "explain"
-    summary = extract_latest_summary(transcript_path, last_user_input, error_msg)
+    summary = extract_latest_summary(hook_data, args.agent, error_msg)
 
     try:
         if ensure_daemon_running():
             post_notification(
                 {
+                    "source": "ai_agents",
+                    "via": "hook",
+                    "app_id": args.agent,
                     "mood": mood,
                     "summary": summary,
                 }
             )
-            log_debug(f"Notified OK (reason={reason}, mood={mood}, len={len(summary)})")
+            log_debug(f"Notified OK (agent={args.agent}, reason={reason}, mood={mood}, len={len(summary)})")
         else:
             log_debug("Daemon could not be reached after spawn attempt.")
     except Exception as exc:
         log_debug(f"Notification failed: {exc}")
 
-    # Always output valid empty Stop hook JSON so Antigravity proceeds cleanly
     print("{}")
 
 

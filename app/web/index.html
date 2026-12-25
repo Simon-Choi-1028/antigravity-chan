@@ -43,8 +43,10 @@
     pointer-events: none;
   }
   #stage.anchor-bottom { padding: 12px 10px 0 10px; align-items: flex-end;   justify-content: center; }
-  #stage.anchor-bl     { padding: 12px 10px 0 4px;  align-items: flex-end;   justify-content: flex-start; }
-  #stage.anchor-br     { padding: 12px 4px  0 10px; align-items: flex-end;   justify-content: flex-end; }
+  #stage.anchor-bl     { padding: 12px 10px 0 0;    align-items: flex-end;   justify-content: flex-start; }
+  #stage.anchor-br     { padding: 12px 0    0 10px; align-items: flex-end;   justify-content: flex-end; }
+  #stage.anchor-bl #char-slot { margin-left: -76px; }
+  #stage.anchor-br #char-slot { margin-right: -76px; }
   #stage.anchor-left   { padding: 10px 10px 10px 0; align-items: center;     justify-content: flex-start; }
   #stage.anchor-right  { padding: 10px 0    10px 10px; align-items: center;  justify-content: flex-end; }
   #stage.anchor-top    { padding: 0    10px 12px 10px; align-items: flex-start; justify-content: center; }
@@ -86,6 +88,14 @@
     0%   { transform: translateY(-105%); }
     100% { transform: translateY(0); }
   }
+  @keyframes slide-in-bl {
+    0%   { transform: translate(-45%, 105%); }
+    100% { transform: translate(0, 0); }
+  }
+  @keyframes slide-in-br {
+    0%   { transform: translate(45%, 105%); }
+    100% { transform: translate(0, 0); }
+  }
 
   @keyframes slide-out-bottom {
     0%   { transform: translateY(0); }
@@ -103,20 +113,28 @@
     0%   { transform: translateY(0); }
     100% { transform: translateY(-106%); }
   }
+  @keyframes slide-out-bl {
+    0%   { transform: translate(0, 0); }
+    100% { transform: translate(-45%, 106%); }
+  }
+  @keyframes slide-out-br {
+    0%   { transform: translate(0, 0); }
+    100% { transform: translate(45%, 106%); }
+  }
 
-  .slide-in-bottom,
-  .slide-in-bl,
-  .slide-in-br    { animation: slide-in-bottom 0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-  .slide-in-left  { animation: slide-in-left   0.54s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-  .slide-in-right { animation: slide-in-right  0.54s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-  .slide-in-top   { animation: slide-in-top    0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  .slide-in-bottom { animation: slide-in-bottom 0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  .slide-in-bl     { animation: slide-in-bl     0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  .slide-in-br     { animation: slide-in-br     0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  .slide-in-left   { animation: slide-in-left   0.54s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  .slide-in-right  { animation: slide-in-right  0.54s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  .slide-in-top    { animation: slide-in-top    0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 
-  .slide-out-bottom,
-  .slide-out-bl,
-  .slide-out-br    { animation: slide-out-bottom 0.38s ease-in forwards !important; }
-  .slide-out-left  { animation: slide-out-left   0.38s ease-in forwards !important; }
-  .slide-out-right { animation: slide-out-right  0.38s ease-in forwards !important; }
-  .slide-out-top   { animation: slide-out-top    0.38s ease-in forwards !important; }
+  .slide-out-bottom { animation: slide-out-bottom 0.38s ease-in forwards !important; }
+  .slide-out-bl     { animation: slide-out-bl     0.38s ease-in forwards !important; }
+  .slide-out-br     { animation: slide-out-br     0.38s ease-in forwards !important; }
+  .slide-out-left   { animation: slide-out-left   0.38s ease-in forwards !important; }
+  .slide-out-right  { animation: slide-out-right  0.38s ease-in forwards !important; }
+  .slide-out-top    { animation: slide-out-top    0.38s ease-in forwards !important; }
 
   /* Square 360x360 Character Viewport — rotating around 50% 50% maps the bottom cut-line
      dead-flush onto bottom/left/right/top bezel edges with zero layout box drift! */

@@ -17,7 +17,14 @@ import threading
 import time
 import urllib.parse
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+
+# Ensure sibling modules in app/ are importable regardless of cwd
+APP_DIR = Path(__file__).resolve().parent
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
+
+from notification_watcher import WindowsNotificationWatcher
 
 # Enable smooth WebGL for 3D GLB models inside transparent QtWebEngine
 os.environ.setdefault(
@@ -43,6 +50,25 @@ PORT = 47821
 
 WINDOW_W = 640
 WINDOW_H = 380
+
+DEFAULT_SOURCES: dict[str, bool] = {
+    "ai_agents": True,
+    "messengers": True,
+    "phone_link": True,
+}
+SOURCE_ALIASES: dict[str, str] = {
+    "ai_agent": "ai_agents",
+    "ai_agents": "ai_agents",
+    "messenger": "messengers",
+    "messengers": "messengers",
+    "phone": "phone_link",
+    "phone_link": "phone_link",
+}
+SOURCE_MENU_ITEMS: list[tuple[str, str, str]] = [
+    ("ai_agents", "🤖 AI 에이전트 알림 (Antigravity · Claude · Cursor)", "🤖 AI 에이전트"),
+    ("messengers", "💬 메신저 알림 (카카오톡 · Discord · Slack · Telegram)", "💬 메신저"),
+    ("phone_link", "📱 Windows 휴대폰과 연결 (문자 · 모바일 카톡 · 앱)", "📱 휴대폰과 연결"),
+]
 
 MOTIONS: list[tuple[str, str]] = [
     ("taskbar_climb", "작업표시줄 잡고 올라오기"),
@@ -170,6 +196,7 @@ class LoggingWebPage(QWebEnginePage):
 
 class BridgeSignals(QObject):
     notify_received = Signal(dict)
+    settings_changed = Signal(dict)
     ready_received = Signal()
     dismiss_requested = Signal()
     next_style_requested = Signal()
@@ -178,6 +205,7 @@ class BridgeSignals(QObject):
 
 class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
     signals: BridgeSignals | None = None
+    get_settings: Callable[[], dict[str, Any]] | None = None
 
     def log_message(self, format: str, *args: Any) -> None:
         return  # Keep console clean
@@ -224,6 +252,10 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         if req_path == "/health":
             self._send_json(200, {"status": "ok", "app": "antigravity-chan"})
             return
+        if req_path == "/api/settings":
+            cur = LocalMascotHTTPHandler.get_settings() if LocalMascotHTTPHandler.get_settings else {"sources": dict(DEFAULT_SOURCES)}
+            self._send_json(200, cur)
+            return
         if req_path == "/" or req_path == "/index.html":
             self._serve_file(WEB_DIR / "index.html")
             return
@@ -257,6 +289,30 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
             if self.signals:
                 self.signals.notify_received.emit(payload)
             self._send_json(200, {"status": "queued"})
+            return
+
+        if req_path == "/api/settings":
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                payload = json.loads(body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("JSON body must be an object")
+            except Exception as exc:
+                self._send_json(400, {"error": f"Invalid JSON: {exc}"})
+                return
+            if self.signals:
+                self.signals.settings_changed.emit(payload)
+            cur = LocalMascotHTTPHandler.get_settings() if LocalMascotHTTPHandler.get_settings else {}
+            merged_sources = dict(DEFAULT_SOURCES)
+            if isinstance(cur.get("sources"), dict):
+                merged_sources.update({k: bool(v) for k, v in cur["sources"].items()})
+            if isinstance(payload.get("sources"), dict):
+                for k, v in payload["sources"].items():
+                    nk = SOURCE_ALIASES.get(str(k), str(k))
+                    if nk in DEFAULT_SOURCES:
+                        merged_sources[nk] = bool(v)
+            self._send_json(200, {"ok": True, "sources": merged_sources})
             return
 
         if req_path == "/api/ready":
@@ -299,6 +355,7 @@ class MascotOverlayWindow(QMainWindow):
         self.pending_payload: dict[str, Any] | None = None
         self.last_notification: dict[str, Any] | None = None
         self.last_model_id: str | None = None
+        self.last_direct_agent_ts: float = 0.0
 
         self.setWindowTitle("Antigravity-chan")
         self.setFixedSize(WINDOW_W, WINDOW_H)
@@ -330,19 +387,36 @@ class MascotOverlayWindow(QMainWindow):
         self.signals.move_requested.connect(self._on_drag_move)
 
     def _load_settings(self) -> dict[str, Any]:
-        defaults = {
+        defaults: dict[str, Any] = {
             "model_mode": "random",  # "random" or specific model id
             "motion_mode": "random",  # "random" or specific motion key
             "monitor_mode": "all",  # "primary" or "all"
             "duration_ms": 12000,  # 0 = manual close
+            "sources": dict(DEFAULT_SOURCES),
         }
         if SETTINGS_PATH.exists():
             try:
                 saved = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-                defaults.update(saved)
+                if isinstance(saved, dict):
+                    saved_sources = saved.pop("sources", None)
+                    defaults.update(saved)
+                    merged = dict(DEFAULT_SOURCES)
+                    if isinstance(saved_sources, dict):
+                        for k, v in saved_sources.items():
+                            nk = SOURCE_ALIASES.get(str(k), str(k))
+                            if nk in DEFAULT_SOURCES:
+                                merged[nk] = bool(v)
+                    defaults["sources"] = merged
             except Exception:
                 pass
         return defaults
+
+    def is_source_enabled(self, source: str) -> bool:
+        key = SOURCE_ALIASES.get(str(source or ""), str(source or ""))
+        sources = self.settings.get("sources")
+        if not isinstance(sources, dict):
+            return True
+        return bool(sources.get(key, True))
 
     def save_settings(self) -> None:
         try:
@@ -417,60 +491,79 @@ class MascotOverlayWindow(QMainWindow):
             screen = QGuiApplication.primaryScreen() or screens[0]
 
         avail = screen.availableGeometry()
-        min_x = avail.left() + 8
-        max_x = max(min_x, avail.right() - WINDOW_W - 8)
-        min_y = avail.top() + 8
-        max_y = max(min_y, avail.bottom() - WINDOW_H - 8)
+        left_x = avail.left()
+        right_x = avail.left() + avail.width() - WINDOW_W
+        top_y = avail.top()
+        bottom_y = avail.top() + avail.height() - WINDOW_H
+        min_x = left_x + 8
+        max_x = max(min_x, right_x - 8)
+        min_y = top_y + 8
+        max_y = max(min_y, bottom_y - 8)
 
         if motion in ("taskbar_climb", "taskbar_pop"):
             x = random.randint(min_x, max_x)
-            y = avail.bottom() - WINDOW_H + 1
+            y = bottom_y
             bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
             anchor = "bottom"
         elif motion == "edge_peek_left":
-            x = avail.left()
+            x = left_x
             y = random.randint(min_y, max_y)
             bubble_side = "right"
             anchor = "left"
         elif motion == "edge_peek_right":
-            x = avail.right() - WINDOW_W + 1
+            x = right_x
             y = random.randint(min_y, max_y)
             bubble_side = "left"
             anchor = "right"
         elif motion == "corner_bottom_right":
-            x = avail.right() - WINDOW_W + 1
-            y = avail.bottom() - WINDOW_H + 1
+            x = right_x
+            y = bottom_y
             bubble_side = "left"
             anchor = "br"
         elif motion == "corner_bottom_left":
-            x = avail.left()
-            y = avail.bottom() - WINDOW_H + 1
+            x = left_x
+            y = bottom_y
             bubble_side = "right"
             anchor = "bl"
         elif motion == "edge_hang_top":
             x = random.randint(min_x, max_x)
-            y = avail.top()
+            y = top_y
             bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
             anchor = "top"
         elif motion == "corner_dramatic_slam":
             if random.random() < 0.5:
-                x = avail.left()
+                x = left_x
                 bubble_side = "right"
                 anchor = "bl"
             else:
-                x = avail.right() - WINDOW_W + 1
+                x = right_x
                 bubble_side = "left"
                 anchor = "br"
-            y = avail.bottom() - WINDOW_H + 1
+            y = bottom_y
         else:
             x = random.randint(min_x, max_x)
-            y = avail.bottom() - WINDOW_H + 1
+            y = bottom_y
             bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
             anchor = "bottom"
 
         return QPoint(x, y), bubble_side, anchor
 
     def handle_notification(self, raw: dict[str, Any]) -> None:
+        raw_src = str(raw.get("source") or "").strip().lower()
+        src = SOURCE_ALIASES.get(raw_src, raw_src)
+        via = str(raw.get("via") or "").strip().lower()
+        force = bool(raw.get("force", False))
+
+        if src in DEFAULT_SOURCES:
+            if not force and not self.is_source_enabled(src):
+                return
+            if src == "ai_agents":
+                if via == "hook":
+                    self.last_direct_agent_ts = time.monotonic()
+                elif via == "toast" and "antigravity" in str(raw.get("app_id", "")).lower():
+                    if time.monotonic() - self.last_direct_agent_ts < 6.0:
+                        return
+
         if not self.page_ready:
             self.pending_payload = raw
             return
@@ -507,8 +600,10 @@ class MascotOverlayWindow(QMainWindow):
             "duration_ms": duration_ms,
         }
 
-        self.move(pos)
+        # Enforce exact screen-edge geometry before and after show() (Qt6/DWM quirk fix)
+        self.setGeometry(pos.x(), pos.y(), WINDOW_W, WINDOW_H)
         self.show()
+        self.move(pos)
         self.raise_()
         script = f"window.showMascot({json.dumps(js_payload, ensure_ascii=False)});"
         self.view.page().runJavaScript(script)
@@ -550,11 +645,20 @@ class AntigravityTrayApp:
         self.signals = BridgeSignals()
         LocalMascotHTTPHandler.signals = self.signals
 
+        self.window = MascotOverlayWindow(self.signals)
+        LocalMascotHTTPHandler.get_settings = lambda: dict(self.window.settings)
+        self.signals.settings_changed.connect(self._apply_settings_patch)
+
         self.server = ReusableThreadingHTTPServer((HOST, PORT), LocalMascotHTTPHandler)
         self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.server_thread.start()
 
-        self.window = MascotOverlayWindow(self.signals)
+        self.watcher = WindowsNotificationWatcher(
+            on_notify=lambda payload: self.signals.notify_received.emit(payload),
+            is_source_enabled=self.window.is_source_enabled,
+        )
+        self.watcher.start()
+
         self.tray = QSystemTrayIcon(make_tray_icon(), self.app)
         self.tray.setToolTip("안티그래비티-쨩 (작업 완료 알림 대기 중)")
         self._build_menu()
@@ -608,6 +712,18 @@ class AntigravityTrayApp:
             )
         )
         menu.addAction(act_panic)
+
+        menu.addSeparator()
+
+        # Notification Source Toggles (AI Agents + Messengers + Windows Phone Link)
+        src_menu = QMenu("🔔 알림 소스 켜기 / 끄기", menu)
+        cur_sources = self.window.settings.get("sources", DEFAULT_SOURCES)
+        for key, label, _short in SOURCE_MENU_ITEMS:
+            act = QAction(label, src_menu, checkable=True)
+            act.setChecked(bool(cur_sources.get(key, True)))
+            act.triggered.connect(functools.partial(self._toggle_source, key))
+            src_menu.addAction(act)
+        menu.addMenu(src_menu)
 
         menu.addSeparator()
 
@@ -701,6 +817,45 @@ class AntigravityTrayApp:
         self.window.settings[key] = val
         self.window.save_settings()
 
+    def _apply_settings_patch(self, patch: dict[str, Any]) -> None:
+        if not isinstance(patch, dict):
+            return
+        if isinstance(patch.get("sources"), dict):
+            sources = dict(DEFAULT_SOURCES)
+            cur = self.window.settings.get("sources")
+            if isinstance(cur, dict):
+                sources.update({k: bool(v) for k, v in cur.items() if k in DEFAULT_SOURCES})
+            for k, v in patch["sources"].items():
+                nk = SOURCE_ALIASES.get(str(k), str(k))
+                if nk in DEFAULT_SOURCES:
+                    sources[nk] = bool(v)
+            self.window.settings["sources"] = sources
+        for key in ("model_mode", "motion_mode", "monitor_mode", "duration_ms"):
+            if key in patch:
+                self.window.settings[key] = patch[key]
+        self.window.save_settings()
+        self._build_menu()
+
+    def _toggle_source(self, key: str, checked: bool) -> None:
+        sources = dict(DEFAULT_SOURCES)
+        cur = self.window.settings.get("sources")
+        if isinstance(cur, dict):
+            sources.update({k: bool(v) for k, v in cur.items() if k in DEFAULT_SOURCES})
+        sources[key] = bool(checked)
+        self.window.settings["sources"] = sources
+        self.window.save_settings()
+        self._build_menu()
+        short_label = dict((k, s) for k, _, s in SOURCE_MENU_ITEMS).get(key, key)
+        msg = f"{short_label} 알림을 켰어요! ✨" if checked else f"🔕 {short_label} 알림을 껐어요."
+        self.window.handle_notification(
+            {
+                "mood": "happy" if checked else "explain",
+                "summary": msg,
+                "duration_ms": 3500,
+                "force": True,
+            }
+        )
+
     def _select_and_preview_model(self, model_id: str) -> None:
         self._set_setting("model_mode", model_id)
         self._trigger_demo(model_id=model_id)
@@ -716,6 +871,10 @@ class AntigravityTrayApp:
         )
 
     def _quit(self) -> None:
+        try:
+            self.watcher.stop()
+        except Exception:
+            pass
         self.tray.hide()
         self.server.shutdown()
         self.app.quit()

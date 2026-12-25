@@ -23,6 +23,26 @@ Desktop Mate 스타일의 투명 오버레이 데스크톱 마스코트입니다
 
 ---
 
+## 알림 소스 (기본 모두 ON · 켜기/끄기 지원)
+
+시스템 트레이 우클릭 → **`🔔 알림 소스 켜기 / 끄기`** 에서 개별적으로 즉시 켜고 끌 수 있습니다 (`settings.json` 자동 저장).
+
+| 키 | 대상 | 감지 방식 |
+| :--- | :--- | :--- |
+| `ai_agents` | 🤖 AI 에이전트 (Antigravity · Claude Code · Gemini CLI · Cursor · ChatGPT · Windsurf · Copilot) | 글로벌 `Stop` 훅 + Windows 토스트 (중복 자동 제거) |
+| `messengers` | 💬 메신저 알림 (카카오톡 · Discord · Slack · Telegram · Teams · LINE · WhatsApp · 웹 메신저) | Windows 토스트 DB + 카카오톡 PC 팝업 감지 |
+| `phone_link` | 📱 Windows 휴대폰과의 연결 (문자 · 모바일 카톡 · Instagram · 파일 전송 등) | Windows 토스트 DB (`Microsoft.YourPhone` / `CrossDevice`) |
+
+CLI로 상태 조회·전환:
+
+```powershell
+.venv\Scripts\python tools\trigger_test.py --status
+.venv\Scripts\python tools\trigger_test.py --disable phone_link
+.venv\Scripts\python tools\trigger_test.py --enable all
+```
+
+---
+
 ## 조작법
 
 - **캐릭터 클릭**: Live2D 모션·표정 순환 / VRM 포즈 순환 (`point` → `wave` → `grip` → `cheer`)
