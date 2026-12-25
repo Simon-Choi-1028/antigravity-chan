@@ -53,10 +53,21 @@ def _largest_keep(mask: np.ndarray) -> np.ndarray:
     return good[lbl]
 
 
-def extract_framed(src_path: Path, top_margin_frac: float = 0.17) -> Image.Image:
+def extract_framed(src_path: Path, top_margin_frac: float = 0.17, strict_border_key: bool = False) -> Image.Image:
     rgb = np.array(Image.open(src_path).convert("RGB"))
     r, g, b = rgb[..., 0].astype(np.float32), rgb[..., 1].astype(np.float32), rgb[..., 2].astype(np.float32)
-    is_green = (g > 135.0) & (r < 120.0) & (b < 120.0) & (g > np.maximum(r, b) + 45.0)
+    if strict_border_key and HAS_SCIPY:
+        # Border-connected chroma key so interior emerald crystal horns/eyes stay 100% solid!
+        cand_green = (g > 155.0) & (r < 120.0) & (b < 120.0) & (g > np.maximum(r, b) + 55.0)
+        lbl, _ = ndimage.label(cand_green)
+        border_labels = set(np.unique(lbl[0, :])) | set(np.unique(lbl[-1, :])) | set(np.unique(lbl[:, 0])) | set(np.unique(lbl[:, -1]))
+        border_labels.discard(0)
+        is_green = np.isin(lbl, list(border_labels))
+        # Also remove small fully-enclosed green gaps between arm and hair only if very neon pure #00FF00
+        pure_neon = (g > 210.0) & (r < 65.0) & (b < 65.0) & (g > np.maximum(r, b) + 145.0)
+        is_green = is_green | pure_neon
+    else:
+        is_green = (g > 135.0) & (r < 120.0) & (b < 120.0) & (g > np.maximum(r, b) + 45.0)
     fg = _erode(_largest_keep(~is_green), iters=1)
     inner = _erode(fg, iters=2)
     rim = fg & (~inner)
@@ -144,6 +155,7 @@ def split_sd_parts(
     back_hair_im: Image.Image,
     crown_acc_im: Image.Image | None,
     has_waving_arm_left: bool = True,
+    has_waving_arm_right: bool = False,
 ) -> None:
     parts_dir = out_dir / "parts"
     parts_dir.mkdir(parents=True, exist_ok=True)
@@ -153,13 +165,15 @@ def split_sd_parts(
 
     # Separate articulated waving arm cleanly without opaque shoulder balls!
     arm_l_poly = [(68, 465), (232, 458), (242, 620), (222, 719), (82, 719), (58, 565)] if has_waving_arm_left else [(140, 535), (235, 535), (225, 719), (125, 719)]
-    arm_r_poly = [(488, 540), (620, 550), (635, 719), (498, 719)]
+    arm_r_poly = [(488, 445), (656, 445), (668, 585), (636, 719), (492, 719)] if has_waving_arm_right else [(488, 540), (620, 550), (635, 719), (498, 719)]
 
     m_arm_l = _soft_poly(SIZE, SIZE, arm_l_poly, feather=4.0)
     m_arm_r = _soft_poly(SIZE, SIZE, arm_r_poly, feather=4.0)
     m_head = _soft_poly(SIZE, SIZE, [(115, 105), (605, 105), (598, 520), (505, 555), (360, 548), (215, 555), (122, 520)], feather=6.0)
     if has_waving_arm_left:
         m_head = np.clip(m_head - _soft_poly(SIZE, SIZE, [(66, 460), (208, 455), (208, 575), (66, 575)], feather=3.5), 0, 1)
+    if has_waving_arm_right:
+        m_head = np.clip(m_head - _soft_poly(SIZE, SIZE, [(512, 445), (660, 445), (660, 575), (512, 575)], feather=3.5), 0, 1)
 
     m_side_l = _soft_poly(SIZE, SIZE, [(100, 310), (226, 310), (230, 548), (108, 548)], feather=6.0)
     m_side_r = _soft_poly(SIZE, SIZE, [(494, 310), (620, 310), (612, 548), (490, 548)], feather=6.0)
@@ -248,19 +262,34 @@ def main() -> None:
         has_waving_arm_left=True,
     )
 
-    # 2. Codex-chan SD (White Dragon Maiden: white hair, curved solid dragon horns, emerald eyes/blossom, charcoal dress)
-    cx_n = regrade_codex_white_dragon_sd(extract_framed(ag_norm_src))
-    cx_p = synthesize_panic_overlay(cx_n)
-    horns_path = ROOT / "assets" / "meshy_live2d" / "horns_codex.png"
-    horns_acc = make_crown_canvas(horns_path, 360, 198, 250, 126) if horns_path.exists() else None
-    split_sd_parts(
-        ROOT / "models" / "codex-sd",
-        cx_n,
-        cx_p,
-        make_soft_back_hair(cx_n, (186, 224, 218)),
-        crown_acc_im=horns_acc,
-        has_waving_arm_left=True,
-    )
+    # 2. Codex-chan SD (NATIVE Nano Banana White Dragon Maiden sprite with crystal dragon horns!)
+    cx_native_src = ART / "codex_chan_chibi_sprite_1798190546454.jpg"
+    if cx_native_src.exists():
+        # Top margin smaller because crystal horns already have headroom inside native sprite
+        cx_n = extract_framed(cx_native_src, top_margin_frac=0.06, strict_border_key=True)
+        cx_p = synthesize_panic_overlay(cx_n)
+        split_sd_parts(
+            ROOT / "models" / "codex-sd",
+            cx_n,
+            cx_p,
+            make_soft_back_hair(cx_n, (196, 232, 224)),
+            crown_acc_im=None,
+            has_waving_arm_left=False,
+            has_waving_arm_right=True,
+        )
+    else:
+        cx_n = regrade_codex_white_dragon_sd(extract_framed(ag_norm_src))
+        cx_p = synthesize_panic_overlay(cx_n)
+        horns_path = ROOT / "assets" / "meshy_live2d" / "horns_codex.png"
+        horns_acc = make_crown_canvas(horns_path, 360, 198, 250, 126) if horns_path.exists() else None
+        split_sd_parts(
+            ROOT / "models" / "codex-sd",
+            cx_n,
+            cx_p,
+            make_soft_back_hair(cx_n, (186, 224, 218)),
+            crown_acc_im=horns_acc,
+            has_waving_arm_left=True,
+        )
 
     # 3. Claude-chan SD (clean warm original milk-tea/terracotta SD art — ZERO hard oval line across bangs!)
     cl_n = extract_framed(cl_norm_src)

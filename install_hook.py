@@ -33,8 +33,8 @@ def _load_json(path: Path) -> dict:
     return {}
 
 
-def install_antigravity(python_exe: Path) -> None:
-    command = f'"{python_exe}" "{HOOK_SCRIPT}" --agent Antigravity'
+def install_antigravity(python_exe: Path, frozen_exe: Path | None = None) -> None:
+    command = f'"{frozen_exe}" --hook --agent Antigravity' if frozen_exe else f'"{python_exe}" "{HOOK_SCRIPT}" --agent Antigravity'
     HOOKS_JSON.parent.mkdir(parents=True, exist_ok=True)
     data = _load_json(HOOKS_JSON)
     data["antigravity-chan-notifier"] = {
@@ -52,8 +52,8 @@ def install_antigravity(python_exe: Path) -> None:
     print(f"     command: {command}")
 
 
-def install_claude_code(python_exe: Path) -> None:
-    command = f'"{python_exe}" "{HOOK_SCRIPT}" --agent "Claude Code"'
+def install_claude_code(python_exe: Path, frozen_exe: Path | None = None) -> None:
+    command = f'"{frozen_exe}" --hook --agent "Claude Code"' if frozen_exe else f'"{python_exe}" "{HOOK_SCRIPT}" --agent "Claude Code"'
     CLAUDE_DIR.mkdir(parents=True, exist_ok=True)
     data = _load_json(CLAUDE_SETTINGS_JSON)
     hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
@@ -61,7 +61,7 @@ def install_claude_code(python_exe: Path) -> None:
 
     filtered = [
         item for item in stop_list
-        if "antigravity_stop_hook.py" not in json.dumps(item)
+        if "antigravity_stop_hook.py" not in json.dumps(item) and "--hook --agent" not in json.dumps(item)
     ]
     filtered.append(
         {
@@ -81,11 +81,15 @@ def install_claude_code(python_exe: Path) -> None:
     print(f"     command: {command}")
 
 
-def install_codex(python_exe: Path) -> None:
+def install_codex(python_exe: Path, frozen_exe: Path | None = None) -> None:
     CODEX_DIR.mkdir(parents=True, exist_ok=True)
-    py_toml = str(python_exe).replace("\\", "\\\\")
-    hook_toml = str(HOOK_SCRIPT).replace("\\", "\\\\")
-    notify_line = f'notify = ["{py_toml}", "{hook_toml}", "--agent", "Codex"]'
+    if frozen_exe:
+        exe_toml = str(frozen_exe).replace("\\", "\\\\")
+        notify_line = f'notify = ["{exe_toml}", "--hook", "--agent", "Codex"]'
+    else:
+        py_toml = str(python_exe).replace("\\", "\\\\")
+        hook_toml = str(HOOK_SCRIPT).replace("\\", "\\\\")
+        notify_line = f'notify = ["{py_toml}", "{hook_toml}", "--agent", "Codex"]'
     if CODEX_CONFIG_TOML.exists():
         content = CODEX_CONFIG_TOML.read_text(encoding="utf-8")
         lines = content.splitlines()

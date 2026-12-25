@@ -38,6 +38,10 @@ export class Live2DController {
     this.totalTime = 0;
     this.motionIdx = 0;
     this.expIdx = 0;
+    this.viewH = SIZE;
+    this.framingMode = "bust";
+    this.petLevel = 0;
+    this.petDir = 0;
     this.currentFraming = { scaleMul: 1.0, focusX: 0.5, focusY: 0.28, posX: 0, posY: 0 };
   }
 
@@ -45,7 +49,7 @@ export class Live2DController {
     this.canvas = canvasEl;
   }
 
-  _ensureApp(style) {
+  _ensureApp(style, viewH = SIZE) {
     const PIXI = window.PIXI;
     if (!PIXI) {
       throw new Error("PIXI is not loaded");
@@ -55,7 +59,7 @@ export class Live2DController {
       this.app = new PIXI.Application({
         view: this.canvas,
         width: SIZE,
-        height: SIZE,
+        height: viewH,
         backgroundAlpha: 0,
         antialias: true,
         autoDensity: true,
@@ -63,9 +67,11 @@ export class Live2DController {
         preserveDrawingBuffer: true,
       });
       this.app.ticker.maxFPS = 60;
-    } else if (Math.abs((this.app.renderer.resolution || 1) - targetRes) > 0.01) {
+      this.viewH = viewH;
+    } else if (this.viewH !== viewH || Math.abs((this.app.renderer.resolution || 1) - targetRes) > 0.01) {
+      this.viewH = viewH;
       this.app.renderer.resolution = targetRes;
-      this.app.renderer.resize(SIZE, SIZE);
+      this.app.renderer.resize(SIZE, viewH);
     }
   }
 
@@ -110,24 +116,42 @@ export class Live2DController {
     const halo = this.activeHalo;
     if (!halo || !this.active || !core) return;
     let ax = 0, ay = 0, az = 0, by = 0, breath = 0;
-    try { ax = core.getParameterValueById("ParamAngleX") || 0; } catch {}
-    try { ay = core.getParameterValueById("ParamAngleY") || 0; } catch {}
-    try { az = core.getParameterValueById("ParamAngleZ") || 0; } catch {}
-    try { by = core.getParameterValueById("ParamBodyAngleY") || 0; } catch {}
-    try { breath = core.getParameterValueById("ParamBreath") || 0; } catch {}
+    try { const v = core.getParameterValueById("ParamAngleX"); if (Number.isFinite(v)) ax = clamp(v, -30, 30); } catch {}
+    try { const v = core.getParameterValueById("ParamAngleY"); if (Number.isFinite(v)) ay = clamp(v, -30, 30); } catch {}
+    try { const v = core.getParameterValueById("ParamAngleZ"); if (Number.isFinite(v)) az = clamp(v, -30, 30); } catch {}
+    try { const v = core.getParameterValueById("ParamBodyAngleY"); if (Number.isFinite(v)) by = clamp(v, -10, 10); } catch {}
+    try { const v = core.getParameterValueById("ParamBreath"); if (Number.isFinite(v)) breath = clamp(v, 0, 1); } catch {}
 
     const baseX = 180 + (this.currentFraming.haloOffsetX ?? 0);
     const baseY = 76 + (this.currentFraming.haloOffsetY ?? 0);
     const rigid = Boolean(this.currentFraming.haloRigidScaleY);
-    const bob = rigid ? 0 : Math.sin(this.totalTime * 2.5) * 3.5;
-    halo.position.set(
-      baseX + ax * (rigid ? 0.95 : 0.55),
-      baseY - ay * (rigid ? 0.72 : 0.35) - by * 0.35 - breath * 2.5 + bob
-    );
-    halo.rotation = (az * Math.PI) / 180 * (rigid ? 0.85 : 0.55) + (rigid ? 0 : 0.025 * Math.sin(this.totalTime * 1.6));
-    const baseScaleY = halo._agBaseScaleY || 1;
+    const fullMul = this.viewH === 540 ? 0.55 : 1.0;
+    const bob = rigid ? 0 : Math.sin(this.totalTime * 2.5) * 3.5 * fullMul;
+    const nx = baseX + ax * (rigid ? 0.95 : 0.55) * fullMul;
+    const ny = baseY - ay * (rigid ? 0.72 : 0.35) * fullMul - by * 0.35 * fullMul - breath * 2.5 * fullMul + bob;
+    halo.position.set(Number.isFinite(nx) ? nx : baseX, Number.isFinite(ny) ? ny : baseY);
+    const rot = (az * Math.PI) / 180 * (rigid ? 0.85 : 0.55) + (rigid ? 0 : 0.025 * Math.sin(this.totalTime * 1.6));
+    halo.rotation = Number.isFinite(rot) ? rot : 0;
+    const baseScaleY = halo._agBaseScaleY || halo.scale.y || 1;
     halo.scale.y = rigid ? baseScaleY : baseScaleY * (1.0 + clamp(-ay / 90, -0.25, 0.25));
     halo.alpha = rigid ? 1.0 : (0.90 + 0.10 * Math.sin(this.totalTime * 4.2));
+    halo.visible = true;
+    if (halo.parent && this.app) {
+      this.app.stage.setChildIndex(halo, this.app.stage.children.length - 1);
+    }
+    window.__LAST_HALO_DEBUG__ = {
+      url: halo._agUrl || "",
+      x: Math.round(halo.x),
+      y: Math.round(halo.y),
+      w: Math.round(halo.width),
+      h: Math.round(halo.height),
+      ax: Math.round(ax * 10) / 10,
+      ay: Math.round(ay * 10) / 10,
+      vis: halo.visible,
+      alpha: Math.round(halo.alpha * 100) / 100,
+      par: Boolean(halo.parent),
+      valid: Boolean(halo.texture?.baseTexture?.valid),
+    };
   }
 
   _bindPhysicsAndLipSync(model) {
@@ -179,6 +203,18 @@ export class Live2DController {
           bodyZ = 3 * Math.sin(ctrl.totalTime * 1.5);
           headZ = 5 * Math.sin(ctrl.totalTime * 1.5);
         }
+        if (ctrl.petLevel > 0.04) {
+          const p = ctrl.petLevel;
+          const nuzzle = (ctrl.petDir || Math.sin(ctrl.totalTime * 6.5)) * 9.0 * p;
+          headZ += nuzzle;
+          try { core.addParameterValueById("ParamAngleY", 5.0 * p); } catch {}
+          try { core.setParameterValueById("ParamEyeLOpen", clamp(1.0 - 0.92 * p, 0, 1)); } catch {}
+          try { core.setParameterValueById("ParamEyeROpen", clamp(1.0 - 0.92 * p, 0, 1)); } catch {}
+          try { core.setParameterValueById("ParamEyeLSmile", clamp(p, 0, 1)); } catch {}
+          try { core.setParameterValueById("ParamEyeRSmile", clamp(p, 0, 1)); } catch {}
+          try { core.setParameterValueById("ParamCheek", clamp(p * 1.1, 0, 1)); } catch {}
+          try { core.setParameterValueById("ParamMouthForm", 1.0); } catch {}
+        }
         if (bodyZ !== 0) { try { core.addParameterValueById("ParamBodyAngleZ", bodyZ); } catch {} }
         if (headZ !== 0) { try { core.addParameterValueById("ParamAngleZ", headZ); } catch {} }
       }
@@ -187,7 +223,7 @@ export class Live2DController {
     });
   }
 
-  _applyFraming(model, framing = {}) {
+  _applyFraming(model, framing = {}, viewH = SIZE) {
     const scaleMul = framing.scaleMul ?? 1.0;
     const focusX = framing.focusX ?? 0.5;
     const focusY = framing.focusY ?? 0.28;
@@ -198,19 +234,16 @@ export class Live2DController {
     const internal = model.internalModel || {};
     const baseW = internal.originalWidth || internal.width || model.width || 1000;
     const baseH = internal.originalHeight || internal.height || model.height || 1000;
-    const baseScale = Math.max(SIZE / baseW, SIZE / baseH) * scaleMul;
+    const baseScale = viewH === 540
+      ? Math.min(SIZE / baseW, viewH / baseH) * scaleMul
+      : Math.max(SIZE / baseW, SIZE / baseH) * scaleMul;
     model.scale.set(baseScale);
 
     model.anchor.set(focusX, focusY);
-    model.position.set(180 + posX, 180 + posY);
+    model.position.set(180 + posX, viewH / 2 + posY);
   }
 
-  async _ensureHalo(haloUrl) {
-    if (!haloUrl) {
-      if (this.activeHalo && this.app) this.app.stage.removeChild(this.activeHalo);
-      this.activeHalo = null;
-      return;
-    }
+  async _loadHaloTexture(haloUrl) {
     const PIXI = window.PIXI;
     let sprite = this.haloCache.get(haloUrl);
     if (!sprite) {
@@ -224,15 +257,66 @@ export class Live2DController {
       sprite.anchor.set(0.5, 0.5);
       this.haloCache.set(haloUrl, sprite);
     }
-    sprite.width = this.currentFraming.haloWidth ?? 124;
-    sprite.height = this.currentFraming.haloHeight ?? 30;
+    return sprite;
+  }
+
+  async _ensureHalo(haloUrl) {
+    if (!haloUrl) {
+      if (this.activeHalo && this.app) this.app.stage.removeChild(this.activeHalo);
+      this.activeHalo = null;
+      return;
+    }
+    const sprite = await this._loadHaloTexture(haloUrl);
+    sprite._agUrl = haloUrl;
+    const tw = Math.max(1, sprite.texture?.orig?.width || sprite.texture?.width || 100);
+    const th = Math.max(1, sprite.texture?.orig?.height || sprite.texture?.height || 100);
+    const targetW = this.currentFraming.haloWidth ?? 124;
+    const targetH = this.currentFraming.haloHeight ?? 30;
+    sprite.scale.set(targetW / tw, targetH / th);
     sprite._agBaseScaleY = sprite.scale.y;
+    sprite.position.set(180 + (this.currentFraming.haloOffsetX ?? 0), 76 + (this.currentFraming.haloOffsetY ?? 0));
+    sprite.alpha = 1.0;
     if (this.activeHalo && this.activeHalo !== sprite && this.app) {
       this.app.stage.removeChild(this.activeHalo);
     }
     this.activeHalo = sprite;
     if (!sprite.parent) this.app.stage.addChild(sprite);
+    this.app.stage.setChildIndex(sprite, this.app.stage.children.length - 1);
     sprite.visible = true;
+  }
+
+  async preload(modelSpec) {
+    const PIXI = window.PIXI;
+    if (!PIXI || !PIXI.live2d || !PIXI.live2d.Live2DModel) return;
+    this._ensureApp(modelSpec.style || "anime", this.active ? this.viewH : SIZE);
+    const url = modelSpec.model3;
+    let model = this.modelCache.get(url);
+    if (!model) {
+      model = await PIXI.live2d.Live2DModel.from(url, { autoInteract: false });
+      this._bindPhysicsAndLipSync(model);
+      this.modelCache.set(url, model);
+    }
+    if (modelSpec.haloUrl) {
+      try {
+        const hs = await this._loadHaloTexture(modelSpec.haloUrl);
+        if (!this.active && this.app.renderer?.texture?.bind) {
+          this.app.renderer.texture.bind(hs.texture.baseTexture);
+        }
+      } catch {}
+    }
+    if (!this.active) {
+      const prevAlpha = model.alpha;
+      model.alpha = 0;
+      model.visible = true;
+      this._applyFraming(model, modelSpec.framing || {}, this.viewH);
+      if (!model.parent) this.app.stage.addChild(model);
+      try { model.update(16); } catch {}
+      try { this.app.renderer.render(this.app.stage); } catch {}
+      model.alpha = prevAlpha;
+      model.visible = false;
+      this.app.stage.removeChild(model);
+      this.app.ticker.stop();
+    }
   }
 
   _getMotionDefs(model, group) {
@@ -245,19 +329,22 @@ export class Live2DController {
     return Array.isArray(defs) ? defs : [];
   }
 
-  async loadAndPlay(modelSpec, mood, motion, bubbleSide, anchor = "bottom") {
+  async loadAndPlay(modelSpec, mood, motion, bubbleSide, anchor = "bottom", framingMode = "bust") {
     const PIXI = window.PIXI;
     if (!PIXI || !PIXI.live2d || !PIXI.live2d.Live2DModel) {
       throw new Error("PIXI.live2d.Live2DModel is not available");
     }
 
+    const useFull = (framingMode === "full" && Boolean(modelSpec.fullFraming));
+    const viewH = useFull ? 540 : SIZE;
     this.styleMode = modelSpec.style || "anime";
     this.mood = mood || "happy";
     this.bubbleSide = bubbleSide || "left";
     this.anchor = anchor || "bottom";
-    this.currentFraming = modelSpec.framing || {};
+    this.framingMode = useFull ? "full" : "bust";
+    this.currentFraming = useFull ? modelSpec.fullFraming : (modelSpec.framing || {});
     this.activeHideParts = Array.isArray(modelSpec.hideParts) ? modelSpec.hideParts : [];
-    this._ensureApp(this.styleMode);
+    this._ensureApp(this.styleMode, viewH);
 
     const url = modelSpec.model3;
     let model = this.modelCache.get(url);
@@ -278,13 +365,26 @@ export class Live2DController {
     this.talkPhase = 0;
     this.clipTime = 0;
 
-    this._applyFraming(model, this.currentFraming);
+    this._applyFraming(model, this.currentFraming, viewH);
     if (!model.parent) {
       this.app.stage.addChild(model);
     }
     model.visible = true;
 
     await this._ensureHalo(modelSpec.haloUrl || null);
+    if (this.activeHalo && this.activeHalo.parent) {
+      this.app.stage.setChildIndex(this.activeHalo, this.app.stage.children.length - 1);
+    }
+    window.__LAST_HALO_DEBUG__ = this.activeHalo ? {
+      url: modelSpec.haloUrl,
+      x: Math.round(this.activeHalo.x),
+      y: Math.round(this.activeHalo.y),
+      w: Math.round(this.activeHalo.width),
+      h: Math.round(this.activeHalo.height),
+      vis: this.activeHalo.visible,
+      alpha: this.activeHalo.alpha,
+      valid: Boolean(this.activeHalo.texture && this.activeHalo.texture.baseTexture && this.activeHalo.texture.baseTexture.valid),
+    } : null;
 
     if (model.internalModel?.physics && model.internalModel?.coreModel) {
       this._applyPhysicsOptions(model, this.totalTime, 1.0, false);
@@ -356,6 +456,11 @@ export class Live2DController {
         try { core.setParameterValueById("ParamA", 0); } catch {}
       }
     }
+  }
+
+  setPetting(level, dir = 0) {
+    this.petLevel = clamp(level || 0, 0, 1);
+    this.petDir = clamp(dir || 0, -1, 1);
   }
 
   setPointer(nx, ny) {

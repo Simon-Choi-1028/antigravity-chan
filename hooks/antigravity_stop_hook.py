@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -19,13 +20,15 @@ import time
 import urllib.request
 from pathlib import Path
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
+IS_FROZEN = getattr(sys, "frozen", False)
+ROOT_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+USER_DATA_DIR = (Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Antigravity-chan") if IS_FROZEN else ROOT_DIR
 APP_SCRIPT = ROOT_DIR / "app" / "mascot_app.py"
 LAUNCH_VBS = ROOT_DIR / "launch_daemon_silent.vbs"
-SETTINGS_PATH = ROOT_DIR / "settings.json"
+SETTINGS_PATH = USER_DATA_DIR / "settings.json"
 VENV_PYTHONW = ROOT_DIR / ".venv" / "Scripts" / "pythonw.exe"
 VENV_PYTHON = ROOT_DIR / ".venv" / "Scripts" / "python.exe"
-LOG_PATH = ROOT_DIR / "hooks" / "last_hook.log"
+LOG_PATH = USER_DATA_DIR / "hooks" / "last_hook.log"
 DAEMON_BASE = "http://127.0.0.1:47821"
 
 
@@ -75,7 +78,18 @@ def ensure_daemon_running() -> bool:
     if is_daemon_alive():
         return True
     try:
-        if LAUNCH_VBS.exists():
+        if IS_FROZEN:
+            creation_flags = 0x00000008 | 0x08000000
+            subprocess.Popen(
+                [sys.executable],
+                cwd=str(Path(sys.executable).parent),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creation_flags,
+                close_fds=True,
+            )
+        elif LAUNCH_VBS.exists():
             subprocess.Popen(
                 ["wscript.exe", "//B", str(LAUNCH_VBS)],
                 cwd=str(ROOT_DIR),

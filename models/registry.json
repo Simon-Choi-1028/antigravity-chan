@@ -10,6 +10,7 @@
       "model3": "/models/antigravity-live2d/Antigravity.model3.json",
       "hideParts": ["PartHat", "PartRabbit", "PartWandA", "PartWandB", "PartInk", "PartSmoke"],
       "haloUrl": "/halo.png",
+      "supportsFullBody": true,
       "framing": {
         "scaleMul": 1.48,
         "focusY": 0.27,
@@ -19,6 +20,17 @@
         "haloOffsetY": 44,
         "haloWidth": 124,
         "haloHeight": 30
+      },
+      "fullFraming": {
+        "scaleMul": 0.99,
+        "focusX": 0.5,
+        "focusY": 0.50,
+        "posX": 0,
+        "posY": 28,
+        "haloOffsetX": 0,
+        "haloOffsetY": 24,
+        "haloWidth": 78,
+        "haloHeight": 20
       },
       "greetings": {
         "happy": ["다 끝났어요! ✨", "안티그래비티-쨩이에요!"],
@@ -33,6 +45,7 @@
       "kind": "sd",
       "style": "anime",
       "theme": "anime",
+      "supportsFullBody": false,
       "assetsDir": "/models/antigravity-sd",
       "haloUrl": "/halo.png",
       "greetings": {
@@ -51,15 +64,28 @@
       "model3": "/models/codex-live2d/Codex.model3.json",
       "hideParts": ["PartHat", "PartFlame", "PartMagicA", "PartMagicB", "PartMagicPowersA", "PartMagicPowersB", "PartWaveSave"],
       "haloUrl": "/horns_codex.png",
+      "supportsFullBody": true,
       "framing": {
         "scaleMul": 1.68,
         "focusY": 0.25,
         "posX": -102,
         "posY": 36,
-        "haloOffsetX": 52,
-        "haloOffsetY": 88,
-        "haloWidth": 116,
-        "haloHeight": 58,
+        "haloOffsetX": 22,
+        "haloOffsetY": 130,
+        "haloWidth": 112,
+        "haloHeight": 54,
+        "haloRigidScaleY": true
+      },
+      "fullFraming": {
+        "scaleMul": 1.74,
+        "focusX": 0.5,
+        "focusY": 0.50,
+        "posX": -98,
+        "posY": 48,
+        "haloOffsetX": -32,
+        "haloOffsetY": 144,
+        "haloWidth": 66,
+        "haloHeight": 32,
         "haloRigidScaleY": true
       },
       "greetings": {
@@ -75,6 +101,7 @@
       "kind": "sd",
       "style": "anime",
       "theme": "anime",
+      "supportsFullBody": false,
       "assetsDir": "/models/codex-sd",
       "haloUrl": null,
       "greetings": {
@@ -92,6 +119,7 @@
       "theme": "anime",
       "model3": "/models/claude-live2d/Claude.model3.json",
       "haloUrl": "/flower_claude.png",
+      "supportsFullBody": true,
       "framing": {
         "scaleMul": 1.95,
         "focusY": 0.22,
@@ -101,6 +129,18 @@
         "haloOffsetY": 36,
         "haloWidth": 42,
         "haloHeight": 42,
+        "haloRigidScaleY": true
+      },
+      "fullFraming": {
+        "scaleMul": 1.02,
+        "focusX": 0.5,
+        "focusY": 0.50,
+        "posX": 0,
+        "posY": 20,
+        "haloOffsetX": -22,
+        "haloOffsetY": 34,
+        "haloWidth": 28,
+        "haloHeight": 28,
         "haloRigidScaleY": true
       },
       "greetings": {
@@ -116,6 +156,7 @@
       "kind": "sd",
       "style": "anime",
       "theme": "anime",
+      "supportsFullBody": false,
       "assetsDir": "/models/claude-sd",
       "haloUrl": null,
       "greetings": {
@@ -131,6 +172,7 @@
       "kind": "live2d",
       "style": "anime",
       "theme": "anime",
+      "supportsFullBody": false,
       "model3": "/models/fubuki-live2d/Live 2D.model3.json",
       "framing": {
         "scaleMul": 1.15,
@@ -145,17 +187,49 @@
       }
     },
     {
+      "id": "hisui-tenya",
+      "persona": "hisui",
+      "name": "히스이 텐야 (전신/상반신 파츠 리깅)",
+      "kind": "sd",
+      "style": "anime",
+      "theme": "anime",
+      "supportsFullBody": true,
+      "assetsDir": "/models/hisui-tenya",
+      "haloUrl": null,
+      "greetings": {
+        "happy": ["히스이 텐야, 왔어요! 🐉", "잘 마무리됐어요~! ✨"],
+        "explain": ["요청하신 작업 끝났어요. 확인해 보세요!"],
+        "panic": ["어라?! 에러가 났어요! 💦"]
+      }
+    },
+    {
       "id": "antigravity-pixel",
       "persona": "antigravity",
-      "name": "안티그래비티-쨩 (도트 시안 프리뷰)",
+      "name": "안티그래비티-쨩 (도트 A · 16비트 아케이드 128×128)",
       "kind": "pixel",
       "style": "pixel",
       "theme": "pixel",
+      "supportsFullBody": false,
       "spriteUrl": "/models/antigravity-pixel/concept_a.png",
       "greetings": {
-        "happy": ["▶ 클리어! ★", "▶ 도트 시안 프리뷰! ★"],
+        "happy": ["▶ 클리어! ★", "▶ 16비트 도트 등장! ★"],
         "explain": ["▶ 작업 완료!"],
         "panic": ["▶ 에러 발생!"]
+      }
+    },
+    {
+      "id": "antigravity-pixel-b",
+      "persona": "antigravity",
+      "name": "안티그래비티-쨩 (도트 B · dotpict 레트로 64×64)",
+      "kind": "pixel",
+      "style": "pixel",
+      "theme": "pixel",
+      "supportsFullBody": false,
+      "spriteUrl": "/models/antigravity-pixel/concept_b.png",
+      "greetings": {
+        "happy": ["▶ 뾰롱! 완료! ★", "▶ 64×64 도트 등장! ★"],
+        "explain": ["▶ 작업 완료!"],
+        "panic": ["▶ 앗! 에러!"]
       }
     },
     {
@@ -165,6 +239,7 @@
       "kind": "gekkiga",
       "style": "gekkiga",
       "theme": "gekkiga",
+      "supportsFullBody": false,
       "assetsDir": "/models/antigravity-gekkiga",
       "greetings": {
         "happy": ["…끝났다."],

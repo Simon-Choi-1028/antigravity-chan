@@ -18,6 +18,7 @@ export class PixelDeformeController {
     this.grid = 90;
     this.img = null;
     this.imgUrl = null;
+    this.spriteCache = new Map();
     this.active = false;
     this.rafId = null;
 
@@ -30,6 +31,8 @@ export class PixelDeformeController {
     this.talking = false;
     this.ptrX = 0;
     this.ptrY = 0;
+    this.petLevel = 0;
+    this.petDir = 0;
     this.poseOverride = null;
     this.poseIdx = 0;
     this.poseOrder = ["idle", "hop", "tilt", "shake"];
@@ -41,6 +44,26 @@ export class PixelDeformeController {
     this.ctx.imageSmoothingEnabled = false;
   }
 
+  async _loadSprite(url) {
+    if (this.spriteCache.has(url)) return this.spriteCache.get(url);
+    const loaded = await new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error(`Failed loading pixel sprite ${url}`));
+      im.src = url;
+    });
+    if (typeof loaded.decode === "function") {
+      try { await loaded.decode(); } catch {}
+    }
+    this.spriteCache.set(url, loaded);
+    return loaded;
+  }
+
+  async preload(modelSpec) {
+    const url = modelSpec.spriteUrl || "/models/antigravity-pixel/concept_a.png";
+    await this._loadSprite(url);
+  }
+
   async loadAndPlay(modelSpec, mood, motion, bubbleSide, anchor = "bottom") {
     this.mood = mood || "happy";
     this.anchor = anchor || "bottom";
@@ -50,12 +73,7 @@ export class PixelDeformeController {
 
     const url = modelSpec.spriteUrl || "/models/antigravity-pixel/concept_a.png";
     if (!this.img || this.imgUrl !== url) {
-      const loaded = await new Promise((resolve, reject) => {
-        const im = new Image();
-        im.onload = () => resolve(im);
-        im.onerror = () => reject(new Error(`Failed loading pixel sprite ${url}`));
-        im.src = url;
-      });
+      const loaded = await this._loadSprite(url);
       this.img = loaded;
       this.imgUrl = url;
       this.grid = loaded.naturalWidth || 90;
@@ -72,6 +90,11 @@ export class PixelDeformeController {
 
   setTalking(v) {
     this.talking = Boolean(v);
+  }
+
+  setPetting(level, dir = 0) {
+    this.petLevel = clamp(level || 0, 0, 1);
+    this.petDir = clamp(dir || 0, -1, 1);
   }
 
   setPointer(nx, ny) {
@@ -128,8 +151,9 @@ export class PixelDeformeController {
     } else if (pose === "tilt") {
       dx = Math.round(Math.sin(t * 4.5));
     } else {
-      // Gentle integer-dot breathing + talking hop
-      if (this.talking) dy = Math.sin(t * 14.0) > 0.45 ? -1 : 0;
+      // Gentle integer-dot breathing + talking hop + happy petting bounce
+      if (this.petLevel > 0.20) dy = Math.sin(t * 16.0) > 0.2 ? -2 : 0;
+      else if (this.talking) dy = Math.sin(t * 14.0) > 0.45 ? -1 : 0;
       else dy = Math.sin(t * 2.5) > 0.80 ? -1 : 0;
       dx = Math.round(this.ptrX * 1.0);
     }
@@ -167,6 +191,28 @@ export class PixelDeformeController {
     if (tw) {
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(sx, sy, 1, 1);
+    }
+
+    // Retro pixel heart when being petted!
+    if (this.petLevel > 0.22) {
+      const hx = this.bubbleSide === "left" ? G - 13 : 12;
+      const hy = Math.round(24 - ((t * 14) % 8));
+      const pat = [
+        "0110110",
+        "1221221",
+        "1222221",
+        "0122210",
+        "0012100",
+        "0001000",
+      ];
+      for (let ry = 0; ry < pat.length; ry++) {
+        for (let rx = 0; rx < pat[ry].length; rx++) {
+          const ch = pat[ry][rx];
+          if (ch === "0") continue;
+          ctx.fillStyle = ch === "1" ? "#161a36" : "#ff5f9e";
+          ctx.fillRect(hx - 3 + rx, hy + ry, 1, 1);
+        }
+      }
     }
   }
 }

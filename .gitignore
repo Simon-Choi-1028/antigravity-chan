@@ -2,8 +2,15 @@
 __pycache__/
 *.py[cod]
 settings.json
+dist/
+build/
 hooks/last_hook.log
 hooks/web_console.log
 hooks/app_error.log
+hooks/verify_*.json
+models/hisui-tenya/body_clean.png
+models/hisui-tenya/parts/tail_extracted.png
+models/_mmd_smoke_test/
+tools/verify_*.py
 .DS_Store
 Thumbs.db

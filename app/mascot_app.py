@@ -6,17 +6,32 @@ Antigravity-chan Multi-Style / Multi-Motion Desktop Mascot App
 """
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+# Ultra-fast frozen `--hook` entry point (before heavy PySide6 imports!)
+if "--hook" in sys.argv:
+    sys.argv.remove("--hook")
+    _bundle = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    _hook_dir = str(_bundle / "hooks")
+    if _hook_dir not in sys.path:
+        sys.path.insert(0, _hook_dir)
+    import antigravity_stop_hook
+    antigravity_stop_hook.main()
+    sys.exit(0)
+
+import ctypes
 import functools
 import http.server
 import json
 import os
 import random
+import socket
+import struct
 import subprocess
-import sys
 import threading
 import time
 import urllib.parse
-from pathlib import Path
 from typing import Any, Callable
 
 # Ensure sibling modules in app/ are importable regardless of cwd
@@ -33,23 +48,82 @@ os.environ.setdefault(
 )
 
 from PySide6.QtCore import QObject, QPoint, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QIcon, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QCursor, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QSystemTrayIcon
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
+ROOT_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+IS_FROZEN = getattr(sys, "frozen", False)
+USER_DATA_DIR = (Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Antigravity-chan") if IS_FROZEN else ROOT_DIR
 WEB_DIR = ROOT_DIR / "app" / "web"
 MODELS_DIR = ROOT_DIR / "models"
+CUSTOM_MODELS_DIR = USER_DATA_DIR / "custom_models" if IS_FROZEN else MODELS_DIR
 REGISTRY_PATH = MODELS_DIR / "registry.json"
-SETTINGS_PATH = ROOT_DIR / "settings.json"
-WEB_CONSOLE_LOG = ROOT_DIR / "hooks" / "web_console.log"
-APP_ERROR_LOG = ROOT_DIR / "hooks" / "app_error.log"
+SETTINGS_PATH = USER_DATA_DIR / "settings.json"
+WEB_CONSOLE_LOG = USER_DATA_DIR / "hooks" / "web_console.log"
+APP_ERROR_LOG = USER_DATA_DIR / "hooks" / "app_error.log"
 HOST = "127.0.0.1"
 PORT = 47821
 
 WINDOW_W = 640
-WINDOW_H = 380
+WINDOW_H_BUST = 380
+WINDOW_H_FULL = 560
+WINDOW_H = WINDOW_H_BUST
+
+# Win32 click-through constants
+GWL_EXSTYLE = -20
+WS_EX_LAYERED = 0x00080000
+WS_EX_TRANSPARENT = 0x00000020
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOZORDER = 0x0004
+SWP_NOACTIVATE = 0x0010
+SWP_FRAMECHANGED = 0x0020
+SWP_CLICK_FLAGS = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+VK_LBUTTON = 0x01
+
+# Thread-safe RAM cache for static assets (models/vendor/textures)
+_FILE_CACHE: dict[Path, tuple[float, str, bytes]] = {}
+_FILE_CACHE_LOCK = threading.Lock()
+
+
+def clear_file_cache() -> None:
+    with _FILE_CACHE_LOCK:
+        _FILE_CACHE.clear()
+
+
+def _warm_asset_cache() -> None:
+    targets: list[Path] = []
+    for base in (MODELS_DIR, ROOT_DIR / "assets" / "meshy_live2d"):
+        if not base.exists():
+            continue
+        for p in base.rglob("*"):
+            if p.is_file() and p.suffix.lower() in (".json", ".moc3", ".png", ".jpg", ".glb", ".vrm"):
+                targets.append(p)
+    for p in targets:
+        try:
+            st = p.stat()
+            if st.st_size > 24 * 1024 * 1024:
+                continue
+            with _FILE_CACHE_LOCK:
+                cached = _FILE_CACHE.get(p)
+                if cached and cached[0] == st.st_mtime:
+                    continue
+            data = p.read_bytes()
+            ext = p.suffix.lower()
+            ctype = {
+                ".png": "image/png",
+                ".jpg": "image/jpeg",
+                ".moc3": "application/octet-stream",
+                ".json": "application/json; charset=utf-8",
+                ".glb": "model/gltf-binary",
+                ".vrm": "model/gltf-binary",
+            }.get(ext, "application/octet-stream")
+            with _FILE_CACHE_LOCK:
+                _FILE_CACHE[p] = (st.st_mtime, ctype, data)
+        except Exception:
+            pass
 
 DEFAULT_SOURCES: dict[str, bool] = {
     "antigravity": True,
@@ -96,7 +170,12 @@ MOTION_LABELS = dict(MOTIONS)
 
 
 class ReusableThreadingHTTPServer(http.server.ThreadingHTTPServer):
-    allow_reuse_address = True
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 def load_models() -> list[dict[str, Any]]:
@@ -127,21 +206,34 @@ def load_models() -> list[dict[str, Any]]:
                         continue
                 elif kind == "sd":
                     rel = m.get("assetsDir", "").lstrip("/")
-                    if not rel or not (ROOT_DIR / rel / "normal.png").exists():
+                    if not rel or not (ROOT_DIR / rel / "parts" / "torso.png").exists():
+                        continue
+                elif kind == "mmd":
+                    rel = (m.get("pmx") or m.get("pmd") or "").lstrip("/")
+                    if not rel or not (ROOT_DIR / rel).exists():
                         continue
                 models.append(m)
                 known_ids.add(m["id"])
         except Exception as exc:
             print(f"[WARN] Failed reading registry.json: {exc}")
 
-    # Auto-discover any extra custom models dropped in models/<folder>/
-    if MODELS_DIR.exists():
-        for sub in sorted(MODELS_DIR.iterdir()):
-            if not sub.is_dir() or sub.name in known_ids:
+    # Auto-discover any extra custom models dropped in models/<folder>/ or %LOCALAPPDATA%\Antigravity-chan\custom_models\<folder>\
+    legacy_skip = {"anime-2d", "gekkiga-manga", "pixel-retro", "_mmd_smoke_test"} if os.environ.get("AG_ALLOW_MMD_SMOKE") != "1" else {"anime-2d", "gekkiga-manga", "pixel-retro"}
+    scan_roots: list[tuple[Path, str]] = [(MODELS_DIR, "/models")]
+    if CUSTOM_MODELS_DIR != MODELS_DIR and CUSTOM_MODELS_DIR.exists():
+        scan_roots.append((CUSTOM_MODELS_DIR, "/custom_models"))
+
+    for base_dir, url_prefix in scan_roots:
+        if not base_dir.exists():
+            continue
+        for sub in sorted(base_dir.iterdir()):
+            if not sub.is_dir() or sub.name in known_ids or sub.name in legacy_skip:
                 continue
-            m3s = sorted(sub.glob("*.model3.json"))
+            known_ids.add(sub.name)
+            m3s = sorted(sub.rglob("*.model3.json"))
             if m3s:
                 m3 = m3s[0]
+                rel_m3 = m3.relative_to(base_dir).as_posix()
                 models.append(
                     {
                         "id": sub.name,
@@ -149,7 +241,8 @@ def load_models() -> list[dict[str, Any]]:
                         "kind": "live2d",
                         "style": "anime",
                         "theme": "anime",
-                        "model3": f"/models/{sub.name}/{m3.name}",
+                        "supportsFullBody": False,
+                        "model3": f"{url_prefix}/{rel_m3}",
                         "greetings": {
                             "happy": ["다 끝났어요! ✨"],
                             "explain": ["작업 완료했어요!"],
@@ -157,6 +250,29 @@ def load_models() -> list[dict[str, Any]]:
                         },
                     }
                 )
+                continue
+            mmds = sorted(list(sub.rglob("*.pmx")) + list(sub.rglob("*.pmd")))
+            if mmds:
+                pm = mmds[0]
+                rel_pm = pm.relative_to(base_dir).as_posix()
+                vmds = sorted(pm.parent.glob("*.vmd"))
+                entry_mmd: dict[str, Any] = {
+                    "id": sub.name,
+                    "name": f"커스텀 MMD ({sub.name})",
+                    "kind": "mmd",
+                    "style": "anime",
+                    "theme": "anime",
+                    "supportsFullBody": True,
+                    "pmx" if pm.suffix.lower() == ".pmx" else "pmd": f"{url_prefix}/{rel_pm}",
+                    "greetings": {
+                        "happy": ["MMD 모델 등장! ✨"],
+                        "explain": ["작업 완료했어요!"],
+                        "panic": ["에러가 났어요! 💦"],
+                    },
+                }
+                if vmds:
+                    entry_mmd["vmd"] = f"{url_prefix}/{vmds[0].relative_to(base_dir).as_posix()}"
+                models.append(entry_mmd)
                 continue
             glbs = list(sub.glob("*.vrm")) + list(sub.glob("*.glb")) + list(sub.glob("*.gltf"))
             if glbs:
@@ -217,15 +333,48 @@ class LoggingWebPage(QWebEnginePage):
 class BridgeSignals(QObject):
     notify_received = Signal(dict)
     settings_changed = Signal(dict)
+    hitmap_received = Signal(dict)
+    petting_heartbeat = Signal()
+    open_panel_requested = Signal()
     ready_received = Signal()
     dismiss_requested = Signal()
     next_style_requested = Signal()
     move_requested = Signal(int, int)
 
 
+def _resolve_case_insensitive(base_dir: Path, rel_path: str) -> Path | None:
+    """Resolve MMD/Live2D subpaths tolerating Windows backslashes and mixed case."""
+    clean = rel_path.replace("\\", "/").lstrip("/")
+    cand = (base_dir / clean).resolve()
+    base_res = base_dir.resolve()
+    if str(cand).startswith(str(base_res)) and cand.is_file():
+        return cand
+    # Segment-by-segment case-insensitive walk
+    cur = base_res
+    for part in [p for p in clean.split("/") if p and p != "."]:
+        if part == "..":
+            return None
+        nxt = cur / part
+        if nxt.exists():
+            cur = nxt
+            continue
+        found = None
+        if cur.is_dir():
+            lo = part.lower()
+            for child in cur.iterdir():
+                if child.name.lower() == lo:
+                    found = child
+                    break
+        if found is None:
+            return None
+        cur = found
+    return cur if cur.is_file() else None
+
+
 class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
     signals: BridgeSignals | None = None
     get_settings: Callable[[], dict[str, Any]] | None = None
+    get_models: Callable[[], list[dict[str, Any]]] | None = None
 
     def log_message(self, format: str, *args: Any) -> None:
         return  # Keep console clean
@@ -239,29 +388,56 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def _serve_file(self, path: Path) -> None:
+    def _serve_file(self, path: Path, cacheable: bool = False) -> None:
         if not path.exists() or not path.is_file():
             self.send_error(404, "Not Found")
             return
         ext = path.suffix.lower()
-        ctype = {
-            ".html": "text/html; charset=utf-8",
-            ".js": "application/javascript; charset=utf-8",
-            ".css": "text/css; charset=utf-8",
-            ".png": "image/png",
-            ".jpg": "image/jpeg",
-            ".svg": "image/svg+xml",
-            ".glb": "model/gltf-binary",
-            ".vrm": "model/gltf-binary",
-            ".gltf": "model/gltf+json",
-            ".moc3": "application/octet-stream",
-            ".json": "application/json; charset=utf-8",
-        }.get(ext, "application/octet-stream")
-        data = path.read_bytes()
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            self.send_error(404, "Not Found")
+            return
+        ctype: str
+        data: bytes
+        with _FILE_CACHE_LOCK:
+            cached = _FILE_CACHE.get(path)
+        if cacheable and cached and cached[0] == mtime:
+            _, ctype, data = cached
+        else:
+            ctype = {
+                ".html": "text/html; charset=utf-8",
+                ".js": "application/javascript; charset=utf-8",
+                ".css": "text/css; charset=utf-8",
+                ".png": "image/png",
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".bmp": "image/bmp",
+                ".tga": "application/octet-stream",
+                ".spa": "image/png",
+                ".sph": "image/png",
+                ".dds": "application/octet-stream",
+                ".webp": "image/webp",
+                ".gif": "image/gif",
+                ".svg": "image/svg+xml",
+                ".glb": "model/gltf-binary",
+                ".vrm": "model/gltf-binary",
+                ".gltf": "model/gltf+json",
+                ".pmx": "application/octet-stream",
+                ".pmd": "application/octet-stream",
+                ".vmd": "application/octet-stream",
+                ".vpd": "application/octet-stream",
+                ".moc3": "application/octet-stream",
+                ".json": "application/json; charset=utf-8",
+            }.get(ext, "application/octet-stream")
+            data = path.read_bytes()
+            if cacheable and len(data) <= 24 * 1024 * 1024:
+                with _FILE_CACHE_LOCK:
+                    _FILE_CACHE[path] = (mtime, ctype, data)
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", "public, max-age=3600" if cacheable else "no-cache")
         self.end_headers()
         self.wfile.write(data)
 
@@ -276,24 +452,33 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
             cur = LocalMascotHTTPHandler.get_settings() if LocalMascotHTTPHandler.get_settings else {"sources": dict(DEFAULT_SOURCES)}
             self._send_json(200, cur)
             return
-        if req_path == "/" or req_path == "/index.html":
-            self._serve_file(WEB_DIR / "index.html")
+        if req_path == "/api/models":
+            ms = LocalMascotHTTPHandler.get_models() if LocalMascotHTTPHandler.get_models else []
+            self._send_json(200, {"models": ms})
             return
-        if req_path in ("/live2d_ctrl.js", "/vrm3d.js", "/pixel_rig.js", "/gekkiga_rig.js", "/sd_rig.js"):
-            self._serve_file(WEB_DIR / req_path.lstrip("/"))
+        if req_path == "/" or req_path == "/index.html":
+            self._serve_file(WEB_DIR / "index.html", cacheable=False)
+            return
+        if req_path in ("/live2d_ctrl.js", "/vrm3d.js", "/mmd3d.js", "/pixel_rig.js", "/gekkiga_rig.js", "/sd_rig.js"):
+            self._serve_file(WEB_DIR / req_path.lstrip("/"), cacheable=False)
             return
         if req_path in ("/halo.png", "/halo_codex.png", "/halo_claude.png", "/horns_codex.png", "/flower_claude.png"):
-            self._serve_file(ROOT_DIR / "assets" / "meshy_live2d" / req_path.lstrip("/"))
+            self._serve_file(ROOT_DIR / "assets" / "meshy_live2d" / req_path.lstrip("/"), cacheable=True)
             return
         if req_path.startswith("/vendor/"):
-            target = (WEB_DIR / req_path.lstrip("/")).resolve()
-            if str(target).startswith(str(WEB_DIR.resolve())):
-                self._serve_file(target)
+            target = _resolve_case_insensitive(WEB_DIR, req_path)
+            if target:
+                self._serve_file(target, cacheable=True)
                 return
         if req_path.startswith("/models/"):
-            target = (ROOT_DIR / req_path.lstrip("/")).resolve()
-            if str(target).startswith(str(MODELS_DIR.resolve())):
-                self._serve_file(target)
+            target = _resolve_case_insensitive(MODELS_DIR, req_path[len("/models/"):])
+            if target:
+                self._serve_file(target, cacheable=True)
+                return
+        if req_path.startswith("/custom_models/"):
+            target = _resolve_case_insensitive(CUSTOM_MODELS_DIR, req_path[len("/custom_models/"):])
+            if target:
+                self._serve_file(target, cacheable=True)
                 return
         self.send_error(404, "Not Found")
 
@@ -341,6 +526,31 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "sources": merged_sources})
             return
 
+        if req_path == "/api/hitmap":
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                payload = json.loads(body.decode("utf-8"))
+                if isinstance(payload, dict) and self.signals:
+                    self.signals.hitmap_received.emit(payload)
+            except Exception:
+                self._send_json(400, {"error": "Invalid JSON"})
+                return
+            self._send_json(200, {"ok": True})
+            return
+
+        if req_path == "/api/petting":
+            if self.signals:
+                self.signals.petting_heartbeat.emit()
+            self._send_json(200, {"ok": True})
+            return
+
+        if req_path == "/api/open_panel":
+            if self.signals:
+                self.signals.open_panel_requested.emit()
+            self._send_json(200, {"ok": True})
+            return
+
         if req_path == "/api/ready":
             if self.signals:
                 self.signals.ready_received.emit()
@@ -382,13 +592,21 @@ class MascotOverlayWindow(QMainWindow):
         self.last_notification: dict[str, Any] | None = None
         self.last_model_id: str | None = None
         self.last_direct_agent_ts: float = 0.0
+        self._is_click_through: bool | None = None
+        self._is_exiting: bool = False
+        self._hitmap: dict[str, Any] = {}
+        self._bubble_hover_since: float | None = None
+        self._last_ptr_pos: tuple[int, int] | None = None
+        self._pet_since: float | None = None
+        self._win_h: int = WINDOW_H_BUST
 
         self.setWindowTitle("Antigravity-chan")
-        self.setFixedSize(WINDOW_W, WINDOW_H)
+        self.setFixedSize(WINDOW_W, WINDOW_H_BUST)
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.Tool
+            | Qt.WindowType.WindowTransparentForInput
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
@@ -405,17 +623,143 @@ class MascotOverlayWindow(QMainWindow):
         self.setCentralWidget(self.view)
         self.view.load(QUrl(f"http://{HOST}:{PORT}/index.html"))
 
+        # Hit-test polling timer (ONLY runs while overlay is visible)
+        self._hit_timer = QTimer(self)
+        self._hit_timer.setInterval(25)
+        self._hit_timer.timeout.connect(self._update_click_through)
+
+        # Python-side failsafe auto-hide timer (guarantees overlay can NEVER get stuck!)
+        self._failsafe_timer = QTimer(self)
+        self._failsafe_timer.setSingleShot(True)
+        self._failsafe_timer.timeout.connect(self._on_failsafe_timeout)
+
+        # Start strictly click-through
+        self._set_click_through(True, force=True)
+
         # Connect signals
         self.signals.notify_received.connect(self.handle_notification)
+        self.signals.hitmap_received.connect(self._on_hitmap)
+        self.signals.petting_heartbeat.connect(self._on_petting_heartbeat)
         self.signals.ready_received.connect(self._on_module_ready)
         self.signals.dismiss_requested.connect(self._on_dismissed)
         self.signals.next_style_requested.connect(self.cycle_next_style)
         self.signals.move_requested.connect(self._on_drag_move)
 
+    def _set_click_through(self, enabled: bool, force: bool = False) -> None:
+        if sys.platform != "win32":
+            self._is_click_through = enabled
+            return
+        if not force and self._is_click_through is enabled:
+            return
+        try:
+            hwnd = int(self.winId())
+            if not hwnd:
+                return
+            user32 = ctypes.windll.user32
+            ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            new_ex = ex | WS_EX_LAYERED
+            if enabled:
+                new_ex |= WS_EX_TRANSPARENT
+            else:
+                new_ex &= ~WS_EX_TRANSPARENT
+            if new_ex != ex or force:
+                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex)
+                user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_CLICK_FLAGS)
+            self._is_click_through = enabled
+        except Exception:
+            pass
+
+    def _on_hitmap(self, data: dict[str, Any]) -> None:
+        if data.get("clear"):
+            self._hitmap = {}
+            self._is_exiting = True
+            self._bubble_hover_since = None
+            self._set_click_through(True)
+            return
+        self._hitmap = data
+
+    def _point_hits_ui(self, lx: int, ly: int) -> tuple[bool, bool]:
+        hm = self._hitmap
+        if not hm:
+            return False, False
+        in_bubble = False
+        b = hm.get("bubble")
+        if isinstance(b, (list, tuple)) and len(b) == 4:
+            bx, by, bw, bh = b
+            if (bx - 2) <= lx <= (bx + bw + 2) and (by - 2) <= ly <= (by + bh + 2):
+                in_bubble = True
+        in_char = False
+        c = hm.get("char_box")
+        gs = int(hm.get("grid_size") or 32)
+        grid = hm.get("grid")
+        if isinstance(c, (list, tuple)) and len(c) == 4 and isinstance(grid, str) and len(grid) == gs * gs:
+            cx, cy, cw, ch = c
+            if cw > 0 and ch > 0 and cx <= lx < (cx + cw) and cy <= ly < (cy + ch):
+                gx = int((lx - cx) * gs / cw)
+                gy = int((ly - cy) * gs / ch)
+                if 0 <= gx < gs and 0 <= gy < gs and grid[gy * gs + gx] == "1":
+                    in_char = True
+        return in_bubble, in_char
+
+    def _update_click_through(self) -> None:
+        if not self.isVisible():
+            self._hit_timer.stop()
+            self._set_click_through(True)
+            return
+        if bool(self.settings.get("click_through", False)) or self._is_exiting:
+            self._bubble_hover_since = None
+            self._set_click_through(True)
+            return
+        if sys.platform == "win32" and self._is_click_through is False:
+            try:
+                if ctypes.windll.user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000:
+                    return  # Keep interactive during bubble drag!
+            except Exception:
+                pass
+        cur = QCursor.pos()
+        lx = cur.x() - self.x()
+        ly = cur.y() - self.y()
+
+        # Global mouse gaze tracking & head-patting (works even while WS_EX_TRANSPARENT is ON!)
+        mt = bool(self.settings.get("mouse_tracking", True))
+        hp = bool(self.settings.get("head_patting", True))
+        if (mt or hp) and self._last_ptr_pos != (lx, ly):
+            self._last_ptr_pos = (lx, ly)
+            try:
+                self.view.page().runJavaScript(
+                    f"window.updateGlobalPointer && window.updateGlobalPointer({lx},{ly},{1 if mt else 0},{1 if hp else 0});"
+                )
+            except Exception:
+                pass
+
+        in_bubble, in_char = self._point_hits_ui(lx, ly)
+        if in_bubble:
+            if self._bubble_hover_since is None:
+                self._bubble_hover_since = time.monotonic()
+        else:
+            self._bubble_hover_since = None
+        self._set_click_through(not (in_bubble or in_char))
+
+    def _on_petting_heartbeat(self) -> None:
+        if self._pet_since is None:
+            self._pet_since = time.monotonic()
+        if (time.monotonic() - self._pet_since) < 16.0 and self._failsafe_timer.isActive():
+            self._failsafe_timer.start(4500)
+
+    def _on_failsafe_timeout(self) -> None:
+        if self._bubble_hover_since is not None and (time.monotonic() - self._bubble_hover_since) < 18.0:
+            self._failsafe_timer.start(1500)
+            return
+        self._on_dismissed()
+
     def _load_settings(self) -> dict[str, Any]:
         defaults: dict[str, Any] = {
             "model_mode": "random",  # "random" or specific model id
             "motion_mode": "random",  # "random" or specific motion key
+            "framing_mode": "bust",  # "bust" or "full"
+            "click_through": False,  # True = always pass all clicks through
+            "mouse_tracking": True,  # Global desktop gaze tracking
+            "head_patting": True,  # Head-patting reaction + hearts
             "monitor_mode": "all",  # "primary" or "all"
             "duration_ms": 12000,  # 0 = manual close
             "sources": dict(DEFAULT_SOURCES),
@@ -456,7 +800,9 @@ class MascotOverlayWindow(QMainWindow):
             pass
 
     def reload_models(self) -> None:
+        clear_file_cache()
         self.models = load_models()
+        threading.Thread(target=_warm_asset_cache, daemon=True).start()
 
     def _on_module_ready(self) -> None:
         if not self.page_ready:
@@ -526,7 +872,7 @@ class MascotOverlayWindow(QMainWindow):
         weights = [w for _, w in weighted_pool]
         return random.choices(keys, weights=weights, k=1)[0]
 
-    def _compute_placement(self, motion: str) -> tuple[QPoint, str, str]:
+    def _compute_placement(self, motion: str, win_h: int = WINDOW_H_BUST) -> tuple[QPoint, str, str]:
         screens = QGuiApplication.screens()
         if not screens:
             return QPoint(200, 200), "right", "bottom"
@@ -539,7 +885,7 @@ class MascotOverlayWindow(QMainWindow):
         left_x = avail.left()
         right_x = avail.left() + avail.width() - WINDOW_W
         top_y = avail.top()
-        bottom_y = avail.top() + avail.height() - WINDOW_H
+        bottom_y = avail.top() + avail.height() - win_h
         min_x = left_x + 8
         max_x = max(min_x, right_x - 8)
         min_y = top_y + 8
@@ -624,7 +970,15 @@ class MascotOverlayWindow(QMainWindow):
             mood = "happy"
 
         motion = self._pick_motion(raw.get("motion"), model)
-        pos, bubble_side, anchor = self._compute_placement(motion)
+        req_framing = str(raw.get("framing_mode") or self.settings.get("framing_mode", "bust")).lower()
+        use_full = (
+            req_framing == "full"
+            and bool(model.get("supportsFullBody"))
+            and motion in ("taskbar_climb", "taskbar_pop", "corner_bottom_left", "corner_bottom_right", "corner_dramatic_slam")
+        )
+        win_h = WINDOW_H_FULL if use_full else WINDOW_H_BUST
+        self._win_h = win_h
+        pos, bubble_side, anchor = self._compute_placement(motion, win_h)
 
         greetings = model.get("greetings", {}).get(mood) or model.get("greetings", {}).get("happy") or [
             "작업 완료됐어요! ✨"
@@ -640,6 +994,7 @@ class MascotOverlayWindow(QMainWindow):
             "mood": mood,
             "motion": motion,
             "motion_label": MOTION_LABELS.get(motion, motion),
+            "framing_mode": "full" if use_full else "bust",
             "bubble_side": bubble_side,
             "anchor": anchor,
             "greeting": greeting,
@@ -647,11 +1002,26 @@ class MascotOverlayWindow(QMainWindow):
             "duration_ms": duration_ms,
         }
 
+        # Reset hitmap & force click-through BEFORE show() so transparent pixels never block!
+        self._hitmap = {}
+        self._is_exiting = False
+        self._bubble_hover_since = None
+        self._last_ptr_pos = None
+        self._pet_since = None
+        self._set_click_through(True, force=True)
+
         # Enforce exact screen-edge geometry before and after show() (Qt6/DWM quirk fix)
-        self.setGeometry(pos.x(), pos.y(), WINDOW_W, WINDOW_H)
+        self.setFixedSize(WINDOW_W, win_h)
+        self.setGeometry(pos.x(), pos.y(), WINDOW_W, win_h)
         self.show()
         self.move(pos)
         self.raise_()
+        self._set_click_through(True, force=True)
+        self._hit_timer.start()
+        if duration_ms and int(duration_ms) > 0:
+            self._failsafe_timer.start(int(duration_ms) + 3500)
+        else:
+            self._failsafe_timer.stop()
         script = f"window.showMascot({json.dumps(js_payload, ensure_ascii=False)});"
         self.view.page().runJavaScript(script)
 
@@ -671,6 +1041,14 @@ class MascotOverlayWindow(QMainWindow):
         self.move(self.x() + dx, self.y() + dy)
 
     def _on_dismissed(self) -> None:
+        self._hit_timer.stop()
+        self._failsafe_timer.stop()
+        self._hitmap = {}
+        self._is_exiting = False
+        self._bubble_hover_since = None
+        self._last_ptr_pos = None
+        self._pet_since = None
+        self._set_click_through(True)
         self.hide()
 
 
@@ -697,7 +1075,11 @@ class AntigravityTrayApp:
 
         self.window = MascotOverlayWindow(self.signals)
         LocalMascotHTTPHandler.get_settings = lambda: dict(self.window.settings)
+        LocalMascotHTTPHandler.get_models = lambda: list(self.window.models)
         self.signals.settings_changed.connect(self._apply_settings_patch)
+
+        # Pre-warm static model assets into RAM in background
+        threading.Thread(target=_warm_asset_cache, daemon=True).start()
 
         self.server = ReusableThreadingHTTPServer((HOST, PORT), LocalMascotHTTPHandler)
         self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -710,10 +1092,15 @@ class AntigravityTrayApp:
         self.watcher.start()
 
         self.tray = QSystemTrayIcon(make_tray_icon(), self.app)
-        self.tray.setToolTip("안티그래비티-쨩 (작업 완료 알림 대기 중)")
+        self.tray.setToolTip("안티그래비티-쨩 (클릭: 제어판 열기)")
+        self.panel = self._create_panel()
+        self.signals.open_panel_requested.connect(self.open_panel)
         self._build_menu()
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
+
+        if "--panel" in sys.argv:
+            QTimer.singleShot(300, self.open_panel)
 
         # Optional startup greeting if --greet flag passed
         if "--greet" in sys.argv:
@@ -727,9 +1114,56 @@ class AntigravityTrayApp:
                 ),
             )
 
+    def _install_hooks_from_panel(self) -> str:
+        try:
+            if str(ROOT_DIR) not in sys.path:
+                sys.path.insert(0, str(ROOT_DIR))
+            import install_hook as ih
+            if IS_FROZEN:
+                f_exe = Path(sys.executable)
+                ih.install_antigravity(f_exe, frozen_exe=f_exe)
+                ih.install_claude_code(f_exe, frozen_exe=f_exe)
+                ih.install_codex(f_exe, frozen_exe=f_exe)
+            else:
+                py_exe = Path(sys.executable)
+                ih.install_antigravity(py_exe)
+                ih.install_claude_code(py_exe)
+                ih.install_codex(py_exe)
+            return "Antigravity · Claude Code · Codex 훅 설치를 완료했어요! ✨"
+        except Exception as exc:
+            return f"훅 설치 중 오류가 발생했습니다: {exc}"
+
+    def _create_panel(self):
+        from control_panel import ControlPanelWindow
+        autostart_cmd = f'"{sys.executable}"' if IS_FROZEN else f'"{sys.executable}" "{Path(__file__).resolve()}"'
+        return ControlPanelWindow(
+            get_models=lambda: list(self.window.models),
+            get_settings=lambda: dict(self.window.settings),
+            on_patch_settings=self._apply_settings_patch,
+            on_trigger=self.window.handle_notification,
+            on_reload_models=self._reload_models,
+            root_dir=ROOT_DIR,
+            models_dir=MODELS_DIR,
+            custom_models_dir=CUSTOM_MODELS_DIR,
+            motions=MOTIONS,
+            source_items=SOURCE_MENU_ITEMS,
+            autostart_cmd=autostart_cmd,
+            app_icon=make_tray_icon(),
+            on_install_hooks=self._install_hooks_from_panel,
+        )
+
+    def open_panel(self) -> None:
+        self.panel.refresh_all()
+        self.panel.show()
+        self.panel.raise_()
+        self.panel.activateWindow()
+
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
-        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
-            self._trigger_demo()
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            self.open_panel()
 
     def _trigger_demo(self, model_id: str | None = None) -> None:
         samples = [
@@ -748,6 +1182,11 @@ class AntigravityTrayApp:
     def _build_menu(self) -> None:
         menu = QMenu()
 
+        act_panel = QAction("⚙️ 제어판 열기 (캐릭터 · 설정)", menu)
+        act_panel.triggered.connect(self.open_panel)
+        menu.addAction(act_panel)
+        menu.addSeparator()
+
         act_test = QAction("✨ 랜덤 스타일로 테스트 등장", menu)
         act_test.triggered.connect(lambda: self._trigger_demo())
         menu.addAction(act_test)
@@ -763,6 +1202,10 @@ class AntigravityTrayApp:
         act_cl = QAction("🟠 클로드코드-쨩 테스트", menu)
         act_cl.triggered.connect(lambda: self.window.handle_notification({"persona": "claude", "mood": "explain", "summary": "Claude Code 작업 완료했어요! ✳"}))
         menu.addAction(act_cl)
+
+        act_hi = QAction("🐉 히스이 텐야 테스트 (전신)", menu)
+        act_hi.triggered.connect(lambda: self.window.handle_notification({"model_id": "hisui-tenya", "framing_mode": "full", "motion": "taskbar_climb", "mood": "happy", "summary": "히스이 텐야 등장! 용 꼬리 흔들~ 🐉"}))
+        menu.addAction(act_hi)
 
         act_panic = QAction("💦 에러(패닉) 연출 테스트", menu)
         act_panic.triggered.connect(
@@ -809,6 +1252,25 @@ class AntigravityTrayApp:
             style_group.addAction(act)
             style_menu.addAction(act)
         menu.addMenu(style_menu)
+
+        # Framing Mode Submenu (Bust / Full-body)
+        frame_menu = QMenu("📏 표시 크기 (상반신 / 전신)", menu)
+        frame_group = QActionGroup(frame_menu)
+        frame_group.setExclusive(True)
+        cur_frame = self.window.settings.get("framing_mode", "bust")
+        for val, lbl in (("bust", "상반신 모드 (기본)"), ("full", "전신 모드 (전신 지원 모델)")):
+            act = QAction(lbl, frame_menu, checkable=True)
+            act.setChecked(cur_frame == val)
+            act.triggered.connect(functools.partial(self._set_framing_and_preview, val))
+            frame_group.addAction(act)
+            frame_menu.addAction(act)
+        menu.addMenu(frame_menu)
+
+        # Click-through toggle
+        act_ct = QAction("🖱️ 완전 클릭 통과 모드 (캐릭터/말풍선 포함)", menu, checkable=True)
+        act_ct.setChecked(bool(self.window.settings.get("click_through", False)))
+        act_ct.triggered.connect(self._toggle_click_through)
+        menu.addAction(act_ct)
 
         # Motion Submenu
         motion_menu = QMenu("🎬 등장 모션 선택", menu)
@@ -895,11 +1357,38 @@ class AntigravityTrayApp:
                 elif nk in DEFAULT_SOURCES:
                     sources[nk] = bool(v)
             self.window.settings["sources"] = sources
-        for key in ("model_mode", "motion_mode", "monitor_mode", "duration_ms"):
+        for key in ("model_mode", "motion_mode", "framing_mode", "click_through", "mouse_tracking", "head_patting", "monitor_mode", "duration_ms"):
             if key in patch:
-                self.window.settings[key] = patch[key]
+                self.window.settings[key] = bool(patch[key]) if key in ("click_through", "mouse_tracking", "head_patting") else patch[key]
         self.window.save_settings()
         self._build_menu()
+        if hasattr(self, "panel") and self.panel.isVisible():
+            self.panel.refresh_all()
+
+    def _set_framing_and_preview(self, mode: str) -> None:
+        self._set_setting("framing_mode", mode)
+        mid = self.window.last_model_id
+        cur_m = next((m for m in self.window.models if m["id"] == mid), None)
+        if mode == "full" and (not cur_m or not cur_m.get("supportsFullBody")):
+            full_m = next((m for m in self.window.models if m.get("supportsFullBody")), None)
+            if full_m:
+                mid = full_m["id"]
+        self.window.handle_notification(
+            {
+                "model_id": mid,
+                "framing_mode": mode,
+                "motion": "taskbar_climb",
+                "mood": "happy",
+                "summary": "전신 모드로 전환했어요! ✨" if mode == "full" else "상반신 모드로 전환했어요! ✨",
+                "duration_ms": 4500,
+                "force": True,
+            }
+        )
+
+    def _toggle_click_through(self, checked: bool) -> None:
+        self._set_setting("click_through", bool(checked))
+        if checked:
+            self.window._set_click_through(True, force=True)
 
     def _toggle_source(self, key: str, checked: bool) -> None:
         sources = dict(DEFAULT_SOURCES)
@@ -952,7 +1441,13 @@ def main() -> int:
     try:
         tray_app = AntigravityTrayApp()
     except OSError as exc:
-        # Already running on this port
+        # Already running on this port — ask the running daemon to open its Control Panel!
+        try:
+            import urllib.request
+            req = urllib.request.Request(f"http://{HOST}:{PORT}/api/open_panel", data=b"{}", method="POST")
+            urllib.request.urlopen(req, timeout=1.5)
+        except Exception:
+            pass
         print(f"[INFO] Antigravity-chan daemon already running ({exc}).")
         return 0
     except Exception:

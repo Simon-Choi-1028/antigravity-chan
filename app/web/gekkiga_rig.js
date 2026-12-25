@@ -63,6 +63,8 @@ export class GekkigaMeshController {
     this.ptrY = 0;
     this.smoothPX = 0;
     this.smoothPY = 0;
+    this.petLevel = 0;
+    this.petDir = 0;
 
     this.blinkTimer = 2.8;
     this.blinkPhase = 0;
@@ -144,6 +146,29 @@ export class GekkigaMeshController {
     this.meta = metaRes;
   }
 
+  async preload(modelSpec) {
+    this._ensureApp();
+    await this._ensureAssets(modelSpec.assetsDir || "/models/antigravity-gekkiga");
+    if (this.active) return;
+    try {
+      const texBind = this.app.renderer?.texture;
+      if (texBind && typeof texBind.bind === "function") {
+        for (const key of ["normal", "panic", "halo"]) {
+          if (this.textures[key]) texBind.bind(this.textures[key].baseTexture);
+        }
+      }
+      if (!this.mesh) {
+        this.mesh = this._buildGridMesh(this.textures.normal);
+        this.mesh.alpha = 0;
+        this.app.stage.addChild(this.mesh);
+        this.app.renderer.render(this.app.stage);
+        this.mesh.alpha = 1;
+        this.app.stage.removeChild(this.mesh);
+      }
+      this.app.ticker.stop();
+    } catch {}
+  }
+
   _gravityVec() {
     if (this.anchor === "left") return { x: 1.0, y: 0.0 };
     if (this.anchor === "right") return { x: -1.0, y: 0.0 };
@@ -201,11 +226,17 @@ export class GekkigaMeshController {
     const key = this._currentKey();
     if (!this.mesh) {
       this.mesh = this._buildGridMesh(this.textures[key]);
-      this.app.stage.addChild(this.mesh);
     } else {
       this.mesh.texture = this.textures[key];
     }
+    this.mesh.alpha = 1;
+    this.mesh.visible = true;
+    if (!this.mesh.parent) {
+      this.app.stage.addChild(this.mesh);
+    }
     this._ensureAuraSprites();
+    if (!this.haloSprite.parent) this.app.stage.addChild(this.haloSprite);
+    if (!this.auraText.parent) this.app.stage.addChild(this.auraText);
     // Keep halo behind or cleanly above head; aura glyph floating beside shoulder
     this.app.stage.setChildIndex(this.haloSprite, 0);
     this.app.stage.setChildIndex(this.mesh, 1);
@@ -219,6 +250,11 @@ export class GekkigaMeshController {
 
   setTalking(v) {
     this.talking = Boolean(v);
+  }
+
+  setPetting(level, dir = 0) {
+    this.petLevel = clamp(level || 0, 0, 1);
+    this.petDir = clamp(dir || 0, -1, 1);
   }
 
   setPointer(nx, ny) {
@@ -292,7 +328,8 @@ export class GekkigaMeshController {
     const uvs = this.uvs;
 
     const isShock = key === "panic";
-    const shockShakeX = isShock ? Math.sin(t * 28.0) * 2.2 : 0;
+    const isPet = this.petLevel > 0.18;
+    const shockShakeX = isShock ? Math.sin(t * 28.0) * 2.2 : (isPet ? Math.sin(t * 18.0) * 1.2 * this.petLevel : 0);
     const breathY = Math.sin(t * 2.1) * 2.6;
     const swayX = Math.sin(t * 1.15) * 2.4;
 
@@ -354,13 +391,13 @@ export class GekkigaMeshController {
     );
     this.haloSprite.rotation = -0.05 + this.smoothPX * 0.06 + Math.sin(t * 1.5) * 0.025;
 
-    // Dramatic menacing `ゴ` katakana glyph pulsing beside shoulder
-    const showAura = isShock || this.poseOverride === "menacing" || this.mood === "explain";
+    // Dramatic menacing `ゴ` katakana glyph pulsing beside shoulder (tsundere `ッ…!` when petted!)
+    const showAura = isPet || isShock || this.poseOverride === "menacing" || this.mood === "explain";
     this.auraText.visible = showAura;
     if (showAura) {
       const sideSign = this.bubbleSide === "left" ? 1 : -1;
       const pulse = Math.sin(t * (isShock ? 12.0 : 4.2));
-      this.auraText.text = isShock ? "ドッ" : "ゴ";
+      this.auraText.text = isPet ? "ッ…!" : (isShock ? "ドッ" : "ゴ");
       this.auraText.position.set(
         SIZE * 0.50 + sideSign * 118 + Math.sin(t * 6.0) * 1.8,
         SIZE * 0.25 + Math.cos(t * 4.8) * 2.8

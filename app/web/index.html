@@ -122,6 +122,14 @@
     100% { transform: translate(45%, 106%); }
   }
 
+  /* Pre-slide hold classes so frame 0 renders off-edge before slide-in begins! */
+  .pre-slide-bottom { transform: translateY(105%); }
+  .pre-slide-bl     { transform: translate(-45%, 105%); }
+  .pre-slide-br     { transform: translate(45%, 105%); }
+  .pre-slide-left   { transform: translateX(-105%); }
+  .pre-slide-right  { transform: translateX(105%); }
+  .pre-slide-top    { transform: translateY(-105%); }
+
   .slide-in-bottom { animation: slide-in-bottom 0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
   .slide-in-bl     { animation: slide-in-bl     0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
   .slide-in-br     { animation: slide-in-br     0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
@@ -147,12 +155,30 @@
     overflow: hidden;
     transform-origin: 50% 50%;
   }
+  #char-slot.full-body {
+    width: 360px;
+    height: 540px;
+  }
+  #char-slot.full-body #vrm-canvas,
+  #char-slot.full-body #mmd-canvas,
+  #char-slot.full-body #live2d-canvas,
+  #char-slot.full-body #gekkiga-canvas,
+  #char-slot.full-body #sd-canvas {
+    width: 360px;
+    height: 540px;
+  }
+  #mascot-bundle.full-body #bubble {
+    margin-bottom: 350px;
+  }
+  #stage.anchor-bl #mascot-bundle.full-body #char-slot { margin-left: -24px; }
+  #stage.anchor-br #mascot-bundle.full-body #char-slot { margin-right: -24px; }
+
   #char-slot.orient-bottom { transform: rotate(0deg); }
   #char-slot.orient-left   { transform: rotate(90deg); }
   #char-slot.orient-right  { transform: rotate(-90deg); }
   #char-slot.orient-top    { transform: rotate(180deg); }
 
-  #vrm-canvas, #live2d-canvas, #gekkiga-canvas, #sd-canvas {
+  #vrm-canvas, #mmd-canvas, #live2d-canvas, #gekkiga-canvas, #sd-canvas {
     position: absolute;
     left: 0;
     bottom: 0;
@@ -160,6 +186,32 @@
     height: 360px;
     display: none;
     background: transparent;
+  }
+
+  /* Head-patting floating heart/sparkle FX layer */
+  #pet-fx {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: visible;
+    z-index: 25;
+  }
+  .pet-heart {
+    position: absolute;
+    font-size: 20px;
+    font-weight: 900;
+    color: #ff5fa2;
+    text-shadow: 0 1px 0 #ffffff, 0 0 6px rgba(255, 95, 162, 0.55);
+    pointer-events: none;
+    animation: pet-float-up 0.95s ease-out forwards;
+    will-change: transform, opacity;
+  }
+  .pet-heart.sparkle { color: #38bdf8; text-shadow: 0 0 6px rgba(56, 189, 248, 0.6); }
+  .pet-heart.gekkiga { color: #111827; font-family: "Batang", serif; font-size: 16px; text-shadow: -1px -1px 0 #fff, 1px 1px 0 #fff; }
+  @keyframes pet-float-up {
+    0%   { opacity: 0; transform: translate(-50%, 0) scale(0.55); }
+    20%  { opacity: 1; transform: translate(-50%, -10px) scale(1.12); }
+    100% { opacity: 0; transform: translate(calc(-50% + var(--drift, 0px)), -58px) scale(0.95); }
   }
 
   #pixel-canvas {
@@ -248,6 +300,9 @@
   }
   #bubble[data-persona="claude"]:not(.theme-pixel):not(.theme-gekkiga) {
     border-color: #fdba74;
+  }
+  #bubble[data-persona="hisui"]:not(.theme-pixel):not(.theme-gekkiga) {
+    border-color: #2dd4bf;
   }
 
   /* Authentic stepped pixel-art speech balloon (inspired by dotpict!) */
@@ -365,10 +420,12 @@
   <div id="mascot-bundle" class="bubble-left">
     <div id="char-slot" class="orient-bottom" title="클릭: 모션/포즈 변경 · 우클릭: 스타일 전환">
       <canvas id="vrm-canvas" width="360" height="360"></canvas>
+      <canvas id="mmd-canvas" width="360" height="360"></canvas>
       <canvas id="live2d-canvas" width="360" height="360"></canvas>
       <canvas id="pixel-canvas" width="90" height="90"></canvas>
       <canvas id="gekkiga-canvas" width="360" height="360"></canvas>
       <canvas id="sd-canvas" width="360" height="360"></canvas>
+      <div id="pet-fx"></div>
     </div>
 
     <div id="bubble" class="theme-anime">
@@ -380,6 +437,7 @@
 
 <script type="module">
 import { VRM3DController } from "/vrm3d.js";
+import { MMD3DController } from "/mmd3d.js";
 import { Live2DController } from "/live2d_ctrl.js";
 import { PixelDeformeController } from "/pixel_rig.js";
 import { GekkigaMeshController } from "/gekkiga_rig.js";
@@ -388,20 +446,24 @@ import { SDChibiController } from "/sd_rig.js";
 const stage = document.getElementById("stage");
 const bundle = document.getElementById("mascot-bundle");
 const charSlot = document.getElementById("char-slot");
+const petFx = document.getElementById("pet-fx");
 const bubble = document.getElementById("bubble");
 const summaryText = document.getElementById("summary-text");
 const vrmCanvas = document.getElementById("vrm-canvas");
+const mmdCanvas = document.getElementById("mmd-canvas");
 const live2dCanvas = document.getElementById("live2d-canvas");
 const pixelCanvas = document.getElementById("pixel-canvas");
 const gekkigaCanvas = document.getElementById("gekkiga-canvas");
 const sdCanvas = document.getElementById("sd-canvas");
 
 const vrmCtrl = new VRM3DController();
+const mmdCtrl = new MMD3DController();
 const live2dCtrl = new Live2DController();
 const pixelCtrl = new PixelDeformeController();
 const gekkigaCtrl = new GekkigaMeshController();
 const sdCtrl = new SDChibiController();
 vrmCtrl.attach(vrmCanvas);
+mmdCtrl.attach(mmdCanvas);
 live2dCtrl.attach(live2dCanvas);
 pixelCtrl.attach(pixelCanvas);
 gekkigaCtrl.attach(gekkigaCanvas);
@@ -413,15 +475,93 @@ let isHovering = false;
 let isExiting = false;
 let dismissTimer = null;
 let typingTimer = null;
+let hitmapTimer = null;
+let preloadPaused = false;
+let preloadRunning = false;
+const preloadedIds = new Set();
 
-bundle.addEventListener("mouseenter", () => {
+const HIT_GRID = 32;
+const hitCanvas = document.createElement("canvas");
+hitCanvas.width = HIT_GRID;
+hitCanvas.height = HIT_GRID;
+const hitCtx = hitCanvas.getContext("2d", { willReadFrequently: true });
+
+function activeCanvasEl() {
+  const k = currentPayload?.model?.kind;
+  if (k === "live2d") return live2dCanvas;
+  if (k === "sd") return sdCanvas;
+  if (k === "gekkiga") return gekkigaCanvas;
+  if (k === "pixel") return pixelCanvas;
+  if (k === "mmd") return mmdCanvas;
+  if (k === "vrm") return vrmCanvas;
+  return null;
+}
+
+function reportHitmap(includeBubble = true) {
+  if (isExiting || !currentPayload) return;
+  const c = activeCanvasEl();
+  const cr = charSlot.getBoundingClientRect();
+  const br = bubble.getBoundingClientRect();
+  const raw = new Uint8Array(HIT_GRID * HIT_GRID);
+
+  if (c && c.style.display !== "none" && c.width > 0 && c.height > 0) {
+    try {
+      hitCtx.clearRect(0, 0, HIT_GRID, HIT_GRID);
+      hitCtx.save();
+      hitCtx.translate(HIT_GRID / 2, HIT_GRID / 2);
+      if (currentAnchor === "left") hitCtx.rotate(Math.PI / 2);
+      else if (currentAnchor === "right") hitCtx.rotate(-Math.PI / 2);
+      else if (currentAnchor === "top") hitCtx.rotate(Math.PI);
+      hitCtx.drawImage(c, -HIT_GRID / 2, -HIT_GRID / 2, HIT_GRID, HIT_GRID);
+      hitCtx.restore();
+      const px = hitCtx.getImageData(0, 0, HIT_GRID, HIT_GRID).data;
+      for (let i = 0; i < HIT_GRID * HIT_GRID; i++) {
+        if (px[i * 4 + 3] >= 24) raw[i] = 1;
+      }
+    } catch {}
+  }
+
+  // Dilate by 1 cell for comfortable clicking on hair tips / thin parts
+  const dil = new Uint8Array(HIT_GRID * HIT_GRID);
+  for (let y = 0; y < HIT_GRID; y++) {
+    for (let x = 0; x < HIT_GRID; x++) {
+      let hit = 0;
+      for (let dy = -1; dy <= 1 && !hit; dy++) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= HIT_GRID) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          if (nx >= 0 && nx < HIT_GRID && raw[ny * HIT_GRID + nx]) { hit = 1; break; }
+        }
+      }
+      dil[y * HIT_GRID + x] = hit;
+    }
+  }
+  let gridStr = "";
+  for (let i = 0; i < dil.length; i++) gridStr += dil[i] ? "1" : "0";
+
+  const payload = {
+    bubble: includeBubble && br.width > 0 ? [Math.round(br.left), Math.round(br.top), Math.round(br.width), Math.round(br.height)] : null,
+    char_box: cr.width > 0 ? [Math.round(cr.left), Math.round(cr.top), Math.round(cr.width), Math.round(cr.height)] : null,
+    grid_size: HIT_GRID,
+    grid: gridStr,
+  };
+  fetch("/api/hitmap", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+}
+
+let hoverExtended = false;
+bubble.addEventListener("mouseenter", () => {
   isHovering = true;
-  if (dismissTimer) {
-    clearTimeout(dismissTimer);
-    dismissTimer = null;
+  if (!hoverExtended && !isExiting && currentPayload && (currentPayload.duration_ms ?? 10000) > 0) {
+    hoverExtended = true;
+    scheduleDismiss(15000);
   }
 });
-bundle.addEventListener("mouseleave", () => {
+bubble.addEventListener("mouseleave", () => {
   isHovering = false;
   if (!isExiting && currentPayload && (currentPayload.duration_ms ?? 10000) > 0) {
     scheduleDismiss(4500);
@@ -430,11 +570,127 @@ bundle.addEventListener("mouseleave", () => {
 
 function setTalkingAll(v) {
   vrmCtrl.setTalking(v);
+  mmdCtrl.setTalking(v);
   live2dCtrl.setTalking(v);
   pixelCtrl.setTalking(v);
   gekkigaCtrl.setTalking(v);
   sdCtrl.setTalking(v);
 }
+
+function setPettingAll(level, dir) {
+  mmdCtrl.setPetting(level, dir);
+  live2dCtrl.setPetting(level, dir);
+  pixelCtrl.setPetting(level, dir);
+  gekkigaCtrl.setPetting(level, dir);
+  sdCtrl.setPetting(level, dir);
+}
+
+function setPointerAll(nx, ny) {
+  vrmCtrl.setPointer(nx, ny);
+  mmdCtrl.setPointer(nx, ny);
+  live2dCtrl.setPointer(nx, ny);
+  pixelCtrl.setPointer(nx, ny);
+  gekkigaCtrl.setPointer(nx, ny);
+  sdCtrl.setPointer(nx, ny);
+}
+
+let petEnergy = 0;
+let petDir = 0;
+let lastPetX = null;
+let lastPetHeartTs = 0;
+let petHeartbeatTs = 0;
+let petDecayTimer = null;
+
+function spawnPetHeart(xPx, yPx) {
+  if (!petFx) return;
+  const st = currentPayload?.model?.style || "anime";
+  const el = document.createElement("div");
+  el.className = "pet-heart" + (st === "gekkiga" ? " gekkiga" : (Math.random() < 0.28 ? " sparkle" : ""));
+  const glyphs = st === "gekkiga" ? ["ッ…!", "…♥", "フン"] : ["♥", "♡", "✨", "♪"];
+  el.textContent = glyphs[Math.floor(Math.random() * glyphs.length)];
+  el.style.left = `${Math.round(clampVal(xPx, 65, 295))}px`;
+  el.style.top = `${Math.round(clampVal(yPx, 24, 180))}px`;
+  el.style.setProperty("--drift", `${Math.round((Math.random() - 0.5) * 44)}px`);
+  petFx.appendChild(el);
+  setTimeout(() => el.remove(), 980);
+}
+
+function clampVal(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+function ensurePetDecay() {
+  if (petDecayTimer) return;
+  petDecayTimer = setInterval(() => {
+    petEnergy = Math.max(0, petEnergy - 0.065);
+    setPettingAll(petEnergy, petDir);
+    if (petEnergy <= 0.005) {
+      petEnergy = 0;
+      setPettingAll(0, 0);
+      clearInterval(petDecayTimer);
+      petDecayTimer = null;
+    }
+  }, 55);
+}
+
+window.updateGlobalPointer = function(lx, ly, trackEnabled, patEnabled) {
+  if (!currentPayload || isExiting) return;
+  const r = charSlot.getBoundingClientRect();
+  if (r.width <= 0 || r.height <= 0) return;
+  const dx = lx - (r.left + r.width / 2);
+  const dy = ly - (r.top + r.height / 2);
+  let rx = dx, ry = dy;
+  if (currentAnchor === "top") { rx = -dx; ry = -dy; }
+  else if (currentAnchor === "left") { rx = dy; ry = -dx; }
+  else if (currentAnchor === "right") { rx = -dy; ry = dx; }
+
+  const isFull = currentPayload.framing_mode === "full";
+  const nx = clampVal(rx / 180, -1.5, 1.5);
+  const ny = clampVal((ry + (isFull ? 95 : 35)) / 180, -1.5, 1.5);
+  if (trackEnabled) {
+    setPointerAll(nx, ny);
+  }
+
+  if (patEnabled) {
+    const cx = rx + r.width / 2;
+    const cy = ry + r.height / 2;
+    const u = cx / r.width;
+    const v = cy / r.height;
+    const vMax = isFull ? 0.34 : 0.46;
+    if (u >= 0.16 && u <= 0.84 && v >= 0.02 && v <= vMax) {
+      if (lastPetX !== null) {
+        const ddx = cx - lastPetX;
+        const speed = Math.abs(ddx);
+        if (speed >= 2.0 && speed <= 90) {
+          petDir = ddx >= 0 ? 1 : -1;
+          petEnergy = Math.min(1.0, petEnergy + Math.min(0.24, speed * 0.014));
+          setPettingAll(petEnergy, petDir);
+          ensurePetDecay();
+          const now = performance.now();
+          if (petEnergy > 0.25 && now - lastPetHeartTs > 180) {
+            lastPetHeartTs = now;
+            spawnPetHeart(cx, Math.max(24, cy - 18));
+          }
+          if (now - petHeartbeatTs > 1500) {
+            petHeartbeatTs = now;
+            fetch("/api/petting", { method: "POST" }).catch(() => {});
+          }
+        }
+      }
+      lastPetX = cx;
+    } else {
+      lastPetX = null;
+    }
+  }
+};
+
+window.__TRIGGER_HEADPAT_TEST__ = function() {
+  petDir = 1;
+  petEnergy = 1.0;
+  setPettingAll(1.0, 0.8);
+  ensurePetDecay();
+  spawnPetHeart(138, 66);
+  spawnPetHeart(218, 54);
+  spawnPetHeart(178, 38);
+};
 
 function orientClassForAnchor(anchor) {
   if (anchor === "left") return "orient-left";
@@ -465,57 +721,120 @@ function scheduleDismiss(ms) {
   if (dismissTimer) clearTimeout(dismissTimer);
   if (!ms || ms <= 0) return;
   dismissTimer = setTimeout(() => {
-    if (!isHovering) triggerExit();
+    triggerExit();
   }, ms);
+}
+
+async function preloadAllModels() {
+  if (preloadRunning || preloadPaused) return;
+  preloadRunning = true;
+  const tStart = performance.now();
+  try {
+    const res = await fetch("/api/models");
+    const data = await res.json();
+    const list = Array.isArray(data.models) ? data.models : [];
+    const priority = ["antigravity-live2d", "codex-live2d", "claude-live2d", "hisui-tenya", "fubuki-live2d"];
+    list.sort((a, b) => {
+      const ia = priority.indexOf(a.id);
+      const ib = priority.indexOf(b.id);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+    for (const m of list) {
+      if (preloadPaused) break;
+      if (preloadedIds.has(m.id)) continue;
+      try {
+        if (m.kind === "live2d") await live2dCtrl.preload(m);
+        else if (m.kind === "sd") await sdCtrl.preload(m);
+        else if (m.kind === "gekkiga") await gekkigaCtrl.preload(m);
+        else if (m.kind === "pixel") await pixelCtrl.preload(m);
+        else if (m.kind === "mmd") await mmdCtrl.preload(m);
+        preloadedIds.add(m.id);
+      } catch (err) {
+        console.warn("[preload] failed:", m.id, err && err.message || err);
+        preloadedIds.add(m.id);
+      }
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    if (!preloadPaused && preloadedIds.size >= list.length) {
+      window.__PRELOAD_DONE__ = true;
+      console.log(`[preload] done (${preloadedIds.size} models in ${Math.round(performance.now() - tStart)}ms)`);
+    }
+  } catch (err) {
+    console.warn("[preload] fetch error:", err);
+  } finally {
+    preloadRunning = false;
+  }
 }
 
 function triggerExit() {
   if (isExiting) return;
   isExiting = true;
   if (dismissTimer) clearTimeout(dismissTimer);
+  if (hitmapTimer) { clearTimeout(hitmapTimer); hitmapTimer = null; }
   setTalkingAll(false);
-  bundle.className = `${currentPayload?.bubble_side === "right" ? "bubble-right" : "bubble-left"} slide-out-${currentAnchor}`;
+  fetch("/api/hitmap", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ clear: true }),
+  }).catch(() => {});
+  const fullCls = currentPayload?.framing_mode === "full" ? " full-body" : "";
+  bundle.className = `${currentPayload?.bubble_side === "right" ? "bubble-right" : "bubble-left"}${fullCls} slide-out-${currentAnchor}`;
   setTimeout(() => {
     vrmCtrl.stop();
+    mmdCtrl.stop();
     live2dCtrl.stop();
     pixelCtrl.stop();
     gekkigaCtrl.stop();
     sdCtrl.stop();
+    petEnergy = 0;
+    setPettingAll(0, 0);
+    preloadPaused = false;
     fetch("/api/dismissed", { method: "POST" }).catch(() => {});
+    if (!window.__PRELOAD_DONE__) setTimeout(preloadAllModels, 250);
   }, 400);
 }
 
 window.showMascot = async function(payload) {
+  const t0 = performance.now();
+  preloadPaused = true;
   currentPayload = payload;
   isExiting = false;
+  hoverExtended = false;
+  if (hitmapTimer) { clearTimeout(hitmapTimer); hitmapTimer = null; }
   const model = payload.model;
   const mood = payload.mood || "happy";
   const motion = payload.motion || "taskbar_climb";
   const side = payload.bubble_side || "left";
   const anchor = payload.anchor || "bottom";
+  const framingMode = payload.framing_mode || "bust";
+  const isFull = framingMode === "full";
   currentAnchor = anchor;
 
   stage.className = `anchor-${anchor}`;
   bubble.className = `theme-${model.theme || model.style || "anime"}`;
   bubble.dataset.persona = model.persona || "antigravity";
-  bundle.className = side === "right" ? "bubble-right" : "bubble-left";
-  charSlot.className = orientClassForAnchor(anchor);
+  bundle.className = `${side === "right" ? "bubble-right" : "bubble-left"}${isFull ? " full-body" : ""} pre-slide-${anchor}`;
+  charSlot.className = `${orientClassForAnchor(anchor)}${isFull ? " full-body" : ""}`;
 
   // Hide all renderers first
   vrmCanvas.style.display = "none";
+  mmdCanvas.style.display = "none";
   live2dCanvas.style.display = "none";
   pixelCanvas.style.display = "none";
   gekkigaCanvas.style.display = "none";
   sdCanvas.style.display = "none";
   vrmCtrl.stop();
+  mmdCtrl.stop();
   live2dCtrl.stop();
   pixelCtrl.stop();
   gekkigaCtrl.stop();
   sdCtrl.stop();
+  petEnergy = 0;
+  setPettingAll(0, 0);
+  if (petFx) petFx.innerHTML = "";
 
   const text = (payload.summary || payload.greeting || "완료했어요! ✨").trim();
 
-  // Start slide-in physically right away (opacity: 1!)
   if (model.kind === "vrm") {
     vrmCanvas.style.display = "block";
     try {
@@ -524,10 +843,18 @@ window.showMascot = async function(payload) {
       console.error("VRM load error:", err);
       vrmCanvas.style.display = "none";
     }
+  } else if (model.kind === "mmd") {
+    mmdCanvas.style.display = "block";
+    try {
+      await mmdCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
+    } catch (err) {
+      console.error("MMD load error:", err);
+      mmdCanvas.style.display = "none";
+    }
   } else if (model.kind === "live2d") {
     live2dCanvas.style.display = "block";
     try {
-      await live2dCtrl.loadAndPlay(model, mood, motion, side, anchor);
+      await live2dCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
     } catch (err) {
       console.error("Live2D load error:", err && (err.message || (err.target && err.target.src) || err));
       live2dCanvas.style.display = "none";
@@ -551,20 +878,30 @@ window.showMascot = async function(payload) {
   } else if (model.kind === "sd") {
     sdCanvas.style.display = "block";
     try {
-      await sdCtrl.loadAndPlay(model, mood, motion, side, anchor);
+      await sdCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
     } catch (err) {
       console.error("SD rig error:", err);
       sdCanvas.style.display = "none";
     }
   }
 
-  // Trigger monotonic zero-overshoot bezel slide-in + slightly delayed minimal bubble pop
-  void bundle.offsetWidth;
+  preloadedIds.add(model.id);
+  window.__LAST_SHOW_MS__ = Math.round((performance.now() - t0) * 10) / 10;
+
+  // Double-rAF sync so WebGL frame 0 is committed BEFORE CSS slide-in begins!
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  if (isExiting || currentPayload !== payload) return;
+
+  bundle.classList.remove(`pre-slide-${anchor}`);
   if (!(model.kind === "vrm" && motion === "taskbar_climb")) {
     bundle.classList.add(`slide-in-${anchor}`);
   }
   void bubble.offsetWidth;
   bubble.classList.add("pop-in");
+
+  // Report character-only hitmap now, then full bubble+char hitmap once settled
+  reportHitmap(false);
+  hitmapTimer = setTimeout(() => reportHitmap(true), 640);
 
   // Type concise 1-sentence speech synced to lip-sync!
   setTimeout(() => typeText(text), 420);
@@ -576,10 +913,12 @@ charSlot.addEventListener("click", () => {
   if (!currentPayload) return;
   const k = currentPayload.model.kind;
   if (k === "vrm") vrmCtrl.cyclePose();
+  else if (k === "mmd") mmdCtrl.cyclePose();
   else if (k === "live2d") live2dCtrl.cycleMotion();
   else if (k === "pixel") pixelCtrl.cyclePose();
   else if (k === "gekkiga") gekkigaCtrl.cyclePose();
   else if (k === "sd") sdCtrl.cyclePose();
+  setTimeout(() => reportHitmap(true), 120);
 });
 
 // Right-click character -> switch style!
@@ -640,7 +979,10 @@ window.addEventListener("keydown", (e) => {
 });
 
 window.__MASCOT_READY__ = true;
+window.__PRELOAD_DONE__ = false;
+window.__LAST_SHOW_MS__ = 0;
 fetch("/api/ready", { method: "POST" }).catch(() => {});
+setTimeout(preloadAllModels, 250);
 </script>
 </body>
 </html>
