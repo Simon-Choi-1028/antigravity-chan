@@ -25,9 +25,108 @@ ROOT = Path(__file__).resolve().parent.parent
 ART = Path(r"C:\Users\cejce\.gemini\antigravity\brain\424a8062-015a-4f83-8803-945c47add26e")
 SCRATCH = ART / "scratch"
 MODELS = ROOT / "models"
+CANVAS_W = 720
+CANVAS_H = 1080
+
+
+def extract_white_bg_clean(src_path: Path, gap_zones: list[tuple[float, float, float, float]] | None = None) -> Image.Image:
+    """Extract subject from pure solid white background with zero tail/hair holes and dark-desktop defringing."""
+    rgb = np.array(Image.open(src_path).convert("RGB"))
+    H, W = rgb.shape[:2]
+    r = rgb[..., 0].astype(np.float32)
+    g = rgb[..., 1].astype(np.float32)
+    b = rgb[..., 2].astype(np.float32)
+    sat = np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)
+
+    # 1. Outer connected white background
+    cand_bg = (r >= 242) & (g >= 242) & (b >= 242) & (sat <= 12)
+    lbl, _ = ndimage.label(cand_bg)
+    border_ids = (
+        set(np.unique(lbl[0, :])) | set(np.unique(lbl[-1, :]))
+        | set(np.unique(lbl[:, 0])) | set(np.unique(lbl[:, -1]))
+    )
+    border_ids.discard(0)
+    bg = np.isin(lbl, list(border_ids))
+
+    # 2. Only clear enclosed pure-white gaps inside explicitly safe gap zones (e.g. between knees/ankles)
+    if gap_zones:
+        pure_w = (r >= 250) & (g >= 250) & (b >= 250) & (sat <= 4)
+        plbl, pnum = ndimage.label(pure_w)
+        if pnum > 0:
+            pcnt = np.bincount(plbl.ravel())
+            pcnt[0] = 0
+            for cid in range(1, pnum + 1):
+                if pcnt[cid] < 80:
+                    continue
+                cys, cxs = np.where(plbl == cid)
+                cy_f = float(cys.mean()) / H
+                cx_f = float(cxs.mean()) / W
+                for fx0, fy0, fx1, fy1 in gap_zones:
+                    if fx0 <= cx_f <= fx1 and fy0 <= cy_f <= fy1:
+                        bg |= (plbl == cid)
+                        break
+
+    fg = ~bg
+    # Remove tiny dust specks (< 120 px)
+    flbl, fnum = ndimage.label(fg)
+    if fnum > 1:
+        fcnt = np.bincount(flbl.ravel())
+        fcnt[0] = 0
+        keep = fcnt >= 120
+        keep[0] = False
+        keep[int(fcnt.argmax())] = True
+        fg = keep[flbl]
+
+    # Close any tiny 1-260px interior holes inside solid silhouette (EXCLUDE label 0!)
+    holes = ndimage.binary_fill_holes(fg) & (~fg)
+    hlbl, hnum = ndimage.label(holes)
+    if hnum > 0:
+        hcnt = np.bincount(hlbl.ravel())
+        hcnt[0] = 0
+        small_ids = np.where((hcnt > 0) & (hcnt <= 260))[0]
+        if len(small_ids) > 0:
+            fg = fg | np.isin(hlbl, small_ids)
+
+    # White-matte color decontamination along outer 1-2px border so dark desktops show zero chalky halo
+    dist_out = ndimage.distance_transform_edt(~fg)
+    alpha = np.where(fg, 1.0, 0.0).astype(np.float32)
+    alpha = np.where((dist_out > 0) & (dist_out <= 1.2) & (r > 180) & (g > 180) & (b > 180), 0.0, alpha)
+
+    rgb_f = rgb.astype(np.float32)
+    eroded = ndimage.binary_erosion(fg, iterations=1)
+    if eroded.any():
+        _, idxs = ndimage.distance_transform_edt(~eroded, return_indices=True)
+        inner_rgb = rgb_f[idxs[0], idxs[1]]
+        inner_lum = 0.299 * inner_rgb[..., 0] + 0.587 * inner_rgb[..., 1] + 0.114 * inner_rgb[..., 2]
+        cur_lum = 0.299 * r + 0.587 * g + 0.114 * b
+        outer_ring = fg & (~eroded)
+        is_skin_px = ((r - b) > 12.0) & ((r - g) >= 4.0)
+        is_white_halo = outer_ring & (~is_skin_px) & (cur_lum > 218.0) & (cur_lum > inner_lum + 45.0) & (sat < 14.0)
+        rgb_f[is_white_halo] = inner_rgb[is_white_halo]
+        alpha[is_white_halo] = np.clip((255.0 - cur_lum[is_white_halo]) / 75.0, 0.25, 0.90)
+
+    rgba = np.zeros((H, W, 4), dtype=np.uint8)
+    rgba[..., :3] = np.clip(rgb_f, 0, 255).astype(np.uint8)
+    rgba[..., 3] = np.clip(alpha * 255.0, 0, 255).astype(np.uint8)
+    return Image.fromarray(rgba, "RGBA")
+
+
+def fit_720x1080(im: Image.Image, top_pad: int = 36, bot_pad: int = 1, max_w_frac: float = 0.94) -> Image.Image:
+    arr = np.array(im.convert("RGBA"))
+    ys, xs = np.where(arr[..., 3] > 32)
+    crop = Image.fromarray(arr[ys.min():ys.max()+1, xs.min():xs.max()+1], "RGBA")
+    cw, ch = crop.size
+    sc = min((CANVAS_H - top_pad - bot_pad) / ch, (CANVAS_W * max_w_frac) / cw)
+    nw, nh = int(round(cw * sc)), int(round(ch * sc))
+    res = crop.resize((nw, nh), Image.Resampling.LANCZOS)
+    out = Image.new("RGBA", (CANVAS_W, CANVAS_H), (0, 0, 0, 0))
+    px = (CANVAS_W - nw) // 2
+    py = CANVAS_H - bot_pad - nh
+    out.alpha_composite(res, (px, py))
+    return out
+
 
 sys.path.insert(0, str(ROOT / "tools"))
-import build_fubuki_full_rigs as bf
 
 
 def _soft_poly(h: int, w: int, pts: list[tuple[int, int]], feather: float = 3.5) -> np.ndarray:
@@ -288,7 +387,7 @@ def build_all_sd() -> None:
 
     # 1. Antigravity-chan SD (single coherent Nano Banana chibi T-pose -> grounded at y=1078 + cleaned hair chevrons!)
     ag_src = ART / "antigravity_chan_chibi_tpose_1798192949038.jpg"
-    ag_raw = bf.extract_white_bg_clean(ag_src, gap_zones=[(0.46, 0.72, 0.54, 0.92)])
+    ag_raw = extract_white_bg_clean(ag_src, gap_zones=[(0.46, 0.72, 0.54, 0.92)])
     # Drop detached halo ring (separate component strictly above y=0.22 * H) so live halo.png tracks cleanly!
     a_arr = np.array(ag_raw)
     flbl, fnum = ndimage.label(a_arr[..., 3] > 28)
@@ -301,7 +400,7 @@ def build_all_sd() -> None:
                 if np.where(flbl == cid)[0].max() >= int(a_arr.shape[0] * 0.22):
                     keep[cid] = True
         a_arr[..., 3] = np.where(keep[flbl], a_arr[..., 3], 0).astype(np.uint8)
-    ag_full = bf.fit_720x1080(Image.fromarray(a_arr, "RGBA"), top_pad=116, bot_pad=1, max_w_frac=0.94)
+    ag_full = fit_720x1080(Image.fromarray(a_arr, "RGBA"), top_pad=116, bot_pad=1, max_w_frac=0.94)
     _build_coherent_sd_rig(
         MODELS / "antigravity-sd",
         ag_full,
@@ -324,11 +423,11 @@ def build_all_sd() -> None:
     )
 
     # 2. Shirakami Fubuki SD (100% coherent Nano Banana chibi full-body!)
-    fb_raw = bf.extract_white_bg_clean(
+    fb_raw = extract_white_bg_clean(
         ART / "shirakami_fubuki_chibi_fullbody_1798205850160.jpg",
         gap_zones=[(0.46, 0.72, 0.54, 0.90), (0.20, 0.60, 0.25, 0.70), (0.75, 0.60, 0.80, 0.70)],
     )
-    fb_full = bf.fit_720x1080(fb_raw, top_pad=42, bot_pad=1, max_w_frac=0.94)
+    fb_full = fit_720x1080(fb_raw, top_pad=42, bot_pad=1, max_w_frac=0.94)
     fb_ears = _soft_poly(H, W, [(100, 20), (570, 20), (570, 210), (432, 210), (412, 165), (242, 165), (222, 210), (100, 210)], feather=3.5)
     fb_ahoge = _soft_poly(H, W, [(275, 50), (382, 50), (382, 165), (275, 165)], feather=3.0)
     _build_coherent_sd_rig(
@@ -352,11 +451,11 @@ def build_all_sd() -> None:
     )
 
     # 3. Codex-chan SD (100% coherent Nano Banana White Dragon Maiden chibi full-body!)
-    cx_raw = bf.extract_white_bg_clean(
+    cx_raw = extract_white_bg_clean(
         ART / "codex_chan_chibi_fullbody_1798205924133.jpg",
         gap_zones=[(0.46, 0.72, 0.54, 0.90)],
     )
-    cx_full = bf.fit_720x1080(cx_raw, top_pad=42, bot_pad=1, max_w_frac=0.94)
+    cx_full = fit_720x1080(cx_raw, top_pad=42, bot_pad=1, max_w_frac=0.94)
     cx_horn_l = _soft_poly(H, W, [(148, 24), (274, 24), (254, 260), (148, 260)], feather=3.0)
     cx_horn_r = _soft_poly(H, W, [(446, 24), (572, 24), (572, 260), (466, 260)], feather=3.0)
     _build_coherent_sd_rig(
@@ -382,7 +481,7 @@ def build_all_sd() -> None:
     )
 
     # 4. Claude-chan SD (100% coherent Nano Banana Literary Ojou-sama chibi full-body!)
-    cl_raw = bf.extract_white_bg_clean(
+    cl_raw = extract_white_bg_clean(
         ART / "claude_chan_chibi_apose_1798206014106.jpg",
         gap_zones=[
             (0.46, 0.72, 0.54, 0.90),
@@ -390,7 +489,7 @@ def build_all_sd() -> None:
             (0.74, 0.20, 0.82, 0.36),  # right outer bob curl gap
         ],
     )
-    cl_full = bf.fit_720x1080(cl_raw, top_pad=42, bot_pad=1, max_w_frac=0.94)
+    cl_full = fit_720x1080(cl_raw, top_pad=42, bot_pad=1, max_w_frac=0.94)
     cl_flower = _soft_poly(H, W, [(172, 198), (242, 198), (242, 268), (172, 268)], feather=2.5)
     _build_coherent_sd_rig(
         MODELS / "claude-sd",
@@ -461,7 +560,7 @@ def build_all_pixels() -> None:
     if fb_px_src.exists():
         fp_dir = MODELS / "fubuki-pixel"
         fp_dir.mkdir(parents=True, exist_ok=True)
-        raw_fp = bf.extract_white_bg_clean(fb_px_src, gap_zones=[(0.46, 0.72, 0.54, 0.90)])
+        raw_fp = extract_white_bg_clean(fb_px_src, gap_zones=[(0.46, 0.72, 0.54, 0.90)])
         full_90 = _to_pixel_grid(raw_fp, 90, 135, colors=30, full_flush=True)
         full_90.save(fp_dir / "full.png")
         # Bust-up crop (upper 66% -> crisp 90x90 head/ears/sailor chest flush at row 89!)
@@ -478,7 +577,7 @@ def build_all_pixels() -> None:
 def _to_pure_gekkiga(fg_im: Image.Image, target_w: int, target_h: int, top_pad: int = 26, bot_pad: int = 1, panic: bool = False) -> Image.Image:
     import build_gekkiga_assets as bg
 
-    fitted = bf.fit_720x1080(fg_im, top_pad=top_pad, bot_pad=bot_pad, max_w_frac=0.92) if (target_w, target_h) == (720, 1080) else fg_im.resize((target_w, target_h), Image.Resampling.LANCZOS)
+    fitted = fit_720x1080(fg_im, top_pad=top_pad, bot_pad=bot_pad, max_w_frac=0.92) if (target_w, target_h) == (720, 1080) else fg_im.resize((target_w, target_h), Image.Resampling.LANCZOS)
     arr = np.array(fitted)
     alpha_mask = arr[..., 3] > 90
     if panic:
@@ -516,7 +615,7 @@ def _lower_tpose_arms(fg_im: Image.Image) -> Image.Image:
 
 def build_all_gekkiga(fubuki_gekkiga_src: Path | None = None) -> None:
     ref_path = ART / "antigravity_chan_tpose_ref_1798190805329.jpg"
-    ag_ref_raw = bf.extract_white_bg_clean(ref_path, gap_zones=[(0.46, 0.72, 0.54, 0.92)])
+    ag_ref_raw = extract_white_bg_clean(ref_path, gap_zones=[(0.46, 0.72, 0.54, 0.92)])
     ra = np.array(ag_ref_raw)
     flbl, fnum = ndimage.label(ra[..., 3] > 28)
     if fnum > 1:
@@ -546,8 +645,8 @@ def build_all_gekkiga(fubuki_gekkiga_src: Path | None = None) -> None:
         # Keep genuine Nano Banana sumi-ink illustration crisp! Remove halo.png if leftover.
         if (fg_dir / "halo.png").exists():
             (fg_dir / "halo.png").unlink()
-        raw_fg = bf.extract_white_bg_clean(fubuki_gekkiga_src, gap_zones=[(0.46, 0.65, 0.54, 0.94)])
-        full_fg = bf.fit_720x1080(raw_fg, top_pad=36, bot_pad=1, max_w_frac=0.94)
+        raw_fg = extract_white_bg_clean(fubuki_gekkiga_src, gap_zones=[(0.46, 0.65, 0.54, 0.94)])
+        full_fg = fit_720x1080(raw_fg, top_pad=36, bot_pad=1, max_w_frac=0.94)
         # Pure monochrome sumi ink threshold (preserving subtle hatching anti-aliasing!)
         fa = np.array(full_fg)
         lum = (0.299 * fa[..., 0] + 0.587 * fa[..., 1] + 0.114 * fa[..., 2]).astype(np.float32)

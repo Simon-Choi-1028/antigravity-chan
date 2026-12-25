@@ -383,10 +383,10 @@ export class GekkigaMeshController {
     const uvs = this.uvs;
 
     const isShock = key === "panic";
-    const isPet = this.petLevel > 0.18;
-    const shockShakeX = isShock ? Math.sin(t * 28.0) * 2.2 : (isPet ? Math.sin(t * 18.0) * 1.2 * this.petLevel : 0);
-    const breathY = Math.sin(t * 2.1) * 2.6;
-    const swayX = Math.sin(t * 1.15) * 2.4;
+    const isPet = this.petLevel > 0.15;
+    const shockShakeX = isShock ? Math.sin(t * 28.0) * 2.2 : 0;
+    const breathY = Math.sin(t * 2.1) * 2.6 + (isPet ? Math.sin(t * 2.8) * 1.2 * this.petLevel : 0);
+    const swayX = Math.sin(t * 1.15) * 2.4 + (isPet ? (this.petDir * 3.0 + Math.sin(t * 2.6) * 1.6) * this.petLevel : 0);
 
     const [fcU, fcV] = m.faceCenter;
     const [eLU, eLV] = m.eyeL;

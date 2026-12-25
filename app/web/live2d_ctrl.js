@@ -15,6 +15,11 @@ function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+function smoothstep(e0, e1, x) {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
 const SIZE = 360;
 
 export class Live2DController {
@@ -44,6 +49,7 @@ export class Live2DController {
     this.framingMode = "bust";
     this.petLevel = 0;
     this.petDir = 0;
+    this._lastHeadZDeg = 0;
     this.currentFraming = { scaleMul: 1.0, focusX: 0.5, focusY: 0.28, posX: 0, posY: 0 };
   }
 
@@ -70,6 +76,12 @@ export class Live2DController {
       });
       this.app.ticker.maxFPS = 120;
       this.viewH = viewH;
+      this.app.ticker.add(() => {
+        if (!this.active || !this.activeHalo || !this.currentModel) return;
+        if (this.currentFraming?.haloAttachToEyes || this.currentFraming?.haloTrackEyes) {
+          this._updateHalo(this.currentModel.internalModel?.coreModel);
+        }
+      }, this, PIXI.UPDATE_PRIORITY.LOW);
     } else if (this.viewH !== viewH || Math.abs((this.app.renderer.resolution || 1) - targetRes) > 0.01) {
       this.viewH = viewH;
       this.app.renderer.resolution = targetRes;
@@ -114,6 +126,31 @@ export class Live2DController {
     }
   }
 
+  _findEyeDrawableIndices(model) {
+    if (model._agEyeIdx) return model._agEyeIdx;
+    const internal = model?.internalModel;
+    const core = internal?.coreModel;
+    if (!internal || typeof internal.getDrawableBounds !== "function" || !core) return null;
+    const ids = (typeof core.getDrawableIds === "function" ? core.getDrawableIds() : null)
+      || core._model?.drawables?.ids
+      || [];
+    const findId = (name) => {
+      for (let i = 0; i < ids.length; i++) {
+        if (ids[i] === name) return i;
+      }
+      return -1;
+    };
+    let idxR = findId("ArtMeshEyewhiteR");
+    let idxL = findId("ArtMeshEyewhiteL");
+    if (idxR < 0 || idxL < 0) {
+      idxR = findId("ArtMeshIridesR");
+      idxL = findId("ArtMeshIridesL");
+    }
+    if (idxR < 0 || idxL < 0) return null;
+    model._agEyeIdx = { idxR, idxL };
+    return model._agEyeIdx;
+  }
+
   _updateHalo(core) {
     const halo = this.activeHalo;
     if (!halo || !this.active || !core) return;
@@ -126,32 +163,81 @@ export class Live2DController {
     try { const v = core.getParameterValueById("ParamBodyAngleZ"); if (Number.isFinite(v)) bz = clamp(v, -15, 15); } catch {}
     try { const v = core.getParameterValueById("ParamBreath"); if (Number.isFinite(v)) breath = clamp(v, 0, 1); } catch {}
 
+    const attachEyes = Boolean(this.currentFraming.haloAttachToEyes || this.currentFraming.haloTrackEyes);
+    const model = this.currentModel;
+    const internal = model?.internalModel;
+    const PIXI = window.PIXI;
+    if (attachEyes && model && internal && typeof internal.getDrawableBounds === "function" && PIXI && this.app) {
+      const pair = this._findEyeDrawableIndices(model);
+      if (pair) {
+        const bR = internal.getDrawableBounds(pair.idxR);
+        const bL = internal.getDrawableBounds(pair.idxL);
+        if (bR && bL && bR.width > 1 && bL.width > 1) {
+          const pR = this.app.stage.toLocal(new PIXI.Point(bR.x + bR.width * 0.5, bR.y + bR.height * 0.5), model);
+          const pL = this.app.stage.toLocal(new PIXI.Point(bL.x + bL.width * 0.5, bL.y + bL.height * 0.5), model);
+          const [leftPt, rightPt] = pL.x <= pR.x ? [pL, pR] : [pR, pL];
+          const dx = rightPt.x - leftPt.x;
+          const dy = rightPt.y - leftPt.y;
+          const eyeDist = Math.hypot(dx, dy);
+          if (Number.isFinite(eyeDist) && eyeDist > 12) {
+            const mx = 0.5 * (leftPt.x + rightPt.x);
+            const my = 0.5 * (leftPt.y + rightPt.y) + (this.currentFraming.haloEyeOffsetY ?? 1.5);
+            const scaleMul = this.currentFraming.haloScaleMul ?? 1.04;
+            const tw = Math.max(1, halo.texture?.orig?.width || halo.texture?.width || 360);
+            const th = Math.max(1, halo.texture?.orig?.height || halo.texture?.height || 128);
+            const targetW = (eyeDist / 0.4778) * scaleMul;
+            const targetH = ((190 * Math.abs(model.scale.y || 1) / 0.4778) * (th / tw)) * scaleMul;
+            halo.scale.set(targetW / tw, targetH / th);
+            halo.position.set(mx, my);
+            halo.rotation = Math.atan2(dy, dx);
+            halo.alpha = 1.0;
+            halo.visible = true;
+            if (halo.parent && this.app) {
+              this.app.stage.setChildIndex(halo, this.app.stage.children.length - 1);
+            }
+            window.__LAST_HALO_DEBUG__ = {
+              url: halo._agUrl || "",
+              mode: "eye-bounds",
+              x: Math.round(halo.x * 10) / 10,
+              y: Math.round(halo.y * 10) / 10,
+              eyeL: [Math.round(leftPt.x * 10) / 10, Math.round(leftPt.y * 10) / 10],
+              eyeR: [Math.round(rightPt.x * 10) / 10, Math.round(rightPt.y * 10) / 10],
+              w: Math.round(halo.width * 10) / 10,
+              h: Math.round(halo.height * 10) / 10,
+              rotDeg: Math.round((halo.rotation * 180 / Math.PI) * 10) / 10,
+              ax: Math.round(ax * 10) / 10,
+              ay: Math.round(ay * 10) / 10,
+              vis: halo.visible,
+              alpha: 1,
+              par: Boolean(halo.parent),
+              valid: Boolean(halo.texture?.baseTexture?.valid),
+            };
+            return;
+          }
+        }
+      }
+    }
+
     const baseX = 180 + (this.currentFraming.haloOffsetX ?? 0);
     const baseY = 76 + (this.currentFraming.haloOffsetY ?? 0);
     const rigid = Boolean(this.currentFraming.haloRigidScaleY);
-    const trackEyes = Boolean(this.currentFraming.haloTrackEyes);
     const fullMul = this.viewH === 540 ? 0.55 : 1.0;
-    const bob = (rigid || trackEyes) ? 0 : Math.sin(this.totalTime * 2.5) * 3.5 * fullMul;
-    const nx = trackEyes
-      ? baseX + (ax * 0.92 + bx * 0.35) * fullMul
-      : baseX + ax * (rigid ? 0.95 : 0.55) * fullMul;
-    const ny = trackEyes
-      ? baseY - (ay * 0.78 + by * 0.35) * fullMul - breath * 2.2 * fullMul
-      : baseY - ay * (rigid ? 0.72 : 0.35) * fullMul - by * 0.35 * fullMul - breath * 2.5 * fullMul + bob;
+    const bob = rigid ? 0 : Math.sin(this.totalTime * 2.5) * 3.5 * fullMul;
+    const nx = baseX + ax * (rigid ? 0.95 : 0.55) * fullMul;
+    const ny = baseY - ay * (rigid ? 0.72 : 0.35) * fullMul - by * 0.35 * fullMul - breath * 2.5 * fullMul + bob;
     halo.position.set(Number.isFinite(nx) ? nx : baseX, Number.isFinite(ny) ? ny : baseY);
-    const rot = trackEyes
-      ? ((az + bz * 0.35) * Math.PI) / 180 * 0.92
-      : (az * Math.PI) / 180 * (rigid ? 0.85 : 0.55) + (rigid ? 0 : 0.025 * Math.sin(this.totalTime * 1.6));
+    const rot = (az * Math.PI) / 180 * (rigid ? 0.85 : 0.55) + (rigid ? 0 : 0.025 * Math.sin(this.totalTime * 1.6));
     halo.rotation = Number.isFinite(rot) ? rot : 0;
     const baseScaleY = halo._agBaseScaleY || halo.scale.y || 1;
-    halo.scale.y = (rigid || trackEyes) ? baseScaleY : baseScaleY * (1.0 + clamp(-ay / 90, -0.25, 0.25));
-    halo.alpha = (rigid || trackEyes) ? 1.0 : (0.90 + 0.10 * Math.sin(this.totalTime * 4.2));
+    halo.scale.y = rigid ? baseScaleY : baseScaleY * (1.0 + clamp(-ay / 90, -0.25, 0.25));
+    halo.alpha = rigid ? 1.0 : (0.90 + 0.10 * Math.sin(this.totalTime * 4.2));
     halo.visible = true;
     if (halo.parent && this.app) {
       this.app.stage.setChildIndex(halo, this.app.stage.children.length - 1);
     }
     window.__LAST_HALO_DEBUG__ = {
       url: halo._agUrl || "",
+      mode: "offset",
       x: Math.round(halo.x),
       y: Math.round(halo.y),
       w: Math.round(halo.width),
@@ -213,9 +299,10 @@ export class Live2DController {
       }
 
       if (typeof core.addParameterValueById === "function") {
-        // Lively fox-ear spring micro-motion (no-op on models without these params)
-        const earBase = Math.sin(ctrl.totalTime * 3.4) * 0.22;
-        const earPat = ctrl.petLevel > 0.04 ? Math.sin(ctrl.totalTime * 11.0) * 0.45 * ctrl.petLevel : 0;
+        // Gentle fox-ear spring micro-motion + relaxed ear droop when petted (no high-freq shake!)
+        const p = ctrl.petLevel;
+        const earBase = Math.sin(ctrl.totalTime * 2.4) * 0.16;
+        const earPat = p > 0.02 ? (Math.sin(ctrl.totalTime * 2.8) * 0.14 - 0.28) * p : 0;
         try { core.addParameterValueById("ParamEarSpringL", earBase + earPat); } catch {}
         try { core.addParameterValueById("ParamEarSpringR", -earBase * 0.85 - earPat); } catch {}
         let bodyZ = 0;
@@ -228,18 +315,21 @@ export class Live2DController {
           bodyZ = 3 * Math.sin(ctrl.totalTime * 1.5);
           headZ = 5 * Math.sin(ctrl.totalTime * 1.5);
         }
-        if (ctrl.petLevel > 0.04) {
-          const p = ctrl.petLevel;
-          const nuzzle = (ctrl.petDir || Math.sin(ctrl.totalTime * 6.5)) * 9.0 * p;
+        if (p > 0.01) {
+          const nuzzle = (ctrl.petDir * 5.2 + Math.sin(ctrl.totalTime * 2.6) * 2.8) * p;
+          const smoothClose = smoothstep(0.14, 0.52, p);
           headZ += nuzzle;
-          try { core.addParameterValueById("ParamAngleY", 5.0 * p); } catch {}
-          try { core.setParameterValueById("ParamEyeLOpen", clamp(1.0 - 0.92 * p, 0, 1)); } catch {}
-          try { core.setParameterValueById("ParamEyeROpen", clamp(1.0 - 0.92 * p, 0, 1)); } catch {}
-          try { core.setParameterValueById("ParamEyeLSmile", clamp(p, 0, 1)); } catch {}
-          try { core.setParameterValueById("ParamEyeRSmile", clamp(p, 0, 1)); } catch {}
-          try { core.setParameterValueById("ParamCheek", clamp(p * 1.1, 0, 1)); } catch {}
-          try { core.setParameterValueById("ParamMouthForm", 1.0); } catch {}
+          try { core.addParameterValueById("ParamAngleY", 3.8 * p); } catch {}
+          try { core.addParameterValueById("ParamBrowLY", 0.30 * p); } catch {}
+          try { core.addParameterValueById("ParamBrowRY", 0.30 * p); } catch {}
+          try { core.setParameterValueById("ParamEyeLOpen", clamp(1.0 - smoothClose, 0, 1)); } catch {}
+          try { core.setParameterValueById("ParamEyeROpen", clamp(1.0 - smoothClose, 0, 1)); } catch {}
+          try { core.setParameterValueById("ParamEyeLSmile", smoothClose); } catch {}
+          try { core.setParameterValueById("ParamEyeRSmile", smoothClose); } catch {}
+          try { core.setParameterValueById("ParamCheek", clamp(p, 0, 1)); } catch {}
+          try { core.setParameterValueById("ParamMouthForm", 0.85 * p); } catch {}
         }
+        ctrl._lastHeadZDeg = headZ;
         if (bodyZ !== 0) { try { core.addParameterValueById("ParamBodyAngleZ", bodyZ); } catch {} }
         if (headZ !== 0) { try { core.addParameterValueById("ParamAngleZ", headZ); } catch {} }
       }

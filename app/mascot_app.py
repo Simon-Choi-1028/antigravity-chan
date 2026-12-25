@@ -205,11 +205,6 @@ def load_models() -> list[dict[str, Any]]:
                     rel = m.get("model3", "").lstrip("/")
                     if not rel or not (ROOT_DIR / rel).exists():
                         continue
-                    fb_dir = m.get("fullBodyAssetsDir", "").lstrip("/")
-                    if fb_dir and not (ROOT_DIR / fb_dir / "parts" / "torso.png").exists():
-                        m = dict(m)
-                        m.pop("fullBodyAssetsDir", None)
-                        m["supportsFullBody"] = False
                 elif kind == "gekkiga":
                     rel = m.get("assetsDir", "").lstrip("/")
                     if not rel or not (ROOT_DIR / rel / "normal.png").exists():
@@ -228,10 +223,7 @@ def load_models() -> list[dict[str, Any]]:
             print(f"[WARN] Failed reading registry.json: {exc}")
 
     # Auto-discover any extra custom models dropped in models/<folder>/ or %LOCALAPPDATA%\Antigravity-chan\custom_models\<folder>\
-    legacy_skip = {
-        "anime-2d", "gekkiga-manga", "pixel-retro",
-        "fubuki-full-rig", "fubuki-glasses-full-rig", "fubuki-kurokami-full-rig",
-    }
+    legacy_skip = {"anime-2d", "gekkiga-manga", "pixel-retro"}
     if os.environ.get("AG_ALLOW_MMD_SMOKE") != "1":
         legacy_skip.add("_mmd_smoke_test")
     scan_roots: list[tuple[Path, str]] = [(MODELS_DIR, "/models")]
@@ -613,6 +605,9 @@ class MascotOverlayWindow(QMainWindow):
         self._bubble_hover_since: float | None = None
         self._last_ptr_pos: tuple[int, int] | None = None
         self._last_ptr_payload: tuple[float, float, int, int] | None = None
+        self._last_ptr_sent_ts: float = 0.0
+        self._last_ptr_sent_xy: tuple[float, float] | None = None
+        self._last_ptr_flags: tuple[int, int] | None = None
         self._pet_since: float | None = None
         self._dragging_bubble: bool = False
         self._drag_last_global: tuple[int, int] | None = None
@@ -763,19 +758,28 @@ class MascotOverlayWindow(QMainWindow):
         lx = cur.x() - self.x()
         ly = cur.y() - self.y()
 
-        # Global mouse gaze tracking & head-patting (works even while WS_EX_TRANSPARENT is ON!)
+        # Global mouse gaze tracking & head-patting (throttled ~62Hz / >=1.5px to prevent IPC flooding!)
         mt = 1 if bool(self.settings.get("mouse_tracking", True)) else 0
         hp = 1 if bool(self.settings.get("head_patting", True)) else 0
-        payload = (round(float(lx), 1), round(float(ly), 1), mt, hp)
-        if (mt or hp) and self._last_ptr_payload != payload:
-            self._last_ptr_payload = payload
-            self._last_ptr_pos = (lx, ly)
-            try:
-                self.view.page().runJavaScript(
-                    f"window.updateGlobalPointer && window.updateGlobalPointer({lx},{ly},{mt},{hp});"
-                )
-            except Exception:
-                pass
+        if mt or hp:
+            now_mono = time.monotonic()
+            flags = (mt, hp)
+            moved = (
+                self._last_ptr_sent_xy is None
+                or abs(lx - self._last_ptr_sent_xy[0]) >= 1.5
+                or abs(ly - self._last_ptr_sent_xy[1]) >= 1.5
+            )
+            if flags != self._last_ptr_flags or (moved and (now_mono - self._last_ptr_sent_ts) >= 0.016):
+                self._last_ptr_sent_ts = now_mono
+                self._last_ptr_sent_xy = (float(lx), float(ly))
+                self._last_ptr_flags = flags
+                self._last_ptr_pos = (lx, ly)
+                try:
+                    self.view.page().runJavaScript(
+                        f"window.updateGlobalPointer && window.updateGlobalPointer({lx},{ly},{mt},{hp});"
+                    )
+                except Exception:
+                    pass
 
         in_bubble, in_char = self._point_hits_ui(lx, ly)
         if in_bubble:
@@ -866,7 +870,7 @@ class MascotOverlayWindow(QMainWindow):
         if ready:
             self._on_module_ready()
 
-    def _pick_model(self, requested_id: str | None, persona: str | None = None) -> dict[str, Any]:
+    def _pick_model(self, requested_id: str | None, persona: str | None = None, framing_mode: str | None = None) -> dict[str, Any]:
         if not self.models:
             self.models = load_models()
         if requested_id and requested_id != "random":
@@ -875,6 +879,7 @@ class MascotOverlayWindow(QMainWindow):
                     return m
 
         mode = self.settings.get("model_mode", "random")
+        eff_framing = str(framing_mode or self.settings.get("framing_mode", "bust")).lower()
         # Alarm-type persona routing (Antigravity-chan / Codex-chan / Claude Code-chan)
         if persona in AI_PERSONA_KEYS:
             p_models = [m for m in self.models if m.get("persona") == persona]
@@ -893,6 +898,10 @@ class MascotOverlayWindow(QMainWindow):
                 if m["id"] == mode:
                     return m
         candidates = [m for m in self.models if m["id"] != self.last_model_id] or self.models
+        if eff_framing == "full":
+            full_cands = [m for m in candidates if m.get("supportsFullBody", True)]
+            if full_cands:
+                candidates = full_cands
         return random.choice(candidates)
 
     def _pick_motion(self, requested_motion: str | None, model: dict[str, Any]) -> str:
@@ -1007,7 +1016,8 @@ class MascotOverlayWindow(QMainWindow):
             return
 
         self.last_notification = dict(raw)
-        model = self._pick_model(raw.get("model_id"), persona=persona)
+        req_framing = str(raw.get("framing_mode") or self.settings.get("framing_mode", "bust")).lower()
+        model = self._pick_model(raw.get("model_id"), persona=persona, framing_mode=req_framing)
         self.last_model_id = model["id"]
 
         mood = raw.get("mood") or "happy"
@@ -1015,7 +1025,6 @@ class MascotOverlayWindow(QMainWindow):
             mood = "happy"
 
         motion = self._pick_motion(raw.get("motion"), model)
-        req_framing = str(raw.get("framing_mode") or self.settings.get("framing_mode", "bust")).lower()
         use_full = (req_framing == "full" and bool(model.get("supportsFullBody", True)))
         win_h = WINDOW_H_FULL if use_full else WINDOW_H_BUST
         self._win_h = win_h
@@ -1049,6 +1058,9 @@ class MascotOverlayWindow(QMainWindow):
         self._bubble_hover_since = None
         self._last_ptr_pos = None
         self._last_ptr_payload = None
+        self._last_ptr_sent_ts = 0.0
+        self._last_ptr_sent_xy = None
+        self._last_ptr_flags = None
         self._pet_since = None
         self._dragging_bubble = False
         self._drag_last_global = None
@@ -1094,6 +1106,9 @@ class MascotOverlayWindow(QMainWindow):
         self._bubble_hover_since = None
         self._last_ptr_pos = None
         self._last_ptr_payload = None
+        self._last_ptr_sent_ts = 0.0
+        self._last_ptr_sent_xy = None
+        self._last_ptr_flags = None
         self._pet_since = None
         self._dragging_bubble = False
         self._drag_last_global = None

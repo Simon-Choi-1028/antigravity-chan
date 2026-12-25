@@ -140,6 +140,14 @@ QLabel.badge-full {
     font-size: 10.5px;
     font-weight: 700;
 }
+QLabel.badge-bust {
+    background-color: #27273a;
+    color: #cbd5e1;
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-size: 10.5px;
+    font-weight: 700;
+}
 QLabel.badge-mmd {
     background-color: #4c1d95;
     color: #ddd6fe;
@@ -263,6 +271,11 @@ def _find_thumb_path(model: dict[str, Any], root_dir: Path, custom_dir: Path | N
         p = resolve_rel(model["spriteUrl"])
         if p:
             return p
+    mid = str(model.get("id", "")).strip()
+    if mid:
+        id_thumb = root_dir / "models" / mid / "thumb.png"
+        if id_thumb.exists():
+            return id_thumb
     if model.get("model3"):
         m3 = resolve_rel(model["model3"])
         if m3:
@@ -359,6 +372,10 @@ class ModelCard(QFrame):
             b_full = QLabel("전신 지원")
             b_full.setProperty("class", "badge-full")
             badge_row.addWidget(b_full)
+        else:
+            b_bust = QLabel("상반신 전용")
+            b_bust.setProperty("class", "badge-bust")
+            badge_row.addWidget(b_bust)
         badge_row.addStretch()
         lay.addLayout(badge_row)
 

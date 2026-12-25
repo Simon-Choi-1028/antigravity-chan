@@ -105,6 +105,7 @@ export class SDChibiController {
     this.smoothPY = 0;
     this.petLevel = 0;
     this.petDir = 0;
+    this._lastHeadZDeg = 0;
 
     this.blinkTimer = 2.4;
     this.blinkPhase = 0;
@@ -506,7 +507,7 @@ export class SDChibiController {
     const amp = isFullRig ? 0.45 : 1.0;
     const squash = this.bounceImpulse > 0 ? Math.sin(this.clipTime * 15.0) * this.bounceImpulse * 0.05 * amp : 0;
     const talkHop = this.talking ? Math.abs(Math.sin(t * 10.0)) * 0.024 * amp : 0;
-    const petPurr = pet > 0.04 ? Math.sin(t * 12.0) * 0.022 * pet * amp : 0;
+    const petPurr = pet > 0.02 ? Math.sin(t * 2.8) * 0.012 * pet * amp : 0;
     const breathS = Math.sin(t * 2.6) * 0.015 * amp;
     const scaleY = isFullRig && this.framingMode === "full"
       ? Math.max(1.0, 1.0 + squash + breathS + talkHop - petPurr * 0.35)
@@ -517,13 +518,14 @@ export class SDChibiController {
     );
     r.root.position.y = r.rootBaseY;
 
-    // 2. Neck/Head rotation & bobbing (REAL visible skeletal head articulation!)
+    // 2. Neck/Head rotation & bobbing (smooth cozy sway during petting!)
     let targetHeadRot = Math.sin(t * 2.4) * (isFullRig ? 0.055 : 0.09) + this.smoothPX * (isFullRig ? 0.09 : 0.14);
     let targetNeckY = r.neckBaseY + Math.sin(t * 3.1 - 0.3) * (isFullRig ? 1.8 : 3.5);
-    if (pet > 0.04) {
-      targetHeadRot += (this.petDir || Math.sin(t * 7.5)) * 0.14 * pet;
-      targetNeckY += 3.2 * pet;
+    if (pet > 0.01) {
+      targetHeadRot += (this.petDir * 0.075 + Math.sin(t * 2.6) * 0.038) * pet;
+      targetNeckY += 2.6 * pet;
     }
+    this._lastHeadZDeg = (targetHeadRot * 180) / Math.PI;
     if (pose === "curious_tilt") {
       targetHeadRot = Math.sin(t * 3.8) * (isFullRig ? 0.09 : 0.16) + (isFullRig ? 0.12 : 0.18);
     } else if (pose === "cheer") {
@@ -562,8 +564,8 @@ export class SDChibiController {
         r.armRBone.rotation = restArmR - 0.08 + Math.sin(t * 2.6 - 0.4) * 0.08;
         r.forearmRBone.rotation = -0.10 + Math.sin(t * 2.6 - 0.9) * 0.10;
       } else {
-        // Default lively greeting wave + conversational talking right-arm gesture!
-        const patFlut = pet > 0.08 ? Math.sin(t * 9.5) * 0.24 * pet : 0;
+        // Default lively greeting wave + calm relaxed arm sway while being petted
+        const patFlut = pet > 0.04 ? Math.sin(t * 3.0) * 0.08 * pet : 0;
         r.armLBone.rotation = restArmL + 0.22 + Math.sin(t * waveFreq) * 0.10 + patFlut * 0.5;
         r.forearmLBone.rotation = 0.24 + Math.sin(t * waveFreq - 0.45) * 0.26 + patFlut;
         if (this.talking) {
@@ -621,8 +623,8 @@ export class SDChibiController {
     r.backBone.position.y = r.neckBaseY + (r.neckBone.position.y - r.neckBaseY) * 0.75;
 
     if (r.tailBone) {
-      const wagFreq = pet > 0.05 ? 7.8 : 2.1;
-      const wagAmp = pet > 0.05 ? 0.19 : 0.095;
+      const wagFreq = pet > 0.04 ? 3.6 : 2.1;
+      const wagAmp = pet > 0.04 ? 0.16 : 0.095;
       r.tailBone.rotation = Math.sin(t * wagFreq - 0.9) * wagAmp + this.hairLag.rot * 0.25 + (isPanic ? Math.sin(t * 18) * 0.06 : 0);
     }
     if (r.hagoromoBone) {
@@ -645,7 +647,9 @@ export class SDChibiController {
     }
     const rawBlink = this.blinkPhase > 0 ? Math.sin((this.blinkPhase / 0.14) * Math.PI) : 0;
     const blinkAmt = typeof this._debugBlink === "number" ? this._debugBlink : rawBlink;
-    const smileAmt = (pet > 0.18 ? clamp(pet * 1.15, 0, 1) : (pose === "cheer" && !isPanic ? 0.85 : 0));
+    const petSt = clamp((pet - 0.15) / 0.33, 0, 1);
+    const petSmile = petSt * petSt * (3 - 2 * petSt);
+    const smileAmt = Math.max(petSmile, pose === "cheer" && !isPanic ? 0.85 : 0);
     if (this.talking) this.talkPhase += dt * 16.5;
     const mouthOpenNorm = this.talking ? Math.max(0, Math.sin(this.talkPhase)) : 0;
     const mouthOpen = mouthOpenNorm * (isFullRig ? 3.8 : 5.0);

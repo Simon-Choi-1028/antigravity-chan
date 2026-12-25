@@ -202,6 +202,7 @@
     inset: 0;
     pointer-events: none;
     overflow: visible;
+    contain: layout style paint;
     z-index: 25;
   }
   .pet-heart {
@@ -497,20 +498,8 @@ hitCanvas.width = HIT_GRID;
 hitCanvas.height = HIT_GRID;
 const hitCtx = hitCanvas.getContext("2d", { willReadFrequently: true });
 
-function effectiveModelSpec(model, framingMode) {
-  if (model && framingMode === "full" && model.fullBodyAssetsDir) {
-    return {
-      ...model,
-      kind: "sd",
-      assetsDir: model.fullBodyAssetsDir,
-      haloUrl: null,
-    };
-  }
-  return model;
-}
-
 function activeCanvasEl() {
-  const k = (currentPayload?.effectiveModel || currentPayload?.model)?.kind;
+  const k = currentPayload?.model?.kind;
   if (k === "live2d") return live2dCanvas;
   if (k === "sd") return sdCanvas;
   if (k === "gekkiga") return gekkigaCanvas;
@@ -619,11 +608,26 @@ function setPointerAll(nx, ny) {
 }
 
 let petEnergy = 0;
+let petTarget = 0;
 let petDir = 0;
+let petVelTarget = 0;
+let petHoldUntil = 0;
 let lastPetX = null;
 let lastPetHeartTs = 0;
 let petHeartbeatTs = 0;
-let petDecayTimer = null;
+let lastPetStepTs = performance.now();
+let lastPatWasActive = false;
+let lastNativeMoveTs = 0;
+let cachedSlotRect = null;
+
+function refreshSlotRect() {
+  const r = charSlot.getBoundingClientRect();
+  if (r.width > 0 && r.height > 0) {
+    cachedSlotRect = { left: r.left, top: r.top, width: r.width, height: r.height };
+  }
+}
+
+window.addEventListener("resize", refreshSlotRect);
 
 function spawnPetHeart(xPx, yPx) {
   if (!petFx) return;
@@ -641,24 +645,12 @@ function spawnPetHeart(xPx, yPx) {
 
 function clampVal(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-function ensurePetDecay() {
-  if (petDecayTimer) return;
-  petDecayTimer = setInterval(() => {
-    petEnergy = Math.max(0, petEnergy - 0.065);
-    setPettingAll(petEnergy, petDir);
-    if (petEnergy <= 0.005) {
-      petEnergy = 0;
-      setPettingAll(0, 0);
-      clearInterval(petDecayTimer);
-      petDecayTimer = null;
-    }
-  }, 55);
-}
-
-window.updateGlobalPointer = function(lx, ly, trackEnabled, patEnabled) {
+function handlePointerAtClient(lx, ly, trackEnabled, patEnabled) {
   if (!currentPayload || isExiting) return;
-  const r = charSlot.getBoundingClientRect();
-  if (r.width <= 0 || r.height <= 0) return;
+  if (!cachedSlotRect) refreshSlotRect();
+  const r = cachedSlotRect;
+  if (!r || r.width <= 0 || r.height <= 0) return;
+
   const dx = lx - (r.left + r.width / 2);
   const dy = ly - (r.top + r.height / 2);
   let rx = dx, ry = dy;
@@ -670,7 +662,8 @@ window.updateGlobalPointer = function(lx, ly, trackEnabled, patEnabled) {
   const nx = clampVal(rx / 180, -1.5, 1.5);
   const ny = clampVal((ry + (isFull ? 95 : 35)) / 180, -1.5, 1.5);
   if (trackEnabled) {
-    setPointerAll(nx, ny);
+    const damp = 1.0 - 0.75 * petEnergy;
+    setPointerAll(nx * damp, ny * damp);
   }
 
   if (patEnabled) {
@@ -683,13 +676,12 @@ window.updateGlobalPointer = function(lx, ly, trackEnabled, patEnabled) {
       if (lastPetX !== null) {
         const ddx = cx - lastPetX;
         const speed = Math.abs(ddx);
-        if (speed >= 2.0 && speed <= 90) {
-          petDir = ddx >= 0 ? 1 : -1;
-          petEnergy = Math.min(1.0, petEnergy + Math.min(0.24, speed * 0.014));
-          setPettingAll(petEnergy, petDir);
-          ensurePetDecay();
+        if (speed >= 1.5 && speed <= 95) {
           const now = performance.now();
-          if (petEnergy > 0.25 && now - lastPetHeartTs > 180) {
+          petHoldUntil = now + 260;
+          petTarget = Math.min(1.0, Math.max(petTarget, 0.45) + Math.min(0.22, speed * 0.014));
+          petVelTarget = clampVal(ddx * 0.038, -1, 1);
+          if (petEnergy > 0.25 && now - lastPetHeartTs >= 320) {
             lastPetHeartTs = now;
             spawnPetHeart(cx, Math.max(24, cy - 18));
           }
@@ -704,13 +696,29 @@ window.updateGlobalPointer = function(lx, ly, trackEnabled, patEnabled) {
       lastPetX = null;
     }
   }
+}
+
+window.updateGlobalPointer = function(lx, ly, trackEnabled, patEnabled) {
+  if (!currentPayload || isExiting) return;
+  if (performance.now() - lastNativeMoveTs < 45) return;
+  handlePointerAtClient(lx, ly, Boolean(trackEnabled), Boolean(patEnabled));
+};
+
+window.__PAT_STATE__ = function() {
+  return {
+    petEnergy: Math.round(petEnergy * 1000) / 1000,
+    petTarget: Math.round(petTarget * 1000) / 1000,
+    petDir: Math.round(petDir * 1000) / 1000,
+    petVelTarget: Math.round(petVelTarget * 1000) / 1000,
+    headZLive2D: Math.round((live2dCtrl._lastHeadZDeg || 0) * 100) / 100,
+    headZSD: Math.round((sdCtrl._lastHeadZDeg || 0) * 100) / 100,
+  };
 };
 
 window.__TRIGGER_HEADPAT_TEST__ = function() {
-  petDir = 1;
-  petEnergy = 1.0;
-  setPettingAll(1.0, 0.8);
-  ensurePetDecay();
+  petTarget = 1.0;
+  petVelTarget = 0.65;
+  petHoldUntil = performance.now() + 900;
   spawnPetHeart(138, 66);
   spawnPetHeart(218, 54);
   spawnPetHeart(178, 38);
@@ -769,9 +777,6 @@ async function preloadAllModels() {
       try {
         if (m.kind === "live2d") {
           await live2dCtrl.preload(m);
-          if (m.fullBodyAssetsDir) {
-            await sdCtrl.preload(effectiveModelSpec(m, "full"));
-          }
         }
         else if (m.kind === "sd") await sdCtrl.preload(m);
         else if (m.kind === "gekkiga") await gekkigaCtrl.preload(m);
@@ -816,7 +821,12 @@ function triggerExit() {
     gekkigaCtrl.stop();
     sdCtrl.stop();
     petEnergy = 0;
+    petTarget = 0;
+    petDir = 0;
+    petVelTarget = 0;
+    lastPetX = null;
     setPettingAll(0, 0);
+    cachedSlotRect = null;
     preloadPaused = false;
     fetch("/api/dismissed", { method: "POST" }).catch(() => {});
     if (!window.__PRELOAD_DONE__) setTimeout(preloadAllModels, 250);
@@ -836,8 +846,6 @@ window.showMascot = async function(payload) {
   const side = payload.bubble_side || "left";
   const anchor = payload.anchor || "bottom";
   const framingMode = payload.framing_mode || "bust";
-  const effModel = effectiveModelSpec(model, framingMode);
-  payload.effectiveModel = effModel;
   const isFull = framingMode === "full";
   currentAnchor = anchor;
 
@@ -861,55 +869,59 @@ window.showMascot = async function(payload) {
   gekkigaCtrl.stop();
   sdCtrl.stop();
   petEnergy = 0;
+  petTarget = 0;
+  petDir = 0;
+  petVelTarget = 0;
+  lastPetX = null;
   setPettingAll(0, 0);
   if (petFx) petFx.innerHTML = "";
 
   const text = (payload.summary || payload.greeting || "완료했어요! ✨").trim();
 
-  if (effModel.kind === "vrm") {
+  if (model.kind === "vrm") {
     vrmCanvas.style.display = "block";
     try {
-      await vrmCtrl.loadAndPlay(effModel, mood, motion, side, anchor);
+      await vrmCtrl.loadAndPlay(model, mood, motion, side, anchor);
     } catch (err) {
       console.error("VRM load error:", err);
       vrmCanvas.style.display = "none";
     }
-  } else if (effModel.kind === "mmd") {
+  } else if (model.kind === "mmd") {
     mmdCanvas.style.display = "block";
     try {
-      await mmdCtrl.loadAndPlay(effModel, mood, motion, side, anchor, framingMode);
+      await mmdCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
     } catch (err) {
       console.error("MMD load error:", err);
       mmdCanvas.style.display = "none";
     }
-  } else if (effModel.kind === "live2d") {
+  } else if (model.kind === "live2d") {
     live2dCanvas.style.display = "block";
     try {
-      await live2dCtrl.loadAndPlay(effModel, mood, motion, side, anchor, framingMode);
+      await live2dCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
     } catch (err) {
       console.error("Live2D load error:", err && (err.message || (err.target && err.target.src) || err));
       live2dCanvas.style.display = "none";
     }
-  } else if (effModel.kind === "pixel") {
+  } else if (model.kind === "pixel") {
     pixelCanvas.style.display = "block";
     try {
-      await pixelCtrl.loadAndPlay(effModel, mood, motion, side, anchor, framingMode);
+      await pixelCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
     } catch (err) {
       console.error("Pixel rig error:", err);
       pixelCanvas.style.display = "none";
     }
-  } else if (effModel.kind === "gekkiga") {
+  } else if (model.kind === "gekkiga") {
     gekkigaCanvas.style.display = "block";
     try {
-      await gekkigaCtrl.loadAndPlay(effModel, mood, motion, side, anchor, framingMode);
+      await gekkigaCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
     } catch (err) {
       console.error("Gekkiga rig error:", err);
       gekkigaCanvas.style.display = "none";
     }
-  } else if (effModel.kind === "sd") {
+  } else if (model.kind === "sd") {
     sdCanvas.style.display = "block";
     try {
-      await sdCtrl.loadAndPlay(effModel, mood, motion, side, anchor, framingMode);
+      await sdCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
     } catch (err) {
       console.error("SD rig error:", err);
       sdCanvas.style.display = "none";
@@ -924,15 +936,16 @@ window.showMascot = async function(payload) {
   if (isExiting || currentPayload !== payload) return;
 
   bundle.classList.remove(`pre-slide-${anchor}`);
-  if (!(effModel.kind === "vrm" && motion === "taskbar_climb")) {
+  if (!(model.kind === "vrm" && motion === "taskbar_climb")) {
     bundle.classList.add(`slide-in-${anchor}`);
   }
   void bubble.offsetWidth;
   bubble.classList.add("pop-in");
 
   // Report character-only hitmap now, then full bubble+char hitmap once settled
+  refreshSlotRect();
   reportHitmap(false);
-  hitmapTimer = setTimeout(() => reportHitmap(true), 420);
+  hitmapTimer = setTimeout(() => { refreshSlotRect(); reportHitmap(true); }, 420);
 
   // Type concise 1-sentence speech synced to lip-sync!
   setTimeout(() => typeText(text), 220);
@@ -942,7 +955,7 @@ window.showMascot = async function(payload) {
 // Click character -> cycle rigged motion/expression!
 charSlot.addEventListener("click", () => {
   if (!currentPayload) return;
-  const k = (currentPayload.effectiveModel || currentPayload.model).kind;
+  const k = currentPayload.model.kind;
   if (k === "vrm") vrmCtrl.cyclePose();
   else if (k === "mmd") mmdCtrl.cyclePose();
   else if (k === "live2d") live2dCtrl.cycleMotion();
@@ -963,28 +976,10 @@ document.getElementById("btn-close").addEventListener("click", (e) => {
   triggerExit();
 });
 
-// Gaze tracking inverse-rotated into character-local coordinates!
+// Unified gaze tracking & head-patting using cached slot rect (zero layout reflow!)
 window.addEventListener("mousemove", (e) => {
-  const r = charSlot.getBoundingClientRect();
-  if (r.width > 0) {
-    const dx = e.clientX - (r.left + r.width / 2);
-    const dy = e.clientY - (r.top + r.height / 2);
-    let lx = dx, ly = dy;
-    if (currentAnchor === "top") {
-      lx = -dx; ly = -dy;
-    } else if (currentAnchor === "left") {
-      lx = dy; ly = -dx;
-    } else if (currentAnchor === "right") {
-      lx = -dy; ly = dx;
-    }
-    const nx = lx / 180;
-    const ny = (ly + 35) / 180;
-    vrmCtrl.setPointer(nx, ny);
-    live2dCtrl.setPointer(nx, ny);
-    pixelCtrl.setPointer(nx, ny);
-    gekkigaCtrl.setPointer(nx, ny);
-    sdCtrl.setPointer(nx, ny);
-  }
+  lastNativeMoveTs = performance.now();
+  handlePointerAtClient(e.clientX, e.clientY, true, true);
 });
 
 // Bubble dragging is driven natively at 125Hz in app/mascot_app.py for zero-latency cross-monitor drags!
@@ -1003,13 +998,33 @@ window.__FPS_STATS__ = { fps: 0, maxFPS: 120, samples: 0, activeMaxFPS: 120 };
   const _fpsLoop = (now) => {
     const dt = now - _lastFpsTs;
     _lastFpsTs = now;
+    // Continuous 120 FPS critically-damped head-patting spring physics (zero 55ms sawtooth!)
+    const pdt = clampVal((now - lastPetStepTs) / 1000, 0.001, 0.05);
+    lastPetStepTs = now;
+    if (now > petHoldUntil) {
+      petTarget *= Math.exp(-1.55 * pdt);
+      petVelTarget *= Math.exp(-4.5 * pdt);
+    }
+    petEnergy += (petTarget - petEnergy) * (1 - Math.exp(-9.0 * pdt));
+    petDir += (petVelTarget - petDir) * (1 - Math.exp(-7.5 * pdt));
+    if (petEnergy < 0.005 && petTarget < 0.005) {
+      petEnergy = 0;
+      petTarget = 0;
+      petDir = 0;
+      petVelTarget = 0;
+    }
+    const patNowActive = petEnergy > 0.0001;
+    if (patNowActive || lastPatWasActive) {
+      setPettingAll(petEnergy, petDir);
+      lastPatWasActive = patNowActive;
+    }
     if (dt > 0 && dt < 500) {
       _frameTimes.push(dt);
       if (_frameTimes.length > 60) _frameTimes.shift();
       const avg = _frameTimes.reduce((a, b) => a + b, 0) / _frameTimes.length;
       window.__FPS_STATS__.fps = Math.round((1000 / Math.max(avg, 0.1)) * 10) / 10;
       window.__FPS_STATS__.samples = _frameTimes.length;
-      const ek = (currentPayload?.effectiveModel || currentPayload?.model)?.kind;
+      const ek = currentPayload?.model?.kind;
       const activeTicker =
         (ek === "live2d" && live2dCtrl.app?.ticker) ||
         (ek === "sd" && sdCtrl.app?.ticker) ||
