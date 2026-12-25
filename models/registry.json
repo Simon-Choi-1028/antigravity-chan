@@ -39,44 +39,23 @@
     },
     {
       "id": "antigravity-pixel",
-      "name": "안티그래비티-쨩 (16-bit 도트 Live2D)",
-      "kind": "live2d",
+      "name": "안티그래비티-쨩 (SD 도트 데포르메 리깅)",
+      "kind": "pixel",
       "style": "pixel",
       "theme": "pixel",
-      "model3": "/models/antigravity-live2d/Antigravity.model3.json",
-      "hideParts": ["PartHat", "PartRabbit", "PartWandA", "PartWandB", "PartInk", "PartSmoke"],
-      "haloUrl": "/halo.png",
-      "framing": {
-        "scaleMul": 1.48,
-        "focusY": 0.27,
-        "posX": 0,
-        "posY": 38,
-        "haloOffsetX": 0,
-        "haloOffsetY": 44
-      },
       "greetings": {
-        "happy": ["▶ 클리어! ★"],
+        "happy": ["▶ 클리어! ★", "▶ 도트 안티그래비티-쨩! ★"],
         "explain": ["▶ 작업 완료!"],
         "panic": ["▶ 에러 발생!"]
       }
     },
     {
       "id": "antigravity-gekkiga",
-      "name": "안티그래비티-쨩 (극화체 만화 Live2D)",
-      "kind": "live2d",
+      "name": "안티그래비티-쨩 (정통 극화체 만화 잉크 리깅)",
+      "kind": "gekkiga",
       "style": "gekkiga",
       "theme": "gekkiga",
-      "model3": "/models/antigravity-live2d/Antigravity.model3.json",
-      "hideParts": ["PartHat", "PartRabbit", "PartWandA", "PartWandB", "PartInk", "PartSmoke"],
-      "haloUrl": "/halo.png",
-      "framing": {
-        "scaleMul": 1.48,
-        "focusY": 0.27,
-        "posX": 0,
-        "posY": 38,
-        "haloOffsetX": 0,
-        "haloOffsetY": 44
-      },
+      "assetsDir": "/models/antigravity-gekkiga",
       "greetings": {
         "happy": ["…끝났다."],
         "explain": ["완수했다."],

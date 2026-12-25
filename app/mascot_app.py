@@ -109,6 +109,10 @@ def load_models() -> list[dict[str, Any]]:
                     rel = m.get("model3", "").lstrip("/")
                     if not rel or not (ROOT_DIR / rel).exists():
                         continue
+                elif kind == "gekkiga":
+                    rel = m.get("assetsDir", "").lstrip("/")
+                    if not rel or not (ROOT_DIR / rel / "normal.png").exists():
+                        continue
                 models.append(m)
                 known_ids.add(m["id"])
         except Exception as exc:
@@ -259,7 +263,7 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         if req_path == "/" or req_path == "/index.html":
             self._serve_file(WEB_DIR / "index.html")
             return
-        if req_path in ("/live2d_ctrl.js", "/vrm3d.js"):
+        if req_path in ("/live2d_ctrl.js", "/vrm3d.js", "/pixel_rig.js", "/gekkiga_rig.js"):
             self._serve_file(WEB_DIR / req_path.lstrip("/"))
             return
         if req_path == "/halo.png":

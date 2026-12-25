@@ -152,7 +152,7 @@
   #char-slot.orient-right  { transform: rotate(-90deg); }
   #char-slot.orient-top    { transform: rotate(180deg); }
 
-  #vrm-canvas, #live2d-canvas {
+  #vrm-canvas, #live2d-canvas, #gekkiga-canvas {
     position: absolute;
     left: 0;
     bottom: 0;
@@ -162,14 +162,16 @@
     background: transparent;
   }
 
-  #vrm-canvas.pixelated, #live2d-canvas.pixelated {
+  #pixel-canvas {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 360px;
+    height: 360px;
+    display: none;
+    background: transparent;
     image-rendering: pixelated;
     image-rendering: crisp-edges;
-    filter: contrast(1.08) saturate(1.12);
-  }
-
-  #vrm-canvas.gekkiga, #live2d-canvas.gekkiga {
-    filter: contrast(1.62) saturate(0.22) drop-shadow(3px 0 0 #0b0d17) drop-shadow(-3px 0 0 #0b0d17);
   }
 
   /* =========================================================
@@ -240,22 +242,80 @@
     border-top: none;
   }
 
-  /* Pixel theme — still super minimal! */
+  /* Authentic stepped pixel-art speech balloon (inspired by dotpict!) */
   #bubble.theme-pixel {
-    background: #141838;
-    color: #f8fafc;
-    border: 3px solid #ffffff;
-    border-radius: 4px;
-    box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.4);
-  }
-  /* Gekkiga theme — crisp manga balloon */
-  #bubble.theme-gekkiga {
     background: #ffffff;
-    color: #0b0d17;
-    border: 3px solid #0b0d17;
-    border-radius: 14px;
-    box-shadow: 4px 4px 0 #0b0d17;
+    color: #161a36;
+    border: none;
+    border-radius: 0;
+    padding: 11px 15px;
+    box-shadow:
+      0 -3px 0 0 #161a36,
+      0  3px 0 0 #161a36,
+     -3px  0 0 0 #161a36,
+      3px  0 0 0 #161a36,
+      0 -3px 0 0 #dce4f7 inset,
+      6px  6px 0 0 rgba(22, 26, 54, 0.22);
+  }
+  #bubble.theme-pixel::after {
+    content: "";
+    position: absolute;
+    bottom: 14px;
+    width: 3px;
+    height: 3px;
+    border: none;
+    background: #ffffff;
+    transform: none;
+  }
+  #stage.anchor-left #bubble.theme-pixel::after,
+  #stage.anchor-right #bubble.theme-pixel::after {
+    bottom: auto;
+    top: 50%;
+    margin-top: -2px;
+  }
+  #mascot-bundle.bubble-left #bubble.theme-pixel::after {
+    right: -6px;
+    left: auto;
+    box-shadow:
+      -3px -3px 0 0 #ffffff,
+      -3px  0px 0 0 #ffffff,
+      -3px  3px 0 0 #ffffff,
+       0px -3px 0 0 #161a36,
+       3px  0px 0 0 #161a36,
+       0px  3px 0 0 #161a36,
+      -3px -6px 0 0 #161a36,
+      -3px  6px 0 0 #161a36;
+  }
+  #mascot-bundle.bubble-right #bubble.theme-pixel::after {
+    left: -6px;
+    right: auto;
+    box-shadow:
+       3px -3px 0 0 #ffffff,
+       3px  0px 0 0 #ffffff,
+       3px  3px 0 0 #ffffff,
+       0px -3px 0 0 #161a36,
+      -3px  0px 0 0 #161a36,
+       0px  3px 0 0 #161a36,
+       3px -6px 0 0 #161a36,
+       3px  6px 0 0 #161a36;
+  }
+
+  /* Authentic Japanese Gekkiga / Seinen oval manga balloon with Myeongjo serif lettering */
+  #bubble.theme-gekkiga {
+    background: #fcfcfa;
+    color: #090a0f;
+    border: 2.5px solid #090a0f;
+    border-radius: 26px / 22px;
+    box-shadow: none;
+    padding: 13px 18px;
+    font-family: "Batang", "KoPubBatang", "NanumMyeongjo", "Noto Serif KR", Georgia, serif;
+    letter-spacing: -0.02em;
+  }
+  #bubble.theme-gekkiga #summary-text {
+    font-family: "Batang", "KoPubBatang", "NanumMyeongjo", "Noto Serif KR", Georgia, serif;
     font-weight: 800;
+    font-size: 14px;
+    line-height: 1.44;
   }
 
   #summary-text {
@@ -298,6 +358,8 @@
     <div id="char-slot" class="orient-bottom" title="클릭: 모션/포즈 변경 · 우클릭: 스타일 전환">
       <canvas id="vrm-canvas" width="360" height="360"></canvas>
       <canvas id="live2d-canvas" width="360" height="360"></canvas>
+      <canvas id="pixel-canvas" width="60" height="60"></canvas>
+      <canvas id="gekkiga-canvas" width="360" height="360"></canvas>
     </div>
 
     <div id="bubble" class="theme-anime">
@@ -310,6 +372,8 @@
 <script type="module">
 import { VRM3DController } from "/vrm3d.js";
 import { Live2DController } from "/live2d_ctrl.js";
+import { PixelDeformeController } from "/pixel_rig.js";
+import { GekkigaMeshController } from "/gekkiga_rig.js";
 
 const stage = document.getElementById("stage");
 const bundle = document.getElementById("mascot-bundle");
@@ -318,11 +382,17 @@ const bubble = document.getElementById("bubble");
 const summaryText = document.getElementById("summary-text");
 const vrmCanvas = document.getElementById("vrm-canvas");
 const live2dCanvas = document.getElementById("live2d-canvas");
+const pixelCanvas = document.getElementById("pixel-canvas");
+const gekkigaCanvas = document.getElementById("gekkiga-canvas");
 
 const vrmCtrl = new VRM3DController();
 const live2dCtrl = new Live2DController();
+const pixelCtrl = new PixelDeformeController();
+const gekkigaCtrl = new GekkigaMeshController();
 vrmCtrl.attach(vrmCanvas);
 live2dCtrl.attach(live2dCanvas);
+pixelCtrl.attach(pixelCanvas);
+gekkigaCtrl.attach(gekkigaCanvas);
 
 let currentPayload = null;
 let currentAnchor = "bottom";
@@ -348,6 +418,8 @@ bundle.addEventListener("mouseleave", () => {
 function setTalkingAll(v) {
   vrmCtrl.setTalking(v);
   live2dCtrl.setTalking(v);
+  pixelCtrl.setTalking(v);
+  gekkigaCtrl.setTalking(v);
 }
 
 function orientClassForAnchor(anchor) {
@@ -392,6 +464,8 @@ function triggerExit() {
   setTimeout(() => {
     vrmCtrl.stop();
     live2dCtrl.stop();
+    pixelCtrl.stop();
+    gekkigaCtrl.stop();
     fetch("/api/dismissed", { method: "POST" }).catch(() => {});
   }, 400);
 }
@@ -414,8 +488,12 @@ window.showMascot = async function(payload) {
   // Hide all renderers first
   vrmCanvas.style.display = "none";
   live2dCanvas.style.display = "none";
+  pixelCanvas.style.display = "none";
+  gekkigaCanvas.style.display = "none";
   vrmCtrl.stop();
   live2dCtrl.stop();
+  pixelCtrl.stop();
+  gekkigaCtrl.stop();
 
   const text = (payload.summary || payload.greeting || "완료했어요! ✨").trim();
 
@@ -435,6 +513,22 @@ window.showMascot = async function(payload) {
     } catch (err) {
       console.error("Live2D load error:", err && (err.message || (err.target && err.target.src) || err));
       live2dCanvas.style.display = "none";
+    }
+  } else if (model.kind === "pixel") {
+    pixelCanvas.style.display = "block";
+    try {
+      pixelCtrl.loadAndPlay(model, mood, motion, side, anchor);
+    } catch (err) {
+      console.error("Pixel rig error:", err);
+      pixelCanvas.style.display = "none";
+    }
+  } else if (model.kind === "gekkiga") {
+    gekkigaCanvas.style.display = "block";
+    try {
+      await gekkigaCtrl.loadAndPlay(model, mood, motion, side, anchor);
+    } catch (err) {
+      console.error("Gekkiga rig error:", err);
+      gekkigaCanvas.style.display = "none";
     }
   }
 
@@ -457,6 +551,8 @@ charSlot.addEventListener("click", () => {
   const k = currentPayload.model.kind;
   if (k === "vrm") vrmCtrl.cyclePose();
   else if (k === "live2d") live2dCtrl.cycleMotion();
+  else if (k === "pixel") pixelCtrl.cyclePose();
+  else if (k === "gekkiga") gekkigaCtrl.cyclePose();
 });
 
 // Right-click character -> switch style!
@@ -488,6 +584,8 @@ window.addEventListener("mousemove", (e) => {
     const ny = (ly + 35) / 180;
     vrmCtrl.setPointer(nx, ny);
     live2dCtrl.setPointer(nx, ny);
+    pixelCtrl.setPointer(nx, ny);
+    gekkigaCtrl.setPointer(nx, ny);
   }
 });
 

@@ -122,19 +122,8 @@ export class VRM3DController {
     this.clipTime = 0;
     this.poseOverride = null;
 
-    // Render crisp hi-res for anime/gekkiga, or authentic crunchy low-res for pixel-vrm!
-    if (this.styleMode === "pixel") {
-      this._ensureRenderer(110, 110, false);
-      this.canvas.classList.add("pixelated");
-      this.canvas.classList.remove("gekkiga");
-    } else if (this.styleMode === "gekkiga") {
-      this._ensureRenderer(360, 360, true);
-      this.canvas.classList.remove("pixelated");
-      this.canvas.classList.add("gekkiga");
-    } else {
-      this._ensureRenderer(360, 360, true);
-      this.canvas.classList.remove("pixelated", "gekkiga");
-    }
+    // Always render crisp full-resolution VRM (pixel/gekkiga have dedicated authentic rigs)
+    this._ensureRenderer(360, 360, true);
     this.canvas.style.width = "360px";
     this.canvas.style.height = "360px";
 

@@ -50,14 +50,14 @@ export class Live2DController {
     if (!PIXI) {
       throw new Error("PIXI is not loaded");
     }
-    const targetRes = style === "pixel" ? 0.30 : Math.min(window.devicePixelRatio || 1, 2);
+    const targetRes = Math.min(window.devicePixelRatio || 1, 2);
     if (!this.app) {
       this.app = new PIXI.Application({
         view: this.canvas,
         width: SIZE,
         height: SIZE,
         backgroundAlpha: 0,
-        antialias: style !== "pixel",
+        antialias: true,
         autoDensity: true,
         resolution: targetRes,
         preserveDrawingBuffer: true,
@@ -67,8 +67,6 @@ export class Live2DController {
       this.app.renderer.resolution = targetRes;
       this.app.renderer.resize(SIZE, SIZE);
     }
-    this.canvas.classList.toggle("pixelated", style === "pixel");
-    this.canvas.classList.toggle("gekkiga", style === "gekkiga");
   }
 
   _computeWindVector(anchor, t, ct, includeImpulse = true) {
