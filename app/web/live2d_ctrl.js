@@ -118,15 +118,16 @@ export class Live2DController {
 
     const baseX = 180 + (this.currentFraming.haloOffsetX ?? 0);
     const baseY = 76 + (this.currentFraming.haloOffsetY ?? 0);
-    const bob = Math.sin(this.totalTime * 2.5) * 3.5;
+    const rigid = Boolean(this.currentFraming.haloRigidScaleY);
+    const bob = rigid ? 0 : Math.sin(this.totalTime * 2.5) * 3.5;
     halo.position.set(
-      baseX + ax * 0.55,
-      baseY - ay * 0.35 - by * 0.35 - breath * 2.5 + bob
+      baseX + ax * (rigid ? 0.95 : 0.55),
+      baseY - ay * (rigid ? 0.72 : 0.35) - by * 0.35 - breath * 2.5 + bob
     );
-    halo.rotation = (az * Math.PI) / 180 * 0.55 + 0.025 * Math.sin(this.totalTime * 1.6);
+    halo.rotation = (az * Math.PI) / 180 * (rigid ? 0.85 : 0.55) + (rigid ? 0 : 0.025 * Math.sin(this.totalTime * 1.6));
     const baseScaleY = halo._agBaseScaleY || 1;
-    halo.scale.y = baseScaleY * (1.0 + clamp(-ay / 90, -0.25, 0.25));
-    halo.alpha = 0.90 + 0.10 * Math.sin(this.totalTime * 4.2);
+    halo.scale.y = rigid ? baseScaleY : baseScaleY * (1.0 + clamp(-ay / 90, -0.25, 0.25));
+    halo.alpha = rigid ? 1.0 : (0.90 + 0.10 * Math.sin(this.totalTime * 4.2));
   }
 
   _bindPhysicsAndLipSync(model) {
@@ -213,19 +214,19 @@ export class Live2DController {
     const PIXI = window.PIXI;
     let sprite = this.haloCache.get(haloUrl);
     if (!sprite) {
-    const tex = await new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve(PIXI.Texture.from(img));
-      img.onerror = (ev) => reject(new Error(`halo load failed: ${haloUrl}`));
-      img.src = haloUrl;
-    });
+      const tex = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(PIXI.Texture.from(img));
+        img.onerror = () => reject(new Error(`halo load failed: ${haloUrl}`));
+        img.src = haloUrl;
+      });
       sprite = new PIXI.Sprite(tex);
       sprite.anchor.set(0.5, 0.5);
-      sprite.width = 124;
-      sprite.height = 30;
-      sprite._agBaseScaleY = sprite.scale.y;
       this.haloCache.set(haloUrl, sprite);
     }
+    sprite.width = this.currentFraming.haloWidth ?? 124;
+    sprite.height = this.currentFraming.haloHeight ?? 30;
+    sprite._agBaseScaleY = sprite.scale.y;
     if (this.activeHalo && this.activeHalo !== sprite && this.app) {
       this.app.stage.removeChild(this.activeHalo);
     }
@@ -299,22 +300,46 @@ export class Live2DController {
 
     const expDefs = this._getExpressionDefs(model);
     if (expDefs.length > 0 && typeof model.expression === "function") {
+      const findExp = (...names) => {
+        const idx = expDefs.findIndex((d) => {
+          const n = String(d?.Name || d?.name || "").toLowerCase();
+          return names.some((k) => n.includes(k));
+        });
+        return idx >= 0 ? idx : -1;
+      };
       if (this.mood === "panic") {
-        const panicIdx = Math.min(expDefs.length - 1, Math.max(0, 3));
-        model.expression(panicIdx);
+        const i = findExp("startled", "surprised", "sad", "concerned");
+        model.expression(i >= 0 ? i : Math.min(expDefs.length - 1, Math.max(0, 3)));
+      } else if (this.mood === "explain") {
+        const i = findExp("smile", "neutral", "referencesmile");
+        model.expression(i >= 0 ? i : 0);
       } else {
-        model.expression(0);
+        const i = findExp("happy", "laugh", "smile");
+        model.expression(i >= 0 ? i : 0);
       }
     }
 
-    const tapDefs = this._getMotionDefs(model, "TapBody");
-    const idleDefs = this._getMotionDefs(model, "Idle");
-    if (tapDefs.length > 0 && motion !== "idle") {
-      const idx = this.motionIdx % tapDefs.length;
-      this.motionIdx += 1;
-      try { model.motion("TapBody", idx); } catch {}
-    } else if (idleDefs.length > 0) {
-      try { model.motion("Idle", 0); } catch {}
+    const pickMotion = (...groups) => {
+      for (const g of groups) {
+        const defs = this._getMotionDefs(model, g);
+        if (defs.length > 0) return [g, defs.length];
+      }
+      return [null, 0];
+    };
+    if (motion !== "idle") {
+      const [grp, cnt] = this.mood === "panic"
+        ? pickMotion("Shake", "TapBody", "Tap", "Idle")
+        : this.mood === "explain"
+          ? pickMotion("Nod", "TapBody", "Tap", "Idle")
+          : pickMotion("TapBody", "Tap", "Nod", "Idle");
+      if (grp && cnt > 0) {
+        const idx = this.motionIdx % cnt;
+        this.motionIdx += 1;
+        try { model.motion(grp, idx); } catch {}
+      }
+    } else {
+      const [grp] = pickMotion("Idle");
+      if (grp) { try { model.motion(grp, 0); } catch {} }
     }
 
     model.update(16);
@@ -346,21 +371,19 @@ export class Live2DController {
   cycleMotion() {
     if (!this.active || !this.currentModel) return;
     const model = this.currentModel;
-    const tapDefs = this._getMotionDefs(model, "TapBody");
-    const idleDefs = this._getMotionDefs(model, "Idle");
-    const expDefs = this._getExpressionDefs(model);
-
-    const totalTap = tapDefs.length;
-    const totalIdle = idleDefs.length;
-    if (totalTap + totalIdle > 0) {
-      const slot = this.motionIdx % (totalTap + totalIdle);
-      this.motionIdx += 1;
-      if (slot < totalTap) {
-        try { model.motion("TapBody", slot); } catch {}
-      } else {
-        try { model.motion("Idle", slot - totalTap); } catch {}
-      }
+    const availGroups = ["TapBody", "Tap", "Nod", "Shake", "Idle"]
+      .map((g) => ({ g, defs: this._getMotionDefs(model, g) }))
+      .filter((x) => x.defs.length > 0);
+    const flat = [];
+    for (const x of availGroups) {
+      for (let i = 0; i < x.defs.length; i++) flat.push([x.g, i]);
     }
+    if (flat.length > 0) {
+      const [g, idx] = flat[this.motionIdx % flat.length];
+      this.motionIdx += 1;
+      try { model.motion(g, idx); } catch {}
+    }
+    const expDefs = this._getExpressionDefs(model);
     if (expDefs.length > 0 && typeof model.expression === "function") {
       this.expIdx = (this.expIdx + 1) % expDefs.length;
       try { model.expression(this.expIdx); } catch {}

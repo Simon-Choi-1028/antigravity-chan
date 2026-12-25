@@ -1,0 +1,122 @@
+{
+  "Version": 3,
+  "FileReferences": {
+    "Moc": "Live 2D.moc3",
+    "Textures": [
+      "Live 2D.4096/texture_00.png"
+    ],
+    "Physics": "Live 2D.physics3.json",
+    "DisplayInfo": "Live 2D.cdi3.json",
+    "Expressions": [
+      {
+        "Name": "Neutral",
+        "File": "Live 2D.neutral.exp3.json"
+      },
+      {
+        "Name": "Happy",
+        "File": "Live 2D.happy.exp3.json"
+      },
+      {
+        "Name": "Concerned",
+        "File": "Live 2D.concerned.exp3.json"
+      },
+      {
+        "Name": "Surprised",
+        "File": "Live 2D.surprised.exp3.json"
+      },
+      {
+        "Name": "ReferenceSmile",
+        "File": "Live 2D.referencesmile.exp3.json"
+      },
+      {
+        "Name": "Smile",
+        "File": "Live 2D.smile.exp3.json"
+      },
+      {
+        "Name": "Sad",
+        "File": "Live 2D.sad.exp3.json"
+      },
+      {
+        "Name": "Angry",
+        "File": "Live 2D.angry.exp3.json"
+      },
+      {
+        "Name": "Laugh",
+        "File": "Live 2D.laugh.exp3.json"
+      },
+      {
+        "Name": "Startled",
+        "File": "Live 2D.startled.exp3.json"
+      },
+      {
+        "Name": "Pout",
+        "File": "Live 2D.pout.exp3.json"
+      },
+      {
+        "Name": "Bashful",
+        "File": "Live 2D.bashful.exp3.json"
+      }
+    ],
+    "Motions": {
+      "Idle": [
+        {
+          "File": "Live 2D.idle.motion3.json"
+        }
+      ],
+      "Blink": [
+        {
+          "File": "Live 2D.blink.motion3.json"
+        }
+      ],
+      "Nod": [
+        {
+          "File": "Live 2D.nod.motion3.json"
+        }
+      ],
+      "Shake": [
+        {
+          "File": "Live 2D.shake.motion3.json"
+        }
+      ],
+      "Tap": [
+        {
+          "File": "Live 2D.tap.motion3.json"
+        }
+      ]
+    }
+  },
+  "Groups": [
+    {
+      "Target": "Parameter",
+      "Name": "EyeBlink",
+      "Ids": [
+        "ParamEyeLOpen",
+        "ParamEyeROpen"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "LipSync",
+      "Ids": [
+        "ParamMouthOpenY"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "Accessories",
+      "Ids": [
+        "ParamHairpinVisible"
+      ]
+    }
+  ],
+  "HitAreas": [
+    {
+      "Id": "ArtMeshFace",
+      "Name": "Head"
+    },
+    {
+      "Id": "ArtMeshTopwear2",
+      "Name": "Body"
+    }
+  ]
+}

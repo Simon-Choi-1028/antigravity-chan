@@ -282,7 +282,7 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         if req_path in ("/live2d_ctrl.js", "/vrm3d.js", "/pixel_rig.js", "/gekkiga_rig.js", "/sd_rig.js"):
             self._serve_file(WEB_DIR / req_path.lstrip("/"))
             return
-        if req_path in ("/halo.png", "/halo_codex.png", "/halo_claude.png"):
+        if req_path in ("/halo.png", "/halo_codex.png", "/halo_claude.png", "/horns_codex.png", "/flower_claude.png"):
             self._serve_file(ROOT_DIR / "assets" / "meshy_live2d" / req_path.lstrip("/"))
             return
         if req_path.startswith("/vendor/"):

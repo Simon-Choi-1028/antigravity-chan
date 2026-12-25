@@ -3,7 +3,7 @@
     {
       "id": "antigravity-live2d",
       "persona": "antigravity",
-      "name": "안티그래비티-쨩 (정식 .moc3 Live2D)",
+      "name": "안티그래비티-쨩 (Live2D · Cosmic Star-Cat)",
       "kind": "live2d",
       "style": "anime",
       "theme": "anime",
@@ -16,7 +16,9 @@
         "posX": 0,
         "posY": 38,
         "haloOffsetX": 0,
-        "haloOffsetY": 44
+        "haloOffsetY": 44,
+        "haloWidth": 124,
+        "haloHeight": 30
       },
       "greetings": {
         "happy": ["다 끝났어요! ✨", "안티그래비티-쨩이에요!"],
@@ -27,7 +29,7 @@
     {
       "id": "antigravity-sd",
       "persona": "antigravity",
-      "name": "안티그래비티-쨩 (2.2등신 SD 데포르메)",
+      "name": "안티그래비티-쨩 (SD 파츠 리깅)",
       "kind": "sd",
       "style": "anime",
       "theme": "anime",
@@ -42,20 +44,23 @@
     {
       "id": "codex-live2d",
       "persona": "codex",
-      "name": "코덱스-쨩 (정식 .moc3 Live2D)",
+      "name": "코덱스-쨩 (Live2D · GPT 백룡 아가씨)",
       "kind": "live2d",
       "style": "anime",
       "theme": "anime",
       "model3": "/models/codex-live2d/Codex.model3.json",
-      "hideParts": ["PartHat", "PartRabbit", "PartWandA", "PartWandB", "PartInk", "PartSmoke"],
-      "haloUrl": "/halo_codex.png",
+      "hideParts": ["PartHat", "PartFlame", "PartMagicA", "PartMagicB", "PartMagicPowersA", "PartMagicPowersB", "PartWaveSave"],
+      "haloUrl": "/horns_codex.png",
       "framing": {
-        "scaleMul": 1.48,
-        "focusY": 0.27,
-        "posX": 0,
-        "posY": 38,
-        "haloOffsetX": 0,
-        "haloOffsetY": 44
+        "scaleMul": 1.68,
+        "focusY": 0.25,
+        "posX": -102,
+        "posY": 36,
+        "haloOffsetX": 52,
+        "haloOffsetY": 88,
+        "haloWidth": 116,
+        "haloHeight": 58,
+        "haloRigidScaleY": true
       },
       "greetings": {
         "happy": ["Codex 완료했어요! 🟢"],
@@ -66,12 +71,12 @@
     {
       "id": "codex-sd",
       "persona": "codex",
-      "name": "코덱스-쨩 (2.2등신 SD 데포르메)",
+      "name": "코덱스-쨩 (SD 파츠 리깅 · 백룡)",
       "kind": "sd",
       "style": "anime",
       "theme": "anime",
       "assetsDir": "/models/codex-sd",
-      "haloUrl": "/halo_codex.png",
+      "haloUrl": null,
       "greetings": {
         "happy": ["Codex 완료! 🟢"],
         "explain": ["작업 마쳤어요!"],
@@ -81,20 +86,22 @@
     {
       "id": "claude-live2d",
       "persona": "claude",
-      "name": "클로드코드-쨩 (정식 .moc3 Live2D)",
+      "name": "클로드코드-쨩 (Live2D · 문학소녀 규수)",
       "kind": "live2d",
       "style": "anime",
       "theme": "anime",
       "model3": "/models/claude-live2d/Claude.model3.json",
-      "hideParts": ["PartHat", "PartRabbit", "PartWandA", "PartWandB", "PartInk", "PartSmoke"],
-      "haloUrl": "/halo_claude.png",
+      "haloUrl": "/flower_claude.png",
       "framing": {
-        "scaleMul": 1.48,
-        "focusY": 0.27,
+        "scaleMul": 1.95,
+        "focusY": 0.22,
         "posX": 0,
-        "posY": 38,
-        "haloOffsetX": 0,
-        "haloOffsetY": 44
+        "posY": 24,
+        "haloOffsetX": -44,
+        "haloOffsetY": 36,
+        "haloWidth": 42,
+        "haloHeight": 42,
+        "haloRigidScaleY": true
       },
       "greetings": {
         "happy": ["Claude Code 완료했어요! ✳"],
@@ -105,16 +112,36 @@
     {
       "id": "claude-sd",
       "persona": "claude",
-      "name": "클로드코드-쨩 (2.2등신 SD 데포르메)",
+      "name": "클로드코드-쨩 (SD 파츠 리깅 · 문학소녀)",
       "kind": "sd",
       "style": "anime",
       "theme": "anime",
       "assetsDir": "/models/claude-sd",
-      "haloUrl": "/halo_claude.png",
+      "haloUrl": null,
       "greetings": {
         "happy": ["다 끝났어요! ✳"],
         "explain": ["정리 완료했어요!"],
         "panic": ["에러를 확인해주세요! 💦"]
+      }
+    },
+    {
+      "id": "fubuki-live2d",
+      "persona": "fubuki",
+      "name": "시라카미 후부키 (홀로라이브 Live2D)",
+      "kind": "live2d",
+      "style": "anime",
+      "theme": "anime",
+      "model3": "/models/fubuki-live2d/Live 2D.model3.json",
+      "framing": {
+        "scaleMul": 1.15,
+        "focusY": 0.34,
+        "posX": 0,
+        "posY": 26
+      },
+      "greetings": {
+        "happy": ["콘콘키츠네~! 끝났어요! 🌽"],
+        "explain": ["후부키가 완료 보고드려요! 🦊"],
+        "panic": ["야바이!! 에러 났어요! 💦"]
       }
     },
     {
@@ -143,94 +170,6 @@
         "happy": ["…끝났다."],
         "explain": ["완수했다."],
         "panic": ["나니?! 에러다!"]
-      }
-    },
-    {
-      "id": "rice-live2d",
-      "persona": "neutral",
-      "name": "Rice (Live2D Cubism 4)",
-      "kind": "live2d",
-      "style": "anime",
-      "theme": "anime",
-      "model3": "/models/rice-live2d/Rice.model3.json",
-      "framing": {
-        "scaleMul": 1.68,
-        "focusY": 0.25,
-        "posX": -102,
-        "posY": 36
-      },
-      "greetings": {
-        "happy": ["다 끝났어요! ✨", "작업 완료됐어요!"],
-        "explain": ["요청하신 작업 끝났어요."],
-        "panic": ["어? 에러가 났어요! 💦"]
-      }
-    },
-    {
-      "id": "mao-live2d",
-      "persona": "neutral",
-      "name": "Mao (Live2D Cubism 4)",
-      "kind": "live2d",
-      "style": "anime",
-      "theme": "anime",
-      "model3": "/models/mao-live2d/Mao.model3.json",
-      "framing": {
-        "scaleMul": 1.48,
-        "focusY": 0.27,
-        "posX": 0,
-        "posY": 24
-      },
-      "greetings": {
-        "happy": ["짜잔, 완료했어요! ✨", "확인해 보세요!"],
-        "explain": ["작업 정리 끝났어요."],
-        "panic": ["잠깐, 오류예요! 💦"]
-      }
-    },
-    {
-      "id": "hiyori-live2d",
-      "persona": "neutral",
-      "name": "Hiyori (Live2D Cubism 4)",
-      "kind": "live2d",
-      "style": "anime",
-      "theme": "anime",
-      "model3": "/models/hiyori-live2d/Hiyori.model3.json",
-      "framing": {
-        "scaleMul": 1.95,
-        "focusY": 0.22,
-        "posX": 0,
-        "posY": 24
-      },
-      "greetings": {
-        "happy": ["수고하셨어요! 끝났어요 ✨"],
-        "explain": ["완료했어요!"],
-        "panic": ["앗, 에러 발생이에요! 💦"]
-      }
-    },
-    {
-      "id": "vita-vrm",
-      "persona": "neutral",
-      "name": "Vita (3D VRM 풀리깅 · CC0)",
-      "kind": "vrm",
-      "style": "anime",
-      "theme": "anime",
-      "vrm": "/models/vita-vrm/model.vrm",
-      "greetings": {
-        "happy": ["다 끝났어요! ✨", "작업 완료됐어요!"],
-        "explain": ["요청하신 작업 끝났어요."],
-        "panic": ["어? 에러가 났어요! 💦"]
-      }
-    },
-    {
-      "id": "shino-vrm",
-      "persona": "neutral",
-      "name": "Shino (3D VRM 풀리깅 · CC0)",
-      "kind": "vrm",
-      "style": "anime",
-      "theme": "anime",
-      "vrm": "/models/shino-vrm/model.vrm",
-      "greetings": {
-        "happy": ["완료했어요! ✨", "확인해 보세요!"],
-        "explain": ["작업 정리 끝났어요."],
-        "panic": ["잠깐, 오류예요! 💦"]
       }
     }
   ]
