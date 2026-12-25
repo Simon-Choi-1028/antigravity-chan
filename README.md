@@ -79,3 +79,9 @@ powershell -ExecutionPolicy Bypass -File installer\build_installer.ps1
 ```
 
 > **라이선스**: `fubuki-live2d` 계열은 [osh3772-star/Fubuki-live2d](https://github.com/osh3772-star/Fubuki-live2d) 팬메이드 모델을 기반으로 합니다.
+
+---
+
+## 개발 인수인계 문서
+
+다른 기기에서 개발을 이어갈 때의 핵심 설계 판단, 모듈 구조, 환경 세팅 및 확장 포인트는 [docs/DEVELOPMENT_NOTES.md](docs/DEVELOPMENT_NOTES.md)에 정리되어 있습니다.
