@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LAUNCH_VBS = ROOT / "launch_daemon_silent.vbs"
 SETTINGS_PATH = ROOT / "settings.json"
 DAEMON_BASE = "http://127.0.0.1:47821"
-SOURCE_KEYS = ("ai_agents", "messengers", "phone_link")
+SOURCE_KEYS = ("antigravity", "codex", "claude", "messengers", "phone_link")
 
 
 def ensure_daemon() -> bool:
@@ -95,26 +95,29 @@ def send(payload: dict) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Trigger Antigravity-chan desktop mascot & toggle notification sources")
-    p.add_argument("--model", default=None, help="Model ID (antigravity-live2d, antigravity-vrm, antigravity-pixel, antigravity-gekkiga, rice-live2d, mao-live2d, hiyori-live2d, vita-vrm, shino-vrm, ...)")
+    p.add_argument("--model", default=None, help="Model ID (antigravity-live2d, antigravity-sd, antigravity-pixel, antigravity-gekkiga, rice-live2d, mao-live2d, hiyori-live2d, vita-vrm, shino-vrm, ...)")
     p.add_argument("--motion", default=None, help="Motion key (taskbar_climb, taskbar_pop, edge_peek_left, edge_peek_right, corner_bottom_right, corner_bottom_left, edge_hang_top, corner_dramatic_slam)")
     p.add_argument("--mood", default="happy", choices=["happy", "explain", "panic"])
-    p.add_argument("--source", default="manual", choices=["manual", "ai_agents", "messengers", "phone_link"], help="Notification source category for gating tests")
+    p.add_argument("--persona", default=None, choices=["antigravity", "codex", "claude"], help="Route notification by AI agent persona")
+    p.add_argument("--source", default="manual", choices=["manual", "ai_agents", "antigravity", "codex", "claude", "messengers", "phone_link"], help="Notification source category for gating tests")
     p.add_argument("--title", default=None, help="Custom greeting line")
     p.add_argument("--summary", default="테스트 작업이 성공적으로 완료되었어요! ✨")
     p.add_argument("--duration", type=int, default=12000, help="Duration in ms (0 = manual close)")
     p.add_argument("--showcase", action="store_true", help="Cycle through Live2D, VRM, pixel, and gekkiga styles with edge/taskbar motions")
     p.add_argument("--status", action="store_true", help="Print current notification source settings")
-    p.add_argument("--enable", choices=[*SOURCE_KEYS, "all"], default=None, help="Enable a notification source")
-    p.add_argument("--disable", choices=[*SOURCE_KEYS, "all"], default=None, help="Disable a notification source")
+    p.add_argument("--enable", choices=[*SOURCE_KEYS, "ai_agents", "all"], default=None, help="Enable a notification source")
+    p.add_argument("--disable", choices=[*SOURCE_KEYS, "ai_agents", "all"], default=None, help="Disable a notification source")
     args = p.parse_args()
 
     if args.enable or args.disable:
         patch: dict[str, bool] = {}
         if args.enable:
-            for k in (SOURCE_KEYS if args.enable == "all" else (args.enable,)):
+            targets = SOURCE_KEYS if args.enable == "all" else (("antigravity", "codex", "claude") if args.enable == "ai_agents" else (args.enable,))
+            for k in targets:
                 patch[k] = True
         if args.disable:
-            for k in (SOURCE_KEYS if args.disable == "all" else (args.disable,)):
+            targets = SOURCE_KEYS if args.disable == "all" else (("antigravity", "codex", "claude") if args.disable == "ai_agents" else (args.disable,))
+            for k in targets:
                 patch[k] = False
         try:
             res = _http_json("/api/settings", "POST", {"sources": patch})
@@ -140,8 +143,8 @@ def main() -> None:
     if args.showcase:
         demos = [
             ("antigravity-live2d", "taskbar_climb", "explain", "안티그래비티-쨩 Live2D 완성! ✨"),
-            ("antigravity-vrm", "taskbar_climb", "explain", "3D VRM 안티그래비티-쨩 등장! ✨"),
-            ("antigravity-pixel", "edge_peek_left", "happy", "▶ 도트 Live2D 클리어! ★"),
+            ("antigravity-sd", "taskbar_climb", "happy", "SD 안티그래비티-쨩 등장! ✨"),
+            ("antigravity-pixel", "edge_peek_left", "happy", "▶ 도트 시안 프리뷰! ★"),
             ("antigravity-gekkiga", "corner_bottom_right", "explain", "두둥!! 완수했다."),
             ("hiyori-live2d", "corner_bottom_left", "happy", "수고하셨어요! 끝났어요 ✨"),
             ("vita-vrm", "edge_peek_left", "explain", "3D VRM 중력 물리 OK!"),
@@ -153,6 +156,8 @@ def main() -> None:
         payload = {"mood": args.mood, "summary": args.summary, "duration_ms": args.duration}
         if args.source != "manual":
             payload["source"] = args.source
+        if args.persona:
+            payload["persona"] = args.persona
         if args.model:
             payload["model_id"] = args.model
         if args.motion:

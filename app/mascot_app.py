@@ -52,11 +52,20 @@ WINDOW_W = 640
 WINDOW_H = 380
 
 DEFAULT_SOURCES: dict[str, bool] = {
-    "ai_agents": True,
+    "antigravity": True,
+    "codex": True,
+    "claude": True,
     "messengers": True,
     "phone_link": True,
 }
 SOURCE_ALIASES: dict[str, str] = {
+    "antigravity": "antigravity",
+    "gemini": "antigravity",
+    "codex": "codex",
+    "openai": "codex",
+    "chatgpt": "codex",
+    "claude": "claude",
+    "anthropic": "claude",
     "ai_agent": "ai_agents",
     "ai_agents": "ai_agents",
     "messenger": "messengers",
@@ -64,8 +73,11 @@ SOURCE_ALIASES: dict[str, str] = {
     "phone": "phone_link",
     "phone_link": "phone_link",
 }
+AI_PERSONA_KEYS: tuple[str, ...] = ("antigravity", "codex", "claude")
 SOURCE_MENU_ITEMS: list[tuple[str, str, str]] = [
-    ("ai_agents", "🤖 AI 에이전트 알림 (Antigravity · Claude · Cursor)", "🤖 AI 에이전트"),
+    ("antigravity", "✨ 안티그래비티 알림 (안티그래비티-쨩)", "✨ 안티그래비티"),
+    ("codex", "🟢 코덱스 / OpenAI 알림 (코덱스-쨩)", "🟢 코덱스"),
+    ("claude", "🟠 클로드 코드 알림 (클로드코드-쨩)", "🟠 클로드코드"),
     ("messengers", "💬 메신저 알림 (카카오톡 · Discord · Slack · Telegram)", "💬 메신저"),
     ("phone_link", "📱 Windows 휴대폰과 연결 (문자 · 모바일 카톡 · 앱)", "📱 휴대폰과 연결"),
 ]
@@ -110,6 +122,10 @@ def load_models() -> list[dict[str, Any]]:
                     if not rel or not (ROOT_DIR / rel).exists():
                         continue
                 elif kind == "gekkiga":
+                    rel = m.get("assetsDir", "").lstrip("/")
+                    if not rel or not (ROOT_DIR / rel / "normal.png").exists():
+                        continue
+                elif kind == "sd":
                     rel = m.get("assetsDir", "").lstrip("/")
                     if not rel or not (ROOT_DIR / rel / "normal.png").exists():
                         continue
@@ -263,11 +279,11 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         if req_path == "/" or req_path == "/index.html":
             self._serve_file(WEB_DIR / "index.html")
             return
-        if req_path in ("/live2d_ctrl.js", "/vrm3d.js", "/pixel_rig.js", "/gekkiga_rig.js"):
+        if req_path in ("/live2d_ctrl.js", "/vrm3d.js", "/pixel_rig.js", "/gekkiga_rig.js", "/sd_rig.js"):
             self._serve_file(WEB_DIR / req_path.lstrip("/"))
             return
-        if req_path == "/halo.png":
-            self._serve_file(ROOT_DIR / "assets" / "meshy_live2d" / "halo.png")
+        if req_path in ("/halo.png", "/halo_codex.png", "/halo_claude.png"):
+            self._serve_file(ROOT_DIR / "assets" / "meshy_live2d" / req_path.lstrip("/"))
             return
         if req_path.startswith("/vendor/"):
             target = (WEB_DIR / req_path.lstrip("/")).resolve()
@@ -317,7 +333,10 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
             if isinstance(payload.get("sources"), dict):
                 for k, v in payload["sources"].items():
                     nk = SOURCE_ALIASES.get(str(k), str(k))
-                    if nk in DEFAULT_SOURCES:
+                    if nk == "ai_agents":
+                        for pk in AI_PERSONA_KEYS:
+                            merged_sources[pk] = bool(v)
+                    elif nk in DEFAULT_SOURCES:
                         merged_sources[nk] = bool(v)
             self._send_json(200, {"ok": True, "sources": merged_sources})
             return
@@ -423,6 +442,8 @@ class MascotOverlayWindow(QMainWindow):
         sources = self.settings.get("sources")
         if not isinstance(sources, dict):
             return True
+        if key == "ai_agents":
+            return any(bool(sources.get(pk, True)) for pk in AI_PERSONA_KEYS)
         return bool(sources.get(key, True))
 
     def save_settings(self) -> None:
@@ -454,15 +475,32 @@ class MascotOverlayWindow(QMainWindow):
         if ready:
             self._on_module_ready()
 
-    def _pick_model(self, requested_id: str | None) -> dict[str, Any]:
+    def _pick_model(self, requested_id: str | None, persona: str | None = None) -> dict[str, Any]:
         if not self.models:
             self.models = load_models()
-        target_id = requested_id or self.settings.get("model_mode", "random")
-        if target_id and target_id != "random":
+        if requested_id and requested_id != "random":
             for m in self.models:
-                if m["id"] == target_id:
+                if m["id"] == requested_id:
                     return m
-        # Avoid repeating the exact same model twice in a row when random!
+
+        mode = self.settings.get("model_mode", "random")
+        # Alarm-type persona routing (Antigravity-chan / Codex-chan / Claude Code-chan)
+        if persona in AI_PERSONA_KEYS:
+            p_models = [m for m in self.models if m.get("persona") == persona]
+            if p_models:
+                if mode and mode != "random":
+                    pinned = next((m for m in self.models if m["id"] == mode), None)
+                    if pinned:
+                        same_kind = [m for m in p_models if m.get("kind") == pinned.get("kind")]
+                        if same_kind:
+                            return same_kind[0]
+                cands = [m for m in p_models if m["id"] != self.last_model_id] or p_models
+                return random.choice(cands)
+
+        if mode and mode != "random":
+            for m in self.models:
+                if m["id"] == mode:
+                    return m
         candidates = [m for m in self.models if m["id"] != self.last_model_id] or self.models
         return random.choice(candidates)
 
@@ -558,13 +596,15 @@ class MascotOverlayWindow(QMainWindow):
     def handle_notification(self, raw: dict[str, Any]) -> None:
         raw_src = str(raw.get("source") or "").strip().lower()
         src = SOURCE_ALIASES.get(raw_src, raw_src)
+        raw_persona = str(raw.get("persona") or "").strip().lower()
+        persona = SOURCE_ALIASES.get(raw_persona, raw_persona) if raw_persona else (src if src in AI_PERSONA_KEYS else None)
         via = str(raw.get("via") or "").strip().lower()
         force = bool(raw.get("force", False))
 
-        if src in DEFAULT_SOURCES:
+        if src in DEFAULT_SOURCES or src == "ai_agents":
             if not force and not self.is_source_enabled(src):
                 return
-            if src == "ai_agents":
+            if src in AI_PERSONA_KEYS or src == "ai_agents":
                 if via == "hook":
                     self.last_direct_agent_ts = time.monotonic()
                 elif via == "toast" and "antigravity" in str(raw.get("app_id", "")).lower():
@@ -576,7 +616,7 @@ class MascotOverlayWindow(QMainWindow):
             return
 
         self.last_notification = dict(raw)
-        model = self._pick_model(raw.get("model_id"))
+        model = self._pick_model(raw.get("model_id"), persona=persona)
         self.last_model_id = model["id"]
 
         mood = raw.get("mood") or "happy"
@@ -712,6 +752,18 @@ class AntigravityTrayApp:
         act_test.triggered.connect(lambda: self._trigger_demo())
         menu.addAction(act_test)
 
+        act_ag = QAction("✨ 안티그래비티-쨩 테스트", menu)
+        act_ag.triggered.connect(lambda: self.window.handle_notification({"persona": "antigravity", "mood": "happy", "summary": "안티그래비티 작업이 완료되었어요! ✨"}))
+        menu.addAction(act_ag)
+
+        act_cx = QAction("🟢 코덱스-쨩 테스트", menu)
+        act_cx.triggered.connect(lambda: self.window.handle_notification({"persona": "codex", "mood": "explain", "summary": "Codex 작업 완료! 테스트 통과했어요."}))
+        menu.addAction(act_cx)
+
+        act_cl = QAction("🟠 클로드코드-쨩 테스트", menu)
+        act_cl.triggered.connect(lambda: self.window.handle_notification({"persona": "claude", "mood": "explain", "summary": "Claude Code 작업 완료했어요! ✳"}))
+        menu.addAction(act_cl)
+
         act_panic = QAction("💦 에러(패닉) 연출 테스트", menu)
         act_panic.triggered.connect(
             lambda: self.window.handle_notification(
@@ -837,7 +889,10 @@ class AntigravityTrayApp:
                 sources.update({k: bool(v) for k, v in cur.items() if k in DEFAULT_SOURCES})
             for k, v in patch["sources"].items():
                 nk = SOURCE_ALIASES.get(str(k), str(k))
-                if nk in DEFAULT_SOURCES:
+                if nk == "ai_agents":
+                    for pk in AI_PERSONA_KEYS:
+                        sources[pk] = bool(v)
+                elif nk in DEFAULT_SOURCES:
                     sources[nk] = bool(v)
             self.window.settings["sources"] = sources
         for key in ("model_mode", "motion_mode", "monitor_mode", "duration_ms"):

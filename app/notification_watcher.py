@@ -108,9 +108,10 @@ def classify_toast(
     texts: list[str],
     attrib: str,
     raw_xml: str,
-) -> tuple[str, str] | None:
+) -> tuple[str, str, str | None] | None:
     pid_low = (primary_id or "").lower()
     disp = (display_name or "").strip()
+    haystack = f"{pid_low} {disp} {attrib} {' '.join(texts)} {raw_xml}".lower()
 
     # Rule 1: Windows Phone Link (휴대폰과 연결 / CrossDevice)
     if "yourphone" in pid_low or "crossdevice" in pid_low:
@@ -126,24 +127,26 @@ def classify_toast(
                     break
         if not app_label:
             app_label = "휴대폰"
-        return ("phone_link", f"📱 {app_label}")
+        return ("phone_link", f"📱 {app_label}", None)
 
     # Rule 2: Native PC Messengers
     for key, label in MESSENGER_PID_MAP:
         if key in pid_low:
-            return ("messengers", f"💬 {label}")
+            return ("messengers", f"💬 {label}", None)
 
     # Rule 2b: Browser Web-Messenger Toasts
     if any(b in pid_low for b in BROWSER_KEYS):
-        haystack = f"{attrib} {' '.join(texts)} {raw_xml}".lower()
         for domain, label in WEB_MESSENGER_MAP:
             if domain in haystack:
-                return ("messengers", f"💬 {label}")
+                return ("messengers", f"💬 {label}", None)
 
-    # Rule 3: Desktop AI Agents
-    for key, label in AI_AGENT_PID_MAP:
-        if key in pid_low:
-            return ("ai_agents", f"🤖 {label}")
+    # Rule 3: AI Agent Persona Routing (Claude Code -> claude, Codex/OpenAI -> codex, Antigravity/others -> antigravity)
+    if any(k in haystack for k in ("claude", "anthropic", "클로드")):
+        return ("claude", "🟠 Claude Code", "claude")
+    if any(k in haystack for k in ("codex", "openai", "chatgpt", "코덱스")):
+        return ("codex", "🟢 Codex", "codex")
+    if any(k in haystack for k in ("antigravity", "gemini", "cursor", "windsurf", "copilot", "안티그래비티")):
+        return ("antigravity", "✨ Antigravity", "antigravity")
 
     return None
 
@@ -295,14 +298,15 @@ class WindowsNotificationWatcher:
                 )
                 if not classified:
                     continue
-                category, prefix_label = classified
+                category, prefix_label, persona = classified
                 if not self.is_source_enabled(category):
                     continue
                 summary = format_bubble_summary(prefix_label, texts)
-                mood = "explain" if category == "ai_agents" else "happy"
+                mood = "explain" if persona is not None else "happy"
                 self.on_notify(
                     {
                         "source": category,
+                        "persona": persona,
                         "via": "toast",
                         "app_id": str(primary_id or ""),
                         "mood": mood,

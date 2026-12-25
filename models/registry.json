@@ -2,6 +2,7 @@
   "models": [
     {
       "id": "antigravity-live2d",
+      "persona": "antigravity",
       "name": "안티그래비티-쨩 (정식 .moc3 Live2D)",
       "kind": "live2d",
       "style": "anime",
@@ -24,33 +25,115 @@
       }
     },
     {
-      "id": "antigravity-vrm",
-      "name": "안티그래비티-쨩 (3D VRM 풀리깅)",
-      "kind": "vrm",
+      "id": "antigravity-sd",
+      "persona": "antigravity",
+      "name": "안티그래비티-쨩 (2.2등신 SD 데포르메)",
+      "kind": "sd",
       "style": "anime",
       "theme": "anime",
-      "vrm": "/models/antigravity-vrm/model.vrm",
-      "antigravityAccessories": true,
+      "assetsDir": "/models/antigravity-sd",
+      "haloUrl": "/halo.png",
       "greetings": {
-        "happy": ["다 끝났어요! ✨", "3D 안티그래비티-쨩이에요!"],
+        "happy": ["다 끝났어요! ✨", "SD 안티그래비티-쨩이에요!"],
+        "explain": ["요청하신 작업 끝났어요!"],
+        "panic": ["어어?! 에러예요! 💦"]
+      }
+    },
+    {
+      "id": "codex-live2d",
+      "persona": "codex",
+      "name": "코덱스-쨩 (정식 .moc3 Live2D)",
+      "kind": "live2d",
+      "style": "anime",
+      "theme": "anime",
+      "model3": "/models/codex-live2d/Codex.model3.json",
+      "hideParts": ["PartHat", "PartRabbit", "PartWandA", "PartWandB", "PartInk", "PartSmoke"],
+      "haloUrl": "/halo_codex.png",
+      "framing": {
+        "scaleMul": 1.48,
+        "focusY": 0.27,
+        "posX": 0,
+        "posY": 38,
+        "haloOffsetX": 0,
+        "haloOffsetY": 44
+      },
+      "greetings": {
+        "happy": ["Codex 완료했어요! 🟢"],
+        "explain": ["코드 작업 끝났습니다."],
+        "panic": ["오류가 감지됐어요! 💦"]
+      }
+    },
+    {
+      "id": "codex-sd",
+      "persona": "codex",
+      "name": "코덱스-쨩 (2.2등신 SD 데포르메)",
+      "kind": "sd",
+      "style": "anime",
+      "theme": "anime",
+      "assetsDir": "/models/codex-sd",
+      "haloUrl": "/halo_codex.png",
+      "greetings": {
+        "happy": ["Codex 완료! 🟢"],
+        "explain": ["작업 마쳤어요!"],
+        "panic": ["앗, 에러예요! 💦"]
+      }
+    },
+    {
+      "id": "claude-live2d",
+      "persona": "claude",
+      "name": "클로드코드-쨩 (정식 .moc3 Live2D)",
+      "kind": "live2d",
+      "style": "anime",
+      "theme": "anime",
+      "model3": "/models/claude-live2d/Claude.model3.json",
+      "hideParts": ["PartHat", "PartRabbit", "PartWandA", "PartWandB", "PartInk", "PartSmoke"],
+      "haloUrl": "/halo_claude.png",
+      "framing": {
+        "scaleMul": 1.48,
+        "focusY": 0.27,
+        "posX": 0,
+        "posY": 38,
+        "haloOffsetX": 0,
+        "haloOffsetY": 44
+      },
+      "greetings": {
+        "happy": ["Claude Code 완료했어요! ✳"],
         "explain": ["요청하신 작업 끝났어요."],
-        "panic": ["어? 에러가 났어요! 💦"]
+        "panic": ["어머, 에러가 났어요! 💦"]
+      }
+    },
+    {
+      "id": "claude-sd",
+      "persona": "claude",
+      "name": "클로드코드-쨩 (2.2등신 SD 데포르메)",
+      "kind": "sd",
+      "style": "anime",
+      "theme": "anime",
+      "assetsDir": "/models/claude-sd",
+      "haloUrl": "/halo_claude.png",
+      "greetings": {
+        "happy": ["다 끝났어요! ✳"],
+        "explain": ["정리 완료했어요!"],
+        "panic": ["에러를 확인해주세요! 💦"]
       }
     },
     {
       "id": "antigravity-pixel",
-      "name": "안티그래비티-쨩 (SD 도트 데포르메 리깅)",
+      "persona": "antigravity",
+      "name": "안티그래비티-쨩 (도트 시안 프리뷰)",
       "kind": "pixel",
       "style": "pixel",
       "theme": "pixel",
+      "spriteUrl": "/models/antigravity-pixel/concept_a.png",
       "greetings": {
-        "happy": ["▶ 클리어! ★", "▶ 도트 안티그래비티-쨩! ★"],
+        "happy": ["▶ 클리어! ★", "▶ 도트 시안 프리뷰! ★"],
         "explain": ["▶ 작업 완료!"],
         "panic": ["▶ 에러 발생!"]
       }
     },
     {
       "id": "antigravity-gekkiga",
+      "persona": "antigravity",
       "name": "안티그래비티-쨩 (정통 극화체 만화 잉크 리깅)",
       "kind": "gekkiga",
       "style": "gekkiga",
@@ -64,6 +147,7 @@
     },
     {
       "id": "rice-live2d",
+      "persona": "neutral",
       "name": "Rice (Live2D Cubism 4)",
       "kind": "live2d",
       "style": "anime",
@@ -83,6 +167,7 @@
     },
     {
       "id": "mao-live2d",
+      "persona": "neutral",
       "name": "Mao (Live2D Cubism 4)",
       "kind": "live2d",
       "style": "anime",
@@ -102,6 +187,7 @@
     },
     {
       "id": "hiyori-live2d",
+      "persona": "neutral",
       "name": "Hiyori (Live2D Cubism 4)",
       "kind": "live2d",
       "style": "anime",
@@ -121,6 +207,7 @@
     },
     {
       "id": "vita-vrm",
+      "persona": "neutral",
       "name": "Vita (3D VRM 풀리깅 · CC0)",
       "kind": "vrm",
       "style": "anime",
@@ -134,6 +221,7 @@
     },
     {
       "id": "shino-vrm",
+      "persona": "neutral",
       "name": "Shino (3D VRM 풀리깅 · CC0)",
       "kind": "vrm",
       "style": "anime",

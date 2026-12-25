@@ -38,14 +38,26 @@ def log_debug(msg: str) -> None:
         pass
 
 
-def is_ai_agents_enabled() -> bool:
+def resolve_persona(agent_name: str) -> str:
+    low = (agent_name or "").lower()
+    if "claude" in low or "anthropic" in low:
+        return "claude"
+    if "codex" in low or "openai" in low or "chatgpt" in low:
+        return "codex"
+    return "antigravity"
+
+
+def is_persona_enabled(persona: str) -> bool:
     if not SETTINGS_PATH.exists():
         return True
     try:
         data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
         sources = data.get("sources")
-        if isinstance(sources, dict) and "ai_agents" in sources:
-            return bool(sources["ai_agents"])
+        if isinstance(sources, dict):
+            if "ai_agents" in sources and not bool(sources["ai_agents"]):
+                return False
+            if persona in sources:
+                return bool(sources[persona])
     except Exception:
         pass
     return True
@@ -124,6 +136,11 @@ def extract_latest_summary(hook_data: dict, agent_name: str, error_msg: str) -> 
     if isinstance(last_msg, str) and last_msg.strip():
         return clean_markdown(last_msg)
 
+    # OpenAI Codex CLI notify field (kebab-case)
+    codex_msg = hook_data.get("last-assistant-message")
+    if isinstance(codex_msg, str) and codex_msg.strip():
+        return clean_markdown(codex_msg)
+
     # Gemini CLI direct field
     prompt_resp = hook_data.get("prompt_response")
     if isinstance(prompt_resp, str) and prompt_resp.strip():
@@ -188,19 +205,30 @@ def post_notification(payload: dict) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--agent", default="Antigravity")
-    args, _ = parser.parse_known_args()
+    args, rest = parser.parse_known_args()
+    persona = resolve_persona(args.agent)
 
-    # Check toggle FIRST — do not even spawn the daemon when AI Agents alerts are OFF!
-    if not is_ai_agents_enabled():
+    # Check per-persona toggle FIRST — do not spawn daemon when muted!
+    if not is_persona_enabled(persona):
         print("{}")
         return
 
-    try:
-        raw_in = sys.stdin.read()
-        hook_data = json.loads(raw_in) if raw_in.strip() else {}
-    except Exception as exc:
-        log_debug(f"Invalid stdin JSON: {exc}")
-        hook_data = {}
+    hook_data: dict = {}
+    # OpenAI Codex CLI passes JSON payload as a trailing argv argument
+    for tok in reversed(rest):
+        if tok.strip().startswith("{"):
+            try:
+                hook_data = json.loads(tok)
+                break
+            except Exception:
+                pass
+    if not hook_data:
+        try:
+            raw_in = sys.stdin.read()
+            hook_data = json.loads(raw_in) if raw_in.strip() else {}
+        except Exception as exc:
+            log_debug(f"Invalid stdin JSON: {exc}")
+            hook_data = {}
 
     reason = str(hook_data.get("terminationReason", "NO_TOOL_CALL"))
     fully_idle = hook_data.get("fullyIdle", True)
@@ -220,14 +248,15 @@ def main() -> None:
         if ensure_daemon_running():
             post_notification(
                 {
-                    "source": "ai_agents",
+                    "source": persona,
+                    "persona": persona,
                     "via": "hook",
                     "app_id": args.agent,
                     "mood": mood,
                     "summary": summary,
                 }
             )
-            log_debug(f"Notified OK (agent={args.agent}, reason={reason}, mood={mood}, len={len(summary)})")
+            log_debug(f"Notified OK (persona={persona}, agent={args.agent}, reason={reason}, mood={mood}, len={len(summary)})")
         else:
             log_debug("Daemon could not be reached after spawn attempt.")
     except Exception as exc:

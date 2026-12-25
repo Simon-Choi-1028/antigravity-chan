@@ -10,8 +10,8 @@ Desktop Mate 스타일의 투명 오버레이 데스크톱 마스코트입니다
 | ID | 이름 | 스타일 | 엔진 |
 | :--- | :--- | :--- | :--- |
 | `antigravity-live2d` | 안티그래비티-쨩 (기본) | 오리지널 2D Live2D | 정식 `.moc3` Cubism 4 리깅(`Mao.moc3` 기반 커스텀 텍스처 아틀라스 + 모자/소품 제거 + 헤드 트래킹 네온 헤일로·별 헤어핀) + 물리 엔진 |
-| `antigravity-vrm` | 안티그래비티-쨩 (3D VRM) | 오리지널 3D 애니 셀셰이딩 | CC0 `Vita.vrm` 기반 커스텀 텍스처 + Three.js 3D 발광 네온 헤일로·4각 별 헤어핀 + SpringBone 방향성 중력 물리 |
-| `antigravity-pixel` | 안티그래비티-쨩 (SD 도트) | SD 2.2등신 픽셀아트 데포르메 | `60×60` 정수 도트 프레임버퍼(`1 dot = 6px`), 18색 인덱스 팔레트, `1px` 외곽선, 분리 관절 팔·헤어 중력 물리·별 눈/립싱크 + 계단형 픽셀 말풍선 |
+| `antigravity-sd` | 안티그래비티-쨩 (SD 치비) | 2.2등신 SD 데포르메 | 전용 SD 치비 포트레이트(기본/패닉) + `36×36` WebGL `SimpleMesh` 스쿼시&스트레치·2.5D 시선 패럴랙스·블링크·립싱크·중력 물리 + 네온 헤일로 |
+| `antigravity-pixel` | 안티그래비티-쨩 (도트 시안 프리뷰) | 정밀 픽셀아트 데포르메 | `90×90` 정수 도트 그리드(`1 dot = 4×4 px`) 스프라이트 애니메이션 + 계단형 `3px` 픽셀 말풍선 *(최종 시안 선택 후 파츠 분리 리깅 예정)* |
 | `antigravity-gekkiga` | 안티그래비티-쨩 (정통 극화체) | 극화체 흑백 만화 잉크 | 8등신 극화체 골격 순수 흑백 먹물(`ベタ`)·G펜 크로스해칭(`カケアミ`) 포트레이트 + `36×36` WebGL `SimpleMesh` 2.5D 리깅·먹물 헤일로·명조체 타원 만화 말풍선 |
 | `rice-live2d` | Rice | 2D 애니 Live2D | Live2D Cubism 4 (`.moc3` + `physics3.json` + 모션 4종 + 블링크/시선 추적) |
 | `mao-live2d` | Mao | 2D 애니 Live2D | Live2D Cubism 4 (`.moc3` + `physics3.json` + 표정 8종 + 모션 8종 + 립싱크) |

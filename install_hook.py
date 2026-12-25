@@ -18,6 +18,8 @@ VENV_PYTHON = ROOT_DIR / ".venv" / "Scripts" / "python.exe"
 HOOKS_JSON = Path.home() / ".gemini" / "config" / "hooks.json"
 CLAUDE_DIR = Path.home() / ".claude"
 CLAUDE_SETTINGS_JSON = CLAUDE_DIR / "settings.json"
+CODEX_DIR = Path.home() / ".codex"
+CODEX_CONFIG_TOML = CODEX_DIR / "config.toml"
 
 
 def _load_json(path: Path) -> dict:
@@ -32,7 +34,7 @@ def _load_json(path: Path) -> dict:
 
 
 def install_antigravity(python_exe: Path) -> None:
-    command = f'"{python_exe}" "{HOOK_SCRIPT}"'
+    command = f'"{python_exe}" "{HOOK_SCRIPT}" --agent Antigravity'
     HOOKS_JSON.parent.mkdir(parents=True, exist_ok=True)
     data = _load_json(HOOKS_JSON)
     data["antigravity-chan-notifier"] = {
@@ -57,7 +59,6 @@ def install_claude_code(python_exe: Path) -> None:
     hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
     stop_list = hooks.get("Stop") if isinstance(hooks.get("Stop"), list) else []
 
-    # Remove previous Antigravity-chan entry to keep idempotent
     filtered = [
         item for item in stop_list
         if "antigravity_stop_hook.py" not in json.dumps(item)
@@ -80,15 +81,48 @@ def install_claude_code(python_exe: Path) -> None:
     print(f"     command: {command}")
 
 
+def install_codex(python_exe: Path) -> None:
+    CODEX_DIR.mkdir(parents=True, exist_ok=True)
+    py_toml = str(python_exe).replace("\\", "\\\\")
+    hook_toml = str(HOOK_SCRIPT).replace("\\", "\\\\")
+    notify_line = f'notify = ["{py_toml}", "{hook_toml}", "--agent", "Codex"]'
+    if CODEX_CONFIG_TOML.exists():
+        content = CODEX_CONFIG_TOML.read_text(encoding="utf-8")
+        lines = content.splitlines()
+        replaced = False
+        new_lines: list[str] = []
+        in_section = False
+        for ln in lines:
+            stripped = ln.strip()
+            if stripped.startswith("["):
+                in_section = True
+            if not in_section and stripped.startswith("notify") and "=" in stripped:
+                new_lines.append(notify_line)
+                replaced = True
+            else:
+                new_lines.append(ln)
+        if not replaced:
+            new_lines.insert(0, notify_line)
+        CODEX_CONFIG_TOML.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    else:
+        CODEX_CONFIG_TOML.write_text(notify_line + "\n", encoding="utf-8")
+    print(f"[OK] Installed Codex CLI notify hook in {CODEX_CONFIG_TOML}")
+    print(f"     {notify_line}")
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Install AI agent Stop hooks for Antigravity-chan")
-    parser.add_argument("--claude", action="store_true", help="Also install Claude Code Stop hook (~/.claude/settings.json)")
+    parser = argparse.ArgumentParser(description="Install AI agent Stop/notify hooks for Antigravity-chan / Codex-chan / Claude Code-chan")
+    parser.add_argument("--claude", action="store_true", help="Install Claude Code Stop hook (~/.claude/settings.json)")
+    parser.add_argument("--codex", action="store_true", help="Install OpenAI Codex CLI notify hook (~/.codex/config.toml)")
+    parser.add_argument("--all", action="store_true", help="Install hooks for Antigravity, Claude Code, and Codex")
     args = parser.parse_args()
 
     python_exe = VENV_PYTHON if VENV_PYTHON.exists() else Path(sys.executable)
     install_antigravity(python_exe)
-    if args.claude or CLAUDE_DIR.exists():
+    if args.all or args.claude or CLAUDE_DIR.exists():
         install_claude_code(python_exe)
+    if args.all or args.codex or CODEX_DIR.exists():
+        install_codex(python_exe)
 
 
 if __name__ == "__main__":
