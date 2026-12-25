@@ -54,6 +54,7 @@ export class VRM3DController {
     this.mood = "happy";
     this.motion = "taskbar_climb";
     this.bubbleSide = "left";
+    this.anchor = "bottom";
     this.clipTime = 0;
     this.totalTime = 0;
     this.talking = false;
@@ -72,7 +73,7 @@ export class VRM3DController {
 
   attach(canvasEl) {
     this.canvas = canvasEl;
-    this._ensureRenderer(340, 360, true);
+    this._ensureRenderer(360, 360, true);
   }
 
   _ensureRenderer(w, h, antialias) {
@@ -96,7 +97,7 @@ export class VRM3DController {
 
     if (!this.scene) {
       this.scene = new THREE.Scene();
-      this.camera = new THREE.PerspectiveCamera(26, 340 / 360, 0.05, 30);
+      this.camera = new THREE.PerspectiveCamera(26, 1.0, 0.05, 30);
 
       const hemi = new THREE.HemisphereLight(0xffffff, 0xe8ecff, 1.15);
       this.scene.add(hemi);
@@ -111,28 +112,29 @@ export class VRM3DController {
     }
   }
 
-  async loadAndPlay(modelSpec, mood, motion, bubbleSide) {
+  async loadAndPlay(modelSpec, mood, motion, bubbleSide, anchor = "bottom") {
     this.styleMode = modelSpec.style || "anime";
     this.mood = mood || "happy";
     this.motion = motion || "taskbar_climb";
     this.bubbleSide = bubbleSide || "left";
+    this.anchor = anchor || "bottom";
     this.clipTime = 0;
     this.poseOverride = null;
 
     // Render crisp hi-res for anime/gekkiga, or authentic crunchy low-res for pixel-vrm!
     if (this.styleMode === "pixel") {
-      this._ensureRenderer(104, 110, false);
+      this._ensureRenderer(110, 110, false);
       this.canvas.classList.add("pixelated");
       this.canvas.classList.remove("gekkiga");
     } else if (this.styleMode === "gekkiga") {
-      this._ensureRenderer(340, 360, true);
+      this._ensureRenderer(360, 360, true);
       this.canvas.classList.remove("pixelated");
       this.canvas.classList.add("gekkiga");
     } else {
-      this._ensureRenderer(340, 360, true);
+      this._ensureRenderer(360, 360, true);
       this.canvas.classList.remove("pixelated", "gekkiga");
     }
-    this.canvas.style.width = "340px";
+    this.canvas.style.width = "360px";
     this.canvas.style.height = "360px";
 
     const url = modelSpec.vrm;
@@ -153,6 +155,16 @@ export class VRM3DController {
       vrm.scene.traverse((obj) => {
         obj.frustumCulled = false;
       });
+      // Save baseline SpringBone stiffness & gravityPower for directional gravity updates
+      const joints = vrm.springBoneManager?.joints;
+      if (joints) {
+        for (const j of joints) {
+          if (j._agBaseStiff === undefined) {
+            j._agBaseStiff = j.settings?.stiffness ?? 1.0;
+            j._agBaseGrav = j.settings?.gravityPower ?? 0.0;
+          }
+        }
+      }
       this.vrmCache.set(url, vrm);
     }
 
@@ -176,14 +188,24 @@ export class VRM3DController {
     this.chestY = cPos.y > 0.3 ? cPos.y : this.headY - 0.25;
 
     // Frame bust-up closely like the Hatsune Miku Desktop Mate screenshots — face, shoulders & hands visible!
-    const targetY = this.chestY + 0.08;
-    this.camera.position.set(0, targetY + 0.05, 1.56);
+    // Give upside-down hanging slightly extra headroom so gravity-drooped bangs stay unclipped.
+    const isTop = this.anchor === "top";
+    const targetY = this.chestY + (isTop ? 0.04 : 0.08);
+    this.camera.position.set(0, targetY + 0.05, isTop ? 1.82 : 1.56);
     this.camera.lookAt(0, targetY, 0);
 
-    // Apply initial pose immediately so the very first frame is posed cleanly!
+    // Apply initial pose and warm up SpringBone physics in the target gravity direction!
     this.active = true;
     this.clock.getDelta();
     this._applyPose(0.016);
+    vrm.springBoneManager?.reset();
+    for (let i = 0; i < 14; i++) {
+      this._updateSpringBoneGravity(vrm, 0, 1.0);
+      vrm.update(0.016);
+    }
+    this.clipTime = 0;
+    this._applyPose(0.016);
+    this._updateSpringBoneGravity(vrm, this.totalTime, this.clipTime);
     vrm.update(0.016);
     this.renderer.render(this.scene, this.camera);
     this._startLoop();
@@ -250,13 +272,58 @@ export class VRM3DController {
     this._setRot(`${side}ThumbProximal`, 0, -sgn * 0.35, sgn * 0.2);
   }
 
+  _updateSpringBoneGravity(vrm, t, ct) {
+    const joints = vrm?.springBoneManager?.joints;
+    if (!joints) return;
+    const imp = ct < 0.75 ? Math.exp(-4.2 * ct) * Math.cos(9.5 * ct) * 0.45 : 0;
+    let dx = 0, dy = -1, dz = 0.04;
+    let hairPower = 0.09;
+    let bustPower = 0.02;
+    let stiffMul = 1.0;
+
+    if (this.anchor === "left") {
+      // +90deg CW: canvas +X is screen DOWN
+      dx = 1.0; dy = imp; dz = 0.14 + 0.06 * Math.sin(t * 1.8);
+      hairPower = 0.48; bustPower = 0.05; stiffMul = 0.58;
+    } else if (this.anchor === "right") {
+      // -90deg CCW: canvas -X is screen DOWN
+      dx = -1.0; dy = imp; dz = 0.14 + 0.06 * Math.sin(t * 1.8);
+      hairPower = 0.48; bustPower = 0.05; stiffMul = 0.58;
+    } else if (this.anchor === "top") {
+      // 180deg upside-down: canvas +Y is screen DOWN (+Z drapes forward around cheeks!)
+      dx = 0.12 + 0.14 * Math.sin(t * 1.5); dy = 1.0; dz = 0.32;
+      hairPower = 0.56; bustPower = 0.05; stiffMul = 0.42;
+    } else {
+      const leanX = this.anchor === "bl" ? 0.14 : this.anchor === "br" ? -0.14 : 0;
+      dx = leanX + 0.04 * Math.sin(t * 1.5); dy = -1.0 + imp; dz = 0.04;
+      hairPower = 0.09; bustPower = 0.02; stiffMul = 1.0;
+    }
+
+    const len = Math.hypot(dx, dy, dz) || 1;
+    const ndx = dx / len, ndy = dy / len, ndz = dz / len;
+
+    for (const j of joints) {
+      if (!j.settings) continue;
+      const bName = (j.bone?.name || j.settings.comment || "").toLowerCase();
+      const isBust = bName.includes("bust") || bName.includes("breast");
+      const baseStiff = j._agBaseStiff ?? j.settings.stiffness ?? 1.0;
+      const baseGrav = j._agBaseGrav ?? 0.0;
+      j.settings.gravityDir.set(ndx, ndy, ndz);
+      j.settings.gravityPower = isBust ? bustPower : (this.anchor === "bottom" || this.anchor === "bl" || this.anchor === "br" ? Math.max(baseGrav, hairPower) : hairPower);
+      j.settings.stiffness = baseStiff * stiffMul;
+    }
+  }
+
   _applyPose(dt) {
     const t = this.totalTime;
     const ct = this.clipTime;
     const vrm = this.currentVrm;
     if (!vrm) return;
 
+    this._updateSpringBoneGravity(vrm, t, ct);
+
     // 1. Physical slide-in Y offset inside 3D viewport (ZERO opacity fade!)
+    // Sideways/top edge peeks are rotated flush by #char-slot & slid by CSS.
     let sceneY = 0;
     let sceneX = 0;
     let sceneRotY = 0;
@@ -270,25 +337,30 @@ export class VRM3DController {
       } else {
         sceneY = 0;
       }
-    } else if (this.motion === "edge_peek_left" && !this.poseOverride) {
-      sceneX = lerp(-0.48, -0.05, easeOutCubic(clamp(ct / 0.65, 0, 1)));
-      sceneRotY = 0.22;
-    } else if (this.motion === "edge_peek_right" && !this.poseOverride) {
-      sceneX = lerp(0.48, 0.05, easeOutCubic(clamp(ct / 0.65, 0, 1)));
-      sceneRotY = -0.22;
     }
     vrm.scene.position.set(sceneX, sceneY, 0);
     // VRMUtils.rotateVRM0(vrm) rotates the model 180° onto -Z in three-vrm 3.x;
     // keep Math.PI offset so the character's FACE always faces our +Z camera!
     vrm.scene.rotation.set(0, Math.PI + sceneRotY, 0);
 
-    // 2. Subtle breathing & head gaze tracking
+    // 2. Subtle breathing, anchor tilt & head gaze tracking
     const breath = Math.sin(t * 2.1);
     const sway = Math.sin(t * 1.15);
-    this._setRot("spine", 0.03 + 0.015 * breath, 0.04 * sway, 0.025 * sway);
+    let anchorLeanZ = 0;
+    let headCraneZ = 0;
+    if (this.anchor === "bl") {
+      anchorLeanZ = -0.08;
+    } else if (this.anchor === "br") {
+      anchorLeanZ = 0.08;
+    } else if (this.anchor === "left") {
+      headCraneZ = -0.10;
+    } else if (this.anchor === "right") {
+      headCraneZ = 0.10;
+    }
+    this._setRot("spine", 0.03 + 0.015 * breath, 0.04 * sway, anchorLeanZ + 0.025 * sway);
     this._setRot("chest", 0.02 * breath, -0.03 * sway, 0.02 * Math.sin(t * 1.15 - 0.4));
-    this._setRot("neck", 0.03, clamp(this.ptrX * 0.18, -0.22, 0.22), 0.03 * sway);
-    this._setRot("head", 0.02 + clamp(-this.ptrY * 0.10, -0.14, 0.14), clamp(this.ptrX * 0.24, -0.28, 0.28), 0.07 * Math.sin(t * 1.2 - 0.5));
+    this._setRot("neck", 0.03, clamp(this.ptrX * 0.18, -0.22, 0.22), headCraneZ * 0.5 + 0.03 * sway);
+    this._setRot("head", 0.02 + clamp(-this.ptrY * 0.10, -0.14, 0.14), clamp(this.ptrX * 0.24, -0.28, 0.28), headCraneZ * 0.5 + 0.07 * Math.sin(t * 1.2 - 0.5));
 
     // 3. Choose active Desktop Mate pose
     // Default sequence for taskbar_climb: grip taskbar rim (0..0.95s) -> lift right arm & point/wave!

@@ -62,7 +62,7 @@ def send(payload: dict) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Trigger Antigravity-chan desktop mascot")
-    p.add_argument("--model", default=None, help="Model ID (anime-rig2d, pixel-rig2d, anime-2d, chibi-3d, cyber-3d, pixel-retro, gekkiga-manga)")
+    p.add_argument("--model", default=None, help="Model ID (rice-live2d, mao-live2d, hiyori-live2d, vita-vrm, shino-vrm, pixel-live2d, gekkiga-live2d)")
     p.add_argument("--motion", default=None, help="Motion key (taskbar_climb, taskbar_pop, edge_peek_left, edge_peek_right, corner_bottom_right, corner_bottom_left, edge_hang_top, corner_dramatic_slam)")
     p.add_argument("--mood", default="happy", choices=["happy", "explain", "panic"])
     p.add_argument("--title", default=None, help="Custom greeting line")
@@ -77,11 +77,11 @@ def main() -> None:
 
     if args.showcase:
         demos = [
-            ("vita-vrm", "taskbar_climb", "explain", "다 끝났어요! 확인해 보세요."),
-            ("shino-vrm", "edge_peek_right", "happy", "작업 완료됐어요! ✨"),
-            ("pixel-vrm", "edge_peek_left", "explain", "▶ 클리어! ★"),
-            ("gekkiga-vrm", "corner_bottom_right", "happy", "두둥!! 완료됐다."),
-            ("anime-2d", "taskbar_climb", "happy", "짜잔, 끝났어요! ✨"),
+            ("rice-live2d", "taskbar_climb", "explain", "다 끝났어요! 확인해 보세요."),
+            ("mao-live2d", "edge_peek_right", "happy", "짜잔, 완료했어요! ✨"),
+            ("hiyori-live2d", "corner_bottom_left", "happy", "수고하셨어요! 끝났어요 ✨"),
+            ("vita-vrm", "taskbar_climb", "explain", "3D VRM 모드도 OK!"),
+            ("pixel-live2d", "edge_peek_left", "explain", "▶ 클리어! ★"),
         ]
         for mid, mot, mood, text in demos:
             send({"model_id": mid, "motion": mot, "mood": mood, "summary": text, "duration_ms": 5500})

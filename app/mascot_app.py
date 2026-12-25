@@ -41,7 +41,7 @@ APP_ERROR_LOG = ROOT_DIR / "hooks" / "app_error.log"
 HOST = "127.0.0.1"
 PORT = 47821
 
-WINDOW_W = 620
+WINDOW_W = 640
 WINDOW_H = 380
 
 MOTIONS: list[tuple[str, str]] = [
@@ -70,8 +70,17 @@ def load_models() -> list[dict[str, Any]]:
             data = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
             for m in data.get("models", []):
                 # Verify asset exists
-                if m.get("kind") == "3d":
+                kind = m.get("kind")
+                if kind == "3d":
                     rel = m.get("glb", "").lstrip("/")
+                    if not (ROOT_DIR / rel).exists():
+                        continue
+                elif kind == "vrm":
+                    rel = m.get("vrm", "").lstrip("/")
+                    if not (ROOT_DIR / rel).exists():
+                        continue
+                elif kind == "live2d":
+                    rel = m.get("model3", "").lstrip("/")
                     if not (ROOT_DIR / rel).exists():
                         continue
                 models.append(m)
@@ -83,6 +92,25 @@ def load_models() -> list[dict[str, Any]]:
     if MODELS_DIR.exists():
         for sub in sorted(MODELS_DIR.iterdir()):
             if not sub.is_dir() or sub.name in known_ids:
+                continue
+            m3s = sorted(sub.glob("*.model3.json"))
+            if m3s:
+                m3 = m3s[0]
+                models.append(
+                    {
+                        "id": sub.name,
+                        "name": f"커스텀 Live2D ({sub.name})",
+                        "kind": "live2d",
+                        "style": "anime",
+                        "theme": "anime",
+                        "model3": f"/models/{sub.name}/{m3.name}",
+                        "greetings": {
+                            "happy": ["다 끝났어요! ✨"],
+                            "explain": ["작업 완료했어요!"],
+                            "panic": ["에러가 났어요! 💦"],
+                        },
+                    }
+                )
                 continue
             glbs = list(sub.glob("*.vrm")) + list(sub.glob("*.glb")) + list(sub.glob("*.gltf"))
             if glbs:
@@ -178,6 +206,7 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
             ".glb": "model/gltf-binary",
             ".vrm": "model/gltf-binary",
             ".gltf": "model/gltf+json",
+            ".moc3": "application/octet-stream",
             ".json": "application/json; charset=utf-8",
         }.get(ext, "application/octet-stream")
         data = path.read_bytes()
@@ -198,7 +227,7 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         if req_path == "/" or req_path == "/index.html":
             self._serve_file(WEB_DIR / "index.html")
             return
-        if req_path in ("/artmesh2d.js", "/cutout2d.js", "/vrm3d.js"):
+        if req_path in ("/live2d_ctrl.js", "/vrm3d.js"):
             self._serve_file(WEB_DIR / req_path.lstrip("/"))
             return
         if req_path.startswith("/vendor/"):
@@ -361,8 +390,9 @@ class MascotOverlayWindow(QMainWindow):
         if m and m != "random" and m in MOTION_LABELS:
             return m
         # Weighted edge/corner/taskbar choreography — never random mid-screen!
-        if model.get("kind") == "gekkiga" and random.random() < 0.40:
-            return "corner_dramatic_slam"
+        if model.get("style") == "gekkiga" or model.get("kind") == "gekkiga":
+            if random.random() < 0.40:
+                return "corner_dramatic_slam"
         weighted_pool = [
             ("taskbar_climb", 22),
             ("taskbar_pop", 14),

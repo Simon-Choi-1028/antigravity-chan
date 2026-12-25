@@ -1,6 +1,63 @@
 {
   "models": [
     {
+      "id": "rice-live2d",
+      "name": "Rice (Live2D Cubism 4)",
+      "kind": "live2d",
+      "style": "anime",
+      "theme": "anime",
+      "model3": "/models/rice-live2d/Rice.model3.json",
+      "framing": {
+        "scaleMul": 1.68,
+        "focusY": 0.25,
+        "posX": -102,
+        "posY": 36
+      },
+      "greetings": {
+        "happy": ["다 끝났어요! ✨", "작업 완료됐어요!"],
+        "explain": ["요청하신 작업 끝났어요."],
+        "panic": ["어? 에러가 났어요! 💦"]
+      }
+    },
+    {
+      "id": "mao-live2d",
+      "name": "Mao (Live2D Cubism 4)",
+      "kind": "live2d",
+      "style": "anime",
+      "theme": "anime",
+      "model3": "/models/mao-live2d/Mao.model3.json",
+      "framing": {
+        "scaleMul": 1.48,
+        "focusY": 0.27,
+        "posX": 0,
+        "posY": 24
+      },
+      "greetings": {
+        "happy": ["짜잔, 완료했어요! ✨", "확인해 보세요!"],
+        "explain": ["작업 정리 끝났어요."],
+        "panic": ["잠깐, 오류예요! 💦"]
+      }
+    },
+    {
+      "id": "hiyori-live2d",
+      "name": "Hiyori (Live2D Cubism 4)",
+      "kind": "live2d",
+      "style": "anime",
+      "theme": "anime",
+      "model3": "/models/hiyori-live2d/Hiyori.model3.json",
+      "framing": {
+        "scaleMul": 1.95,
+        "focusY": 0.22,
+        "posX": 0,
+        "posY": 24
+      },
+      "greetings": {
+        "happy": ["수고하셨어요! 끝났어요 ✨"],
+        "explain": ["완료했어요!"],
+        "panic": ["앗, 에러 발생이에요! 💦"]
+      }
+    },
+    {
       "id": "vita-vrm",
       "name": "Vita (3D VRM 풀리깅 · CC0)",
       "kind": "vrm",
@@ -27,12 +84,18 @@
       }
     },
     {
-      "id": "pixel-vrm",
-      "name": "도트 3D VRM (16-bit 픽셀)",
-      "kind": "vrm",
+      "id": "pixel-live2d",
+      "name": "도트 Live2D (16-bit 픽셀)",
+      "kind": "live2d",
       "style": "pixel",
       "theme": "pixel",
-      "vrm": "/models/vita-vrm/model.vrm",
+      "model3": "/models/rice-live2d/Rice.model3.json",
+      "framing": {
+        "scaleMul": 1.68,
+        "focusY": 0.25,
+        "posX": -102,
+        "posY": 36
+      },
       "greetings": {
         "happy": ["▶ 클리어! ★"],
         "explain": ["▶ 작업 완료!"],
@@ -40,67 +103,22 @@
       }
     },
     {
-      "id": "gekkiga-vrm",
-      "name": "극화체 3D VRM (만화 잉크)",
-      "kind": "vrm",
+      "id": "gekkiga-live2d",
+      "name": "극화체 Live2D (만화 잉크)",
+      "kind": "live2d",
       "style": "gekkiga",
       "theme": "gekkiga",
-      "vrm": "/models/shino-vrm/model.vrm",
+      "model3": "/models/mao-live2d/Mao.model3.json",
+      "framing": {
+        "scaleMul": 1.48,
+        "focusY": 0.27,
+        "posX": 0,
+        "posY": 24
+      },
       "greetings": {
         "happy": ["…끝났다."],
         "explain": ["완수했다."],
         "panic": ["나니?! 에러다!"]
-      }
-    },
-    {
-      "id": "anime-2d",
-      "name": "안티그래비티-쨩 (2D 일러스트)",
-      "kind": "2d",
-      "style": "anime",
-      "theme": "anime",
-      "sprites": {
-        "happy": "/models/anime-2d/happy.png",
-        "explain": "/models/anime-2d/explain.png",
-        "panic": "/models/anime-2d/panic.png"
-      },
-      "greetings": {
-        "happy": ["짜잔, 끝났어요! ✨"],
-        "explain": ["완료했어요!"],
-        "panic": ["앗, 에러예요! 💦"]
-      }
-    },
-    {
-      "id": "pixel-retro",
-      "name": "도트 쨩 (2D 픽셀)",
-      "kind": "pixel",
-      "style": "pixel",
-      "theme": "pixel",
-      "sprites": {
-        "happy": "/models/pixel-retro/happy.png",
-        "explain": "/models/pixel-retro/explain.png",
-        "panic": "/models/pixel-retro/explain.png"
-      },
-      "greetings": {
-        "happy": ["▶ 퀘스트 완료! ★"],
-        "explain": ["▶ 작업 끝!"],
-        "panic": ["▶ 버그 출현!"]
-      }
-    },
-    {
-      "id": "gekkiga-manga",
-      "name": "극화체 쨩 (배틀만화 2D)",
-      "kind": "gekkiga",
-      "style": "gekkiga",
-      "theme": "gekkiga",
-      "sprites": {
-        "happy": "/models/gekkiga-manga/happy.png",
-        "explain": "/models/gekkiga-manga/happy.png",
-        "panic": "/models/gekkiga-manga/panic.png"
-      },
-      "greetings": {
-        "happy": ["두둥!! 완료됐다."],
-        "explain": ["끝냈다. 확인하라."],
-        "panic": ["나니?! 오류라고?!"]
       }
     }
   ]

@@ -5,25 +5,27 @@ Desktop Mate 스타일의 투명 오버레이 데스크톱 마스코트입니다
 
 ---
 
-## 기본 내장 모델 & 스타일 (7종)
+## 기본 내장 모델 & 스타일 (7종 · 정식 리깅 전용)
 
 | ID | 이름 | 스타일 | 엔진 |
 | :--- | :--- | :--- | :--- |
-| `vita-vrm` | Vita (CC0 VRoid VRM) | 3D 애니 셀셰이딩 | `@pixiv/three-vrm` 풀리깅 + 손가락 + SpringBone 헤어 물리 + 블링크/립싱크 |
-| `shino-vrm` | Shino (CC0 VRoid VRM) | 3D 애니 셀셰이딩 | `@pixiv/three-vrm` 풀리깅 + 손가락 + SpringBone 헤어 물리 + 블링크/립싱크 |
-| `pixel-vrm` | 도트 3D VRM | 16-bit 픽셀 3D | 저해상도 렌더링(`104×110`) + `image-rendering: pixelated` |
-| `gekkiga-vrm` | 극화체 3D VRM | 만화 잉크 3D | 고대비 만화 잉크 셰이딩 필터 |
-| `anime-2d` | 안티그래비티-쨩 | 2D 일러스트 | Live2D식 `10×14` ArtMesh 메쉬 변형 + 스프링 물리 (`happy`, `explain`, `panic`) |
-| `pixel-retro` | 도트 쨩 | 16-bit 픽셀 2D | ArtMesh2D 도트 변형 + 픽셀 말풍선 |
-| `gekkiga-manga` | 극화체 쨩 | 배틀만화 2D | 극화체 일러스트 + 만화 말풍선 |
+| `rice-live2d` | Rice | 2D 애니 Live2D | Live2D Cubism 4 (`.moc3` + `physics3.json` + 모션 4종 + 블링크/시선 추적) |
+| `mao-live2d` | Mao | 2D 애니 Live2D | Live2D Cubism 4 (`.moc3` + `physics3.json` + 표정 8종 + 모션 8종 + 립싱크) |
+| `hiyori-live2d` | Hiyori | 2D 애니 Live2D | Live2D Cubism 4 (`.moc3` + `physics3.json` + 모션 10종 + 립싱크) |
+| `vita-vrm` | Vita (CC0) | 3D 애니 셀셰이딩 | `@pixiv/three-vrm` 풀리깅 + 손가락 + SpringBone 헤어 물리 + 블링크/립싱크 |
+| `shino-vrm` | Shino (CC0) | 3D 애니 셀셰이딩 | `@pixiv/three-vrm` 풀리깅 + 손가락 + SpringBone 헤어 물리 + 블링크/립싱크 |
+| `pixel-live2d` | 도트 Live2D | 16-bit 픽셀 2D | 저해상도 WebGL 렌더링(`0.30x`) + `image-rendering: pixelated` |
+| `gekkiga-live2d` | 극화체 Live2D | 만화 잉크 2D | 고대비 만화 잉크 셰이딩 필터 + 만화 말풍선 |
 
-> **라이선스**: 기본 포함된 `Vita.vrm`, `Sendagaya_Shino.vrm`은 [madjin/vrm-samples](https://github.com/madjin/vrm-samples) 의 **CC0 (Public Domain)** VRoid 샘플 모델입니다.
+> **라이선스**:
+> - Live2D 샘플 모델 `Rice`, `Mao`, `Hiyori`는 [Live2D/CubismWebSamples](https://github.com/Live2D/CubismWebSamples) 의 **Live2D Free Material License** 하에 제공됩니다 (상업적 이용 시 Live2D 공식 약관 확인 필요).
+> - 3D VRoid 모델 `Vita.vrm`, `Sendagaya_Shino.vrm`은 [madjin/vrm-samples](https://github.com/madjin/vrm-samples) 의 **CC0 (Public Domain)** 샘플 모델입니다.
 
 ---
 
 ## 조작법
 
-- **캐릭터 클릭**: VRM 포즈 순환 (`point` → `wave` → `grip` → `cheer`) / 2D 리액션
+- **캐릭터 클릭**: Live2D 모션·표정 순환 / VRM 포즈 순환 (`point` → `wave` → `grip` → `cheer`)
 - **캐릭터 우클릭**: 다음 스타일로 즉시 전환
 - **말풍선 드래그**: 위치 이동 / **말풍선 호버**: 닫기(`×`) 표시 & 자동 퇴장 일시정지
 
@@ -51,7 +53,7 @@ wscript start_antigravity_chan.vbs
 .venv\Scripts\python tools\trigger_test.py --showcase
 ```
 
-### 커스텀 VRM / GLB 모델 추가
+### 커스텀 Live2D / VRM / GLB 모델 추가
 
-`models/<원하는이름>/model.vrm` (또는 `model.glb`) 을 넣고 트레이 메뉴에서 **`🔄 커스텀 모델 다시 스캔`** 을 누르면 자동 등록됩니다.  
-Tripo Studio 웹 / Meshy / VRoid Studio / BOOTH에서 받은 모델을 바로 넣을 수 있습니다.
+`models/<원하는이름>/<모델>.model3.json` (Live2D Cubism 4 폴더 전체) 또는 `model.vrm` / `model.glb` 를 넣고 트레이 메뉴에서 **`🔄 커스텀 모델 다시 스캔`** 을 누르면 자동 등록됩니다.  
+BOOTH, Live2D 공식 샘플, VRoid Studio, Tripo Studio 웹, Meshy에서 받은 리깅 모델을 바로 넣을 수 있습니다.

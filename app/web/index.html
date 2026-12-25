@@ -13,6 +13,9 @@
   }
 }
 </script>
+<script src="/vendor/live2dcubismcore.min.js"></script>
+<script src="/vendor/pixi.min.js"></script>
+<script src="/vendor/cubism4.min.js"></script>
 <style>
   * {
     box-sizing: border-box;
@@ -30,7 +33,7 @@
     font-family: "Malgun Gothic", "Pretendard", "Segoe UI", sans-serif;
   }
 
-  /* Flush edge/corner/taskbar stage — 0px padding on anchored edge! */
+  /* Flush edge/corner/taskbar stage — 0px padding on the anchored straight edge! */
   #stage {
     position: relative;
     width: 100%;
@@ -39,12 +42,12 @@
     overflow: hidden;
     pointer-events: none;
   }
-  #stage.anchor-bottom { padding: 8px 6px 0 6px; align-items: flex-end; justify-content: center; }
-  #stage.anchor-bl     { padding: 8px 6px 0 0;   align-items: flex-end; justify-content: flex-start; }
-  #stage.anchor-br     { padding: 8px 0   0 6px; align-items: flex-end; justify-content: flex-end; }
-  #stage.anchor-left   { padding: 6px 6px 6px 0; align-items: flex-end; justify-content: flex-start; }
-  #stage.anchor-right  { padding: 6px 0   6px 6px; align-items: flex-end; justify-content: flex-end; }
-  #stage.anchor-top    { padding: 0   6px 8px 6px; align-items: flex-start; justify-content: center; }
+  #stage.anchor-bottom { padding: 12px 10px 0 10px; align-items: flex-end;   justify-content: center; }
+  #stage.anchor-bl     { padding: 12px 10px 0 4px;  align-items: flex-end;   justify-content: flex-start; }
+  #stage.anchor-br     { padding: 12px 4px  0 10px; align-items: flex-end;   justify-content: flex-end; }
+  #stage.anchor-left   { padding: 10px 10px 10px 0; align-items: center;     justify-content: flex-start; }
+  #stage.anchor-right  { padding: 10px 0    10px 10px; align-items: center;  justify-content: flex-end; }
+  #stage.anchor-top    { padding: 0    10px 12px 10px; align-items: flex-start; justify-content: center; }
 
   /* Physical Pop-Up bundle: opacity ALWAYS 1 so she slides straight out from the bezel! */
   #mascot-bundle {
@@ -59,108 +62,95 @@
   #stage.anchor-top #mascot-bundle {
     align-items: flex-start;
   }
-  #mascot-bundle.bubble-left { flex-direction: row-reverse; }
+  #stage.anchor-left #mascot-bundle,
+  #stage.anchor-right #mascot-bundle {
+    align-items: center;
+  }
+  #mascot-bundle.bubble-left  { flex-direction: row-reverse; }
   #mascot-bundle.bubble-right { flex-direction: row; }
-  #mascot-bundle.upside-down #char-slot { transform: rotate(180deg); }
 
-  /* Physical slide-in from BEHIND the bezel (no fading in mid-air!) */
+  /* Monotonic zero-overshoot bezel slide-in/out so straight cut-line NEVER detaches! */
   @keyframes slide-in-bottom {
     0%   { transform: translateY(105%); }
-    70%  { transform: translateY(-6px); }
     100% { transform: translateY(0); }
   }
   @keyframes slide-in-left {
     0%   { transform: translateX(-105%); }
-    72%  { transform: translateX(8px); }
-    100% { transform: translateX(-10px); }
+    100% { transform: translateX(0); }
   }
   @keyframes slide-in-right {
     0%   { transform: translateX(105%); }
-    72%  { transform: translateX(-8px); }
-    100% { transform: translateX(10px); }
+    100% { transform: translateX(0); }
   }
   @keyframes slide-in-top {
     0%   { transform: translateY(-105%); }
-    72%  { transform: translateY(6px); }
     100% { transform: translateY(0); }
-  }
-  @keyframes slide-in-bl {
-    0%   { transform: translate(-80%, 95%); }
-    74%  { transform: translate(6px, -4px); }
-    100% { transform: translate(-8px, 0); }
-  }
-  @keyframes slide-in-br {
-    0%   { transform: translate(80%, 95%); }
-    74%  { transform: translate(-6px, -4px); }
-    100% { transform: translate(8px, 0); }
   }
 
   @keyframes slide-out-bottom {
     0%   { transform: translateY(0); }
-    100% { transform: translateY(108%); }
+    100% { transform: translateY(106%); }
   }
   @keyframes slide-out-left {
-    0%   { transform: translateX(-10px); }
-    100% { transform: translateX(-108%); }
+    0%   { transform: translateX(0); }
+    100% { transform: translateX(-106%); }
   }
   @keyframes slide-out-right {
-    0%   { transform: translateX(10px); }
-    100% { transform: translateX(108%); }
+    0%   { transform: translateX(0); }
+    100% { transform: translateX(106%); }
   }
   @keyframes slide-out-top {
     0%   { transform: translateY(0); }
-    100% { transform: translateY(-108%); }
-  }
-  @keyframes slide-out-bl {
-    0%   { transform: translate(-8px, 0); }
-    100% { transform: translate(-88%, 102%); }
-  }
-  @keyframes slide-out-br {
-    0%   { transform: translate(8px, 0); }
-    100% { transform: translate(88%, 102%); }
+    100% { transform: translateY(-106%); }
   }
 
-  .slide-in-bottom { animation: slide-in-bottom 0.62s cubic-bezier(0.22, 1.15, 0.36, 1) forwards; }
-  .slide-in-left   { animation: slide-in-left   0.58s cubic-bezier(0.22, 1.15, 0.36, 1) forwards; }
-  .slide-in-right  { animation: slide-in-right  0.58s cubic-bezier(0.22, 1.15, 0.36, 1) forwards; }
-  .slide-in-top    { animation: slide-in-top    0.62s cubic-bezier(0.22, 1.15, 0.36, 1) forwards; }
-  .slide-in-bl     { animation: slide-in-bl     0.60s cubic-bezier(0.22, 1.15, 0.36, 1) forwards; }
-  .slide-in-br     { animation: slide-in-br     0.60s cubic-bezier(0.22, 1.15, 0.36, 1) forwards; }
+  .slide-in-bottom,
+  .slide-in-bl,
+  .slide-in-br    { animation: slide-in-bottom 0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  .slide-in-left  { animation: slide-in-left   0.54s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  .slide-in-right { animation: slide-in-right  0.54s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  .slide-in-top   { animation: slide-in-top    0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 
-  .slide-out-bottom { animation: slide-out-bottom 0.42s ease-in forwards !important; }
-  .slide-out-left   { animation: slide-out-left   0.40s ease-in forwards !important; }
-  .slide-out-right  { animation: slide-out-right  0.40s ease-in forwards !important; }
-  .slide-out-top    { animation: slide-out-top    0.42s ease-in forwards !important; }
-  .slide-out-bl     { animation: slide-out-bl     0.42s ease-in forwards !important; }
-  .slide-out-br     { animation: slide-out-br     0.42s ease-in forwards !important; }
+  .slide-out-bottom,
+  .slide-out-bl,
+  .slide-out-br    { animation: slide-out-bottom 0.38s ease-in forwards !important; }
+  .slide-out-left  { animation: slide-out-left   0.38s ease-in forwards !important; }
+  .slide-out-right { animation: slide-out-right  0.38s ease-in forwards !important; }
+  .slide-out-top   { animation: slide-out-top    0.38s ease-in forwards !important; }
 
-  /* Character Viewport — big bust-up framing matching Desktop Mate! */
+  /* Square 360x360 Character Viewport — rotating around 50% 50% maps the bottom cut-line
+     dead-flush onto bottom/left/right/top bezel edges with zero layout box drift! */
   #char-slot {
     position: relative;
-    width: 340px;
+    width: 360px;
     height: 360px;
     flex-shrink: 0;
     cursor: pointer;
     overflow: hidden;
+    transform-origin: 50% 50%;
   }
+  #char-slot.orient-bottom { transform: rotate(0deg); }
+  #char-slot.orient-left   { transform: rotate(90deg); }
+  #char-slot.orient-right  { transform: rotate(-90deg); }
+  #char-slot.orient-top    { transform: rotate(180deg); }
 
-  #vrm-canvas, #cutout-canvas, #artmesh-canvas {
+  #vrm-canvas, #live2d-canvas {
     position: absolute;
     left: 0;
     bottom: 0;
-    width: 340px;
+    width: 360px;
     height: 360px;
     display: none;
     background: transparent;
   }
 
-  #vrm-canvas.pixelated, #cutout-canvas.pixelated, #artmesh-canvas.pixelated {
+  #vrm-canvas.pixelated, #live2d-canvas.pixelated {
     image-rendering: pixelated;
     image-rendering: crisp-edges;
     filter: contrast(1.08) saturate(1.12);
   }
 
-  #vrm-canvas.gekkiga, #artmesh-canvas.gekkiga {
+  #vrm-canvas.gekkiga, #live2d-canvas.gekkiga {
     filter: contrast(1.62) saturate(0.22) drop-shadow(3px 0 0 #0b0d17) drop-shadow(-3px 0 0 #0b0d17);
   }
 
@@ -173,6 +163,7 @@
     min-width: 118px;
     padding: 12px 16px;
     margin-bottom: 196px;
+    margin-top: 0;
     background: #ffffff;
     color: #1f2433;
     border-radius: 18px;
@@ -184,12 +175,19 @@
   }
   #stage.anchor-top #bubble {
     margin-bottom: 0;
-    margin-top: 150px;
+    margin-top: 170px;
+    transform-origin: top center;
+  }
+  #stage.anchor-left #bubble,
+  #stage.anchor-right #bubble {
+    margin-bottom: 0;
+    margin-top: 0;
+    transform-origin: center center;
   }
   #bubble:active { cursor: grabbing; }
 
   #bubble.pop-in {
-    animation: bubble-pop 0.30s cubic-bezier(0.22, 1.35, 0.36, 1) 0.46s forwards;
+    animation: bubble-pop 0.30s cubic-bezier(0.22, 1.35, 0.36, 1) 0.42s forwards;
   }
   @keyframes bubble-pop {
     0%   { opacity: 0; transform: scale(0.72) translateY(8px); }
@@ -206,6 +204,12 @@
     background: inherit;
     border: inherit;
     transform: rotate(45deg);
+  }
+  #stage.anchor-left #bubble::after,
+  #stage.anchor-right #bubble::after {
+    bottom: auto;
+    top: 50%;
+    margin-top: -6px;
   }
   #mascot-bundle.bubble-left #bubble::after {
     right: -7px;
@@ -273,10 +277,9 @@
 <body>
 <div id="stage" class="anchor-bottom">
   <div id="mascot-bundle" class="bubble-left">
-    <div id="char-slot" title="클릭: 포즈 변경 · 우클릭: 스타일 전환">
-      <canvas id="vrm-canvas" width="340" height="360"></canvas>
-      <canvas id="cutout-canvas" width="340" height="360"></canvas>
-      <canvas id="artmesh-canvas" width="340" height="360"></canvas>
+    <div id="char-slot" class="orient-bottom" title="클릭: 모션/포즈 변경 · 우클릭: 스타일 전환">
+      <canvas id="vrm-canvas" width="360" height="360"></canvas>
+      <canvas id="live2d-canvas" width="360" height="360"></canvas>
     </div>
 
     <div id="bubble" class="theme-anime">
@@ -288,8 +291,7 @@
 
 <script type="module">
 import { VRM3DController } from "/vrm3d.js";
-import { Cutout2DController } from "/cutout2d.js";
-import { ArtMesh2DController } from "/artmesh2d.js";
+import { Live2DController } from "/live2d_ctrl.js";
 
 const stage = document.getElementById("stage");
 const bundle = document.getElementById("mascot-bundle");
@@ -297,15 +299,12 @@ const charSlot = document.getElementById("char-slot");
 const bubble = document.getElementById("bubble");
 const summaryText = document.getElementById("summary-text");
 const vrmCanvas = document.getElementById("vrm-canvas");
-const cutoutCanvas = document.getElementById("cutout-canvas");
-const artmeshCanvas = document.getElementById("artmesh-canvas");
+const live2dCanvas = document.getElementById("live2d-canvas");
 
 const vrmCtrl = new VRM3DController();
-const cutoutCtrl = new Cutout2DController();
-const artMeshCtrl = new ArtMesh2DController();
+const live2dCtrl = new Live2DController();
 vrmCtrl.attach(vrmCanvas);
-cutoutCtrl.attach(cutoutCanvas);
-artMeshCtrl.attach(artmeshCanvas);
+live2dCtrl.attach(live2dCanvas);
 
 let currentPayload = null;
 let currentAnchor = "bottom";
@@ -330,8 +329,14 @@ bundle.addEventListener("mouseleave", () => {
 
 function setTalkingAll(v) {
   vrmCtrl.setTalking(v);
-  cutoutCtrl.setTalking(v);
-  artMeshCtrl.setTalking(v);
+  live2dCtrl.setTalking(v);
+}
+
+function orientClassForAnchor(anchor) {
+  if (anchor === "left") return "orient-left";
+  if (anchor === "right") return "orient-right";
+  if (anchor === "top") return "orient-top";
+  return "orient-bottom";
 }
 
 function typeText(fullText) {
@@ -365,13 +370,12 @@ function triggerExit() {
   isExiting = true;
   if (dismissTimer) clearTimeout(dismissTimer);
   setTalkingAll(false);
-  bundle.className = `${currentPayload?.bubble_side === "right" ? "bubble-right" : "bubble-left"}${currentAnchor === "top" ? " upside-down" : ""} slide-out-${currentAnchor}`;
+  bundle.className = `${currentPayload?.bubble_side === "right" ? "bubble-right" : "bubble-left"} slide-out-${currentAnchor}`;
   setTimeout(() => {
     vrmCtrl.stop();
-    cutoutCtrl.stop();
-    artMeshCtrl.stop();
+    live2dCtrl.stop();
     fetch("/api/dismissed", { method: "POST" }).catch(() => {});
-  }, 440);
+  }, 400);
 }
 
 window.showMascot = async function(payload) {
@@ -386,15 +390,14 @@ window.showMascot = async function(payload) {
 
   stage.className = `anchor-${anchor}`;
   bubble.className = `theme-${model.theme || model.style || "anime"}`;
-  bundle.className = `${side === "right" ? "bubble-right" : "bubble-left"}${anchor === "top" ? " upside-down" : ""}`;
+  bundle.className = side === "right" ? "bubble-right" : "bubble-left";
+  charSlot.className = orientClassForAnchor(anchor);
 
   // Hide all renderers first
   vrmCanvas.style.display = "none";
-  cutoutCanvas.style.display = "none";
-  artmeshCanvas.style.display = "none";
+  live2dCanvas.style.display = "none";
   vrmCtrl.stop();
-  cutoutCtrl.stop();
-  artMeshCtrl.stop();
+  live2dCtrl.stop();
 
   const text = (payload.summary || payload.greeting || "완료했어요! ✨").trim();
 
@@ -402,27 +405,22 @@ window.showMascot = async function(payload) {
   if (model.kind === "vrm") {
     vrmCanvas.style.display = "block";
     try {
-      await vrmCtrl.loadAndPlay(model, mood, motion, side);
+      await vrmCtrl.loadAndPlay(model, mood, motion, side, anchor);
     } catch (err) {
       console.error("VRM load error:", err);
       vrmCanvas.style.display = "none";
-      cutoutCanvas.style.display = "block";
-      await cutoutCtrl.setModel({ kind: "2d", partsDir: "/models/anime-2d/parts" }, mood, motion, side);
     }
-  } else if (model.kind === "cutout2d" || (model.partsDir && !model.forceMesh)) {
-    // Use smooth ArtMesh2D on single clean Nano Banana sprite unless explicitly opted into cutout slices
-    artmeshCanvas.style.display = "block";
-    artmeshCanvas.classList.toggle("pixelated", model.style === "pixel" || model.kind === "pixel");
-    artmeshCanvas.classList.toggle("gekkiga", model.style === "gekkiga" || model.kind === "gekkiga");
-    await artMeshCtrl.setModel(model, mood, motion, side);
-  } else {
-    artmeshCanvas.style.display = "block";
-    artmeshCanvas.classList.toggle("pixelated", model.kind === "pixel");
-    artmeshCanvas.classList.toggle("gekkiga", model.kind === "gekkiga");
-    await artMeshCtrl.setModel(model, mood, motion, side);
+  } else if (model.kind === "live2d") {
+    live2dCanvas.style.display = "block";
+    try {
+      await live2dCtrl.loadAndPlay(model, mood, motion, side, anchor);
+    } catch (err) {
+      console.error("Live2D load error:", err);
+      live2dCanvas.style.display = "none";
+    }
   }
 
-  // Trigger physical bezel slide-in + slightly delayed minimal bubble pop
+  // Trigger monotonic zero-overshoot bezel slide-in + slightly delayed minimal bubble pop
   void bundle.offsetWidth;
   if (!(model.kind === "vrm" && motion === "taskbar_climb")) {
     bundle.classList.add(`slide-in-${anchor}`);
@@ -431,17 +429,16 @@ window.showMascot = async function(payload) {
   bubble.classList.add("pop-in");
 
   // Type concise 1-sentence speech synced to lip-sync!
-  setTimeout(() => typeText(text), 460);
+  setTimeout(() => typeText(text), 420);
   scheduleDismiss(payload.duration_ms ?? 11000);
 };
 
-// Click character -> cycle separated-limb pose!
+// Click character -> cycle rigged motion/expression!
 charSlot.addEventListener("click", () => {
   if (!currentPayload) return;
   const k = currentPayload.model.kind;
   if (k === "vrm") vrmCtrl.cyclePose();
-  else if (k === "cutout2d") cutoutCtrl.cyclePose();
-  else artMeshCtrl.cycleReaction();
+  else if (k === "live2d") live2dCtrl.cycleMotion();
 });
 
 // Right-click character -> switch style!
@@ -455,15 +452,24 @@ document.getElementById("btn-close").addEventListener("click", (e) => {
   triggerExit();
 });
 
-// Subtle gaze tracking
+// Gaze tracking inverse-rotated into character-local coordinates!
 window.addEventListener("mousemove", (e) => {
   const r = charSlot.getBoundingClientRect();
   if (r.width > 0) {
-    const nx = (e.clientX - (r.left + r.width / 2)) / 200;
-    const ny = (e.clientY - (r.top + r.height * 0.35)) / 200;
+    const dx = e.clientX - (r.left + r.width / 2);
+    const dy = e.clientY - (r.top + r.height / 2);
+    let lx = dx, ly = dy;
+    if (currentAnchor === "top") {
+      lx = -dx; ly = -dy;
+    } else if (currentAnchor === "left") {
+      lx = dy; ly = -dx;
+    } else if (currentAnchor === "right") {
+      lx = -dy; ly = dx;
+    }
+    const nx = lx / 180;
+    const ny = (ly + 35) / 180;
     vrmCtrl.setPointer(nx, ny);
-    cutoutCtrl.setPointer(nx, ny);
-    artMeshCtrl.setPointer(nx, ny);
+    live2dCtrl.setPointer(nx, ny);
   }
 });
 
