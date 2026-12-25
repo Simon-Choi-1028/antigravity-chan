@@ -324,48 +324,63 @@ def build_animations(arm_obj):
         pb["Leg.L"].rotation_euler = (0.08 * math.sin(ang), 0, 0)
         pb["Leg.R"].rotation_euler = (-0.08 * math.sin(ang), 0, 0)
 
-    # 2. WaveHello — big cheerful right-hand wave!
+    # 2. WaveHello — overlapping shoulder -> forearm -> head follow-through wave!
     def anim_wave(t):
         ang = t * 2 * math.pi
-        pb["Root"].location = (0, 0, 0.07 * abs(math.sin(ang * 2)))
-        pb["Spine"].rotation_euler = (0, 0, 0.08 * math.sin(ang))
-        pb["Head"].rotation_euler = (-0.06, 0.05 * math.sin(ang), 0.14 * math.sin(ang))
-        pb["Halo"].rotation_euler = (0, ang * 2, 0)
-        # Raise Left arm (viewer's right) high and wave!
-        pb["UpperArm.L"].rotation_euler = (0.2, 0, 1.45)
-        pb["Forearm.L"].rotation_euler = (0.1, 0, 0.45 * math.sin(ang * 4))
-        pb["UpperArm.R"].rotation_euler = (0, 0, -0.25 - 0.1 * math.sin(ang * 2))
-        pb["Wing.L"].rotation_euler = (0.30 * math.sin(ang * 4), 0, 0)
-        pb["Wing.R"].rotation_euler = (0.30 * math.sin(ang * 4), 0, 0)
+        pb["Root"].location = (0, 0, 0.06 * abs(math.sin(ang * 2)))
+        pb["Spine"].rotation_euler = (0.03 * math.sin(ang * 2), 0, 0.09 * math.sin(ang))
+        pb["Head"].rotation_euler = (-0.06, 0.06 * math.sin(ang - 0.35), 0.15 * math.sin(ang - 0.45))
+        pb["Halo"].rotation_euler = (0.08 * math.sin(ang - 0.6), ang * 2, 0)
+        # Raise Left arm (viewer's right) high and wave with elbow phase lag!
+        pb["UpperArm.L"].rotation_euler = (0.2, 0, 1.38 + 0.12 * math.sin(ang * 4))
+        pb["Forearm.L"].rotation_euler = (0.1, 0, 0.48 * math.sin(ang * 4 - 0.45))
+        pb["UpperArm.R"].rotation_euler = (0, 0, -0.25 - 0.10 * math.sin(ang * 2 - 0.3))
+        pb["Wing.L"].rotation_euler = (0.30 * math.sin(ang * 4 - 0.4), 0, 0)
+        pb["Wing.R"].rotation_euler = (0.30 * math.sin(ang * 4 - 0.4), 0, 0)
 
-    # 3. HappyJump — energetic celebratory jump!
+    # 3. HappyJump — anticipation crouch -> stretch launch -> overshoot -> squash settle!
     def anim_jump(t):
         ang = t * 2 * math.pi
-        jump = max(0.0, math.sin(ang * 2))
-        pb["Root"].location = (0, 0, 0.24 * jump)
-        pb["Spine"].rotation_euler = (-0.12 * jump, 0, 0)
-        pb["Head"].rotation_euler = (-0.10 * jump, 0, 0.10 * math.sin(ang * 2))
-        pb["Halo"].rotation_euler = (0, ang * 3, 0)
-        pb["UpperArm.L"].rotation_euler = (0, 0, 1.35 * jump + 0.25)
-        pb["UpperArm.R"].rotation_euler = (0, 0, -1.35 * jump - 0.25)
-        pb["Leg.L"].rotation_euler = (0.45 * jump, 0, 0.15 * jump)
-        pb["Leg.R"].rotation_euler = (-0.35 * jump, 0, -0.15 * jump)
-        pb["Wing.L"].rotation_euler = (0.45 * math.sin(ang * 4), 0, 0)
-        pb["Wing.R"].rotation_euler = (0.45 * math.sin(ang * 4), 0, 0)
+        if t < 0.22:
+            p = math.sin((t / 0.22) * math.pi * 0.5)
+            pb["Root"].location = (0, 0, -0.08 * p)
+            pb["Spine"].rotation_euler = (0.14 * p, 0, 0)
+            pb["UpperArm.L"].rotation_euler = (0.35 * p, 0, 0.25)
+            pb["UpperArm.R"].rotation_euler = (0.35 * p, 0, -0.25)
+        elif t < 0.72:
+            p = (t - 0.22) / 0.50
+            jump = math.sin(p * math.pi)
+            lag = math.sin(max(0.0, p - 0.10) * math.pi)
+            pb["Root"].location = (0, 0, 0.28 * jump)
+            pb["Spine"].rotation_euler = (-0.14 * jump, 0, 0)
+            pb["Head"].rotation_euler = (-0.12 * lag, 0, 0.10 * math.sin(ang))
+            pb["UpperArm.L"].rotation_euler = (0, 0, 1.42 * jump + 0.2)
+            pb["Forearm.L"].rotation_euler = (0, 0, 0.32 * lag)
+            pb["UpperArm.R"].rotation_euler = (0, 0, -1.42 * jump - 0.2)
+            pb["Forearm.R"].rotation_euler = (0, 0, -0.32 * lag)
+            pb["Leg.L"].rotation_euler = (0.45 * jump, 0, 0.15 * jump)
+            pb["Leg.R"].rotation_euler = (-0.35 * jump, 0, -0.15 * jump)
+        else:
+            p = math.sin(((t - 0.72) / 0.28) * math.pi)
+            pb["Root"].location = (0, 0, -0.05 * p)
+            pb["Spine"].rotation_euler = (0.10 * p, 0, 0)
+        pb["Halo"].rotation_euler = (0.12 * math.sin(ang - 0.5), ang * 3, 0)
+        pb["Wing.L"].rotation_euler = (0.45 * math.sin(ang * 4 - 0.4), 0, 0)
+        pb["Wing.R"].rotation_euler = (0.45 * math.sin(ang * 4 - 0.4), 0, 0)
 
-    # 4. ExplainPoint — leaning slightly forward & gesturing enthusiastically!
+    # 4. ExplainPoint — leaning forward with overlapping gesture lag!
     def anim_explain(t):
         ang = t * 2 * math.pi
         pb["Root"].location = (0, 0, 0.04 * math.sin(ang * 2))
         pb["Spine"].rotation_euler = (0.10, 0.08 * math.sin(ang), 0)
-        pb["Head"].rotation_euler = (-0.08 + 0.06 * math.sin(ang * 2), 0.06 * math.cos(ang), 0.05)
+        pb["Head"].rotation_euler = (-0.08 + 0.06 * math.sin(ang * 2 - 0.4), 0.06 * math.cos(ang - 0.35), 0.05)
         pb["Halo"].rotation_euler = (0, ang, 0)
-        # Pointing/presenting hand
-        pb["UpperArm.R"].rotation_euler = (-0.65, 0.2, -0.75 + 0.2 * math.sin(ang * 2))
-        pb["Forearm.R"].rotation_euler = (-0.35, 0, -0.3 + 0.25 * math.sin(ang * 2))
-        pb["UpperArm.L"].rotation_euler = (0.2, 0, 0.35 + 0.15 * math.cos(ang * 2))
-        pb["Wing.L"].rotation_euler = (0.22 * math.sin(ang * 2), 0, 0)
-        pb["Wing.R"].rotation_euler = (0.22 * math.sin(ang * 2), 0, 0)
+        # Pointing/presenting hand with forearm lag
+        pb["UpperArm.R"].rotation_euler = (-0.65, 0.2, -0.75 + 0.22 * math.sin(ang * 2))
+        pb["Forearm.R"].rotation_euler = (-0.35, 0, -0.3 + 0.28 * math.sin(ang * 2 - 0.45))
+        pb["UpperArm.L"].rotation_euler = (0.2, 0, 0.35 + 0.15 * math.cos(ang * 2 - 0.3))
+        pb["Wing.L"].rotation_euler = (0.22 * math.sin(ang * 2 - 0.4), 0, 0)
+        pb["Wing.R"].rotation_euler = (0.22 * math.sin(ang * 2 - 0.4), 0, 0)
 
     # 5. VictorySpin — 360-degree zero-gravity celebratory twirl!
     def anim_spin(t):
@@ -374,33 +389,81 @@ def build_animations(arm_obj):
         pb["Root"].rotation_euler = (0, 0, ang)
         pb["UpperArm.L"].rotation_euler = (0, 0, 1.05)
         pb["UpperArm.R"].rotation_euler = (0, 0, -1.05)
-        pb["Head"].rotation_euler = (-0.08, 0, 0.12 * math.sin(ang * 2))
+        pb["Head"].rotation_euler = (-0.08, 0, 0.12 * math.sin(ang * 2 - 0.4))
         pb["Halo"].rotation_euler = (0, -ang * 2, 0)
         pb["Leg.L"].rotation_euler = (0.22, 0, 0.12)
         pb["Leg.R"].rotation_euler = (-0.18, 0, -0.12)
-        pb["Wing.L"].rotation_euler = (0.35 * math.sin(ang * 4), 0, 0)
-        pb["Wing.R"].rotation_euler = (0.35 * math.sin(ang * 4), 0, 0)
+        pb["Wing.L"].rotation_euler = (0.35 * math.sin(ang * 4 - 0.4), 0, 0)
+        pb["Wing.R"].rotation_euler = (0.35 * math.sin(ang * 4 - 0.4), 0, 0)
 
-    # 6. PanicShake — comical flustered error shake!
+    # 6. PanicShake — comical flustered error shake with overlapping flail!
     def anim_panic(t):
         ang = t * 2 * math.pi
         pb["Root"].location = (0.035 * math.sin(ang * 6), 0, 0.04 * abs(math.sin(ang * 4)))
         pb["Spine"].rotation_euler = (0.12, 0, 0.10 * math.sin(ang * 6))
-        pb["Head"].rotation_euler = (0.08, 0.24 * math.sin(ang * 6), 0)
-        pb["Halo"].rotation_euler = (0.3 * math.sin(ang * 4), ang * 4, 0.3 * math.cos(ang * 4))
+        pb["Head"].rotation_euler = (0.08, 0.24 * math.sin(ang * 6 - 0.4), 0)
+        pb["Halo"].rotation_euler = (0.3 * math.sin(ang * 4 - 0.5), ang * 4, 0.3 * math.cos(ang * 4))
         pb["UpperArm.L"].rotation_euler = (-0.8, 0, 1.2 + 0.25 * math.sin(ang * 6))
         pb["UpperArm.R"].rotation_euler = (-0.8, 0, -1.2 - 0.25 * math.sin(ang * 6))
-        pb["Forearm.L"].rotation_euler = (-0.6, 0, 0.4 * math.cos(ang * 6))
-        pb["Forearm.R"].rotation_euler = (-0.6, 0, -0.4 * math.cos(ang * 6))
-        pb["Wing.L"].rotation_euler = (0.5 * math.sin(ang * 6), 0, 0)
-        pb["Wing.R"].rotation_euler = (0.5 * math.sin(ang * 6), 0, 0)
+        pb["Forearm.L"].rotation_euler = (-0.6, 0, 0.4 * math.cos(ang * 6 - 0.45))
+        pb["Forearm.R"].rotation_euler = (-0.6, 0, -0.4 * math.cos(ang * 6 - 0.45))
+        pb["Wing.L"].rotation_euler = (0.5 * math.sin(ang * 6 - 0.3), 0, 0)
+        pb["Wing.R"].rotation_euler = (0.5 * math.sin(ang * 6 - 0.3), 0, 0)
+
+    # 7. TaskbarClimb — peek up, anticipation dip, hoist push-up with overshoot settle!
+    def anim_climb(t):
+        if t < 0.35:
+            p = math.sin((t / 0.35) * math.pi * 0.5)
+            pb["Root"].location = (0, 0, -0.78 + 0.34 * p)
+            pb["Head"].rotation_euler = (-0.08, 0.22 * math.sin(t * 20), 0)
+            pb["UpperArm.L"].rotation_euler = (-0.9, 0, 1.15)
+            pb["UpperArm.R"].rotation_euler = (-0.9, 0, -1.15)
+        elif t < 0.50:
+            p = (t - 0.35) / 0.15
+            pb["Root"].location = (0, 0, -0.44 - 0.08 * p)
+            pb["Spine"].rotation_euler = (0.14 * p, 0, 0)
+            pb["UpperArm.L"].rotation_euler = (-1.0, 0, 1.3)
+            pb["UpperArm.R"].rotation_euler = (-1.0, 0, -1.3)
+        elif t < 0.84:
+            p = (t - 0.50) / 0.34
+            ease = 1 - (1 - p) ** 2
+            overshoot = 0.08 * math.sin(p * math.pi)
+            pb["Root"].location = (0, 0, -0.52 + 0.52 * ease + overshoot)
+            pb["Spine"].rotation_euler = (-0.12 * math.sin(p * math.pi), 0, 0)
+            pb["UpperArm.L"].rotation_euler = (-1.0 * (1 - ease), 0, 1.3 - 1.0 * ease)
+            pb["UpperArm.R"].rotation_euler = (-1.0 * (1 - ease), 0, -1.3 + 1.0 * ease)
+            pb["Leg.L"].rotation_euler = (0.35 * math.sin(p * math.pi), 0, 0)
+            pb["Leg.R"].rotation_euler = (-0.30 * math.sin(p * math.pi), 0, 0)
+        else:
+            p = (t - 0.84) / 0.16
+            settle = math.sin(p * math.pi)
+            pb["Root"].location = (0, 0, -0.04 * settle)
+            pb["Spine"].rotation_euler = (0.06 * settle, 0, 0)
+            pb["UpperArm.L"].rotation_euler = (0, 0, 0.30)
+            pb["UpperArm.R"].rotation_euler = (0, 0, -0.30)
+        pb["Halo"].rotation_euler = (0.1, t * 2 * math.pi, 0)
+
+    # 8. EdgePeek — playful lean-out sideways with welcoming overlapping wave!
+    def anim_peek(t):
+        ang = t * 2 * math.pi
+        pb["Root"].location = (0.05 * math.sin(ang), 0, 0.04 * math.sin(ang * 2))
+        pb["Spine"].rotation_euler = (0.05, 0, 0.18 + 0.06 * math.sin(ang))
+        pb["Head"].rotation_euler = (-0.05, 0.10 * math.sin(ang - 0.35), 0.16 + 0.06 * math.sin(ang - 0.45))
+        pb["UpperArm.L"].rotation_euler = (0.25, 0, 1.38 + 0.14 * math.sin(ang * 3))
+        pb["Forearm.L"].rotation_euler = (0.1, 0, 0.42 * math.sin(ang * 3 - 0.45))
+        pb["UpperArm.R"].rotation_euler = (-0.35, 0, -0.55)
+        pb["Halo"].rotation_euler = (0, ang, 0)
+        pb["Wing.L"].rotation_euler = (0.25 * math.sin(ang * 3 - 0.4), 0, 0)
+        pb["Wing.R"].rotation_euler = (0.25 * math.sin(ang * 3 - 0.4), 0, 0)
 
     make_clip("IdleFloat", 48, anim_idle)
     make_clip("WaveHello", 48, anim_wave)
-    make_clip("HappyJump", 40, anim_jump)
+    make_clip("HappyJump", 48, anim_jump)
     make_clip("ExplainPoint", 48, anim_explain)
     make_clip("VictorySpin", 48, anim_spin)
     make_clip("PanicShake", 36, anim_panic)
+    make_clip("TaskbarClimb", 56, anim_climb)
+    make_clip("EdgePeek", 48, anim_peek)
 
     bpy.ops.object.mode_set(mode="OBJECT")
 

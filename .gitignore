@@ -3,5 +3,7 @@ __pycache__/
 *.py[cod]
 settings.json
 hooks/last_hook.log
+hooks/web_console.log
+hooks/app_error.log
 .DS_Store
 Thumbs.db

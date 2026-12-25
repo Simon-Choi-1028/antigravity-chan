@@ -36,9 +36,18 @@
     display: flex;
     align-items: flex-end;
     justify-content: center;
-    padding: 16px;
+    padding: 12px 8px 0 8px;
+    overflow: hidden;
     pointer-events: none;
   }
+
+  /* Flush edge/corner/taskbar anchors — 0px padding on the anchored bezel! */
+  #stage.anchor-bottom { padding: 12px 8px 0 8px; align-items: flex-end; justify-content: center; }
+  #stage.anchor-bl     { padding: 12px 8px 0 0; align-items: flex-end; justify-content: flex-start; }
+  #stage.anchor-br     { padding: 12px 0 0 8px; align-items: flex-end; justify-content: flex-end; }
+  #stage.anchor-left   { padding: 8px 8px 8px 0; align-items: center; justify-content: flex-start; }
+  #stage.anchor-right  { padding: 8px 0 8px 8px; align-items: center; justify-content: flex-end; }
+  #stage.anchor-top    { padding: 0 8px 12px 8px; align-items: flex-start; justify-content: center; }
 
   /* Layout orientation depending on screen side */
   #mascot-bundle {
@@ -51,6 +60,10 @@
     will-change: transform, opacity;
   }
 
+  #stage.anchor-top #mascot-bundle {
+    align-items: flex-start;
+  }
+
   #mascot-bundle.bubble-left {
     flex-direction: row-reverse;
   }
@@ -61,70 +74,165 @@
 
   #mascot-bundle.upside-down #char-visual {
     transform: rotate(180deg);
+    transform-origin: center center;
+  }
+
+  #stage.anchor-top #bubble {
+    margin-top: 20px;
+  }
+
+  /* Subtle taskbar grip bar shimmer during taskbar_climb */
+  #grip-bar {
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    width: 148px;
+    height: 6px;
+    transform: translateX(-50%) scaleX(0.2);
+    border-radius: 6px 6px 0 0;
+    background: linear-gradient(90deg, transparent, #22e6ff, #8b5cf6, #22e6ff, transparent);
+    box-shadow: 0 0 14px rgba(34, 230, 255, 0.9);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 5;
+  }
+  #grip-bar.active {
+    animation: grip-shimmer 1.15s ease-out forwards;
+  }
+  @keyframes grip-shimmer {
+    0%   { opacity: 0; transform: translateX(-50%) scaleX(0.2); }
+    24%  { opacity: 0.95; transform: translateX(-50%) scaleX(1.0); }
+    72%  { opacity: 0.85; transform: translateX(-50%) scaleX(1.1); }
+    100% { opacity: 0; transform: translateX(-50%) scaleX(1.3); }
+  }
+
+  /* Delayed speech bubble pop so character peeks/climbs out first */
+  @keyframes bubble-pop {
+    0%   { opacity: 0; transform: scale(0.76) translateY(10px); }
+    65%  { opacity: 1; transform: scale(1.04) translateY(-2px); }
+    100% { opacity: 1; transform: scale(1) translateY(0); }
+  }
+  #bubble.pop-in {
+    opacity: 0;
+    animation: bubble-pop 0.36s cubic-bezier(0.22, 1.35, 0.36, 1) 0.28s forwards;
   }
 
   /* =========================================================
-     ENTRANCE & EXIT CHOREOGRAPHY ANIMATIONS
+     EDGE / CORNER / TASKBAR ENTRANCE & EXIT CHOREOGRAPHY
      ========================================================= */
-  @keyframes enter-peek-left {
-    0%   { opacity: 0; transform: translate(-180px, 16px) rotate(-14deg) scale(0.82); }
-    65%  { opacity: 1; transform: translate(14px, -6px) rotate(4deg) scale(1.04); }
-    100% { opacity: 1; transform: translate(0, 0) rotate(0deg) scale(1); }
+  /* 1. Taskbar Climb: hidden -> peek eyes -> hold -> hoist up & bounce! */
+  @keyframes enter-taskbar-climb {
+    0%   { opacity: 0; transform: translateY(275px) rotate(-3deg); }
+    12%  { opacity: 1; transform: translateY(235px) rotate(-2deg); }
+    26%  { opacity: 1; transform: translateY(145px) rotate(3deg); }
+    35%  { opacity: 1; transform: translateY(148px) rotate(-3deg); }
+    44%  { opacity: 1; transform: translateY(142px) rotate(2deg); }
+    76%  { opacity: 1; transform: translateY(-16px) scale(1.03, 1.05) rotate(0deg); }
+    88%  { opacity: 1; transform: translateY(4px) scale(1.02, 0.97); }
+    100% { opacity: 1; transform: translateY(0) scale(1, 1) rotate(0deg); }
   }
-  @keyframes enter-peek-right {
-    0%   { opacity: 0; transform: translate(180px, 16px) rotate(14deg) scale(0.82); }
-    65%  { opacity: 1; transform: translate(-14px, -6px) rotate(-4deg) scale(1.04); }
-    100% { opacity: 1; transform: translate(0, 0) rotate(0deg) scale(1); }
-  }
-  @keyframes enter-peek-bottom {
-    0%   { opacity: 0; transform: translateY(190px) scale(0.75, 1.2); }
-    60%  { opacity: 1; transform: translateY(-20px) scale(1.06, 0.94); }
-    82%  { opacity: 1; transform: translateY(6px) scale(0.98, 1.03); }
+  /* 2. Taskbar Pop: snappy spring jump up from behind taskbar */
+  @keyframes enter-taskbar-pop {
+    0%   { opacity: 0; transform: translateY(285px) scale(0.84, 1.18); }
+    58%  { opacity: 1; transform: translateY(-18px) scale(1.05, 0.95); }
+    82%  { opacity: 1; transform: translateY(5px) scale(0.98, 1.02); }
     100% { opacity: 1; transform: translateY(0) scale(1, 1); }
   }
-  @keyframes enter-peek-top {
-    0%   { opacity: 0; transform: translateY(-190px) scale(0.85); }
-    65%  { opacity: 1; transform: translateY(16px) scale(1.03); }
-    100% { opacity: 1; transform: translateY(0) scale(1); }
+  /* 3. Left Edge Peek: tilt and lean playfully out from left bezel */
+  @keyframes enter-edge-peek-left {
+    0%   { opacity: 0; transform: translateX(-240px) rotate(22deg); }
+    32%  { opacity: 1; transform: translateX(-95px) rotate(14deg); }
+    55%  { opacity: 1; transform: translateX(-82px) rotate(10deg); }
+    80%  { opacity: 1; transform: translateX(6px) rotate(4deg); }
+    100% { opacity: 1; transform: translateX(-18px) rotate(6deg); }
   }
-  @keyframes enter-zero-g-portal {
-    0%   { opacity: 0; transform: scale(0.15) translateY(30px) rotate(-20deg); filter: brightness(2.2); }
-    60%  { opacity: 1; transform: scale(1.08) translateY(-10px) rotate(4deg); filter: brightness(1.15); }
-    100% { opacity: 1; transform: scale(1) translateY(0) rotate(0deg); filter: brightness(1); }
+  /* 4. Right Edge Peek: mirror lean from right bezel */
+  @keyframes enter-edge-peek-right {
+    0%   { opacity: 0; transform: translateX(240px) rotate(-22deg); }
+    32%  { opacity: 1; transform: translateX(95px) rotate(-14deg); }
+    55%  { opacity: 1; transform: translateX(82px) rotate(-10deg); }
+    80%  { opacity: 1; transform: translateX(-6px) rotate(-4deg); }
+    100% { opacity: 1; transform: translateX(18px) rotate(-6deg); }
   }
-  @keyframes enter-parachute {
-    0%   { opacity: 0; transform: translate(-45px, -160px) rotate(-14deg); }
-    35%  { opacity: 1; transform: translate(35px, -90px) rotate(11deg); }
-    70%  { opacity: 1; transform: translate(-18px, -25px) rotate(-6deg); }
-    100% { opacity: 1; transform: translate(0, 0) rotate(0deg); }
+  /* 5. Bottom-Right Corner Peek */
+  @keyframes enter-corner-br {
+    0%   { opacity: 0; transform: translate(200px, 210px) rotate(-18deg) scale(0.88); }
+    62%  { opacity: 1; transform: translate(-8px, -10px) rotate(-2deg) scale(1.03); }
+    100% { opacity: 1; transform: translate(10px, 4px) rotate(-4deg) scale(1); }
   }
-  @keyframes enter-spiral-warp {
-    0%   { opacity: 0; transform: scale(0.1) rotate(-540deg); }
-    75%  { opacity: 1; transform: scale(1.07) rotate(14deg); }
-    100% { opacity: 1; transform: scale(1) rotate(0deg); }
+  /* 6. Bottom-Left Corner Peek */
+  @keyframes enter-corner-bl {
+    0%   { opacity: 0; transform: translate(-200px, 210px) rotate(18deg) scale(0.88); }
+    62%  { opacity: 1; transform: translate(8px, -10px) rotate(2deg) scale(1.03); }
+    100% { opacity: 1; transform: translate(-10px, 4px) rotate(4deg) scale(1); }
   }
-  @keyframes enter-dramatic-slam {
-    0%   { opacity: 0; transform: scale(2.1) translate(-20px, -20px) rotate(-6deg); filter: contrast(1.8); }
-    45%  { opacity: 1; transform: scale(0.94) translate(6px, 4px) rotate(2deg); filter: contrast(1.2); }
-    62%  { opacity: 1; transform: scale(1.03) translate(-5px, -3px) rotate(-1.5deg); }
-    78%  { opacity: 1; transform: scale(0.99) translate(3px, 2px) rotate(0.8deg); }
-    100% { opacity: 1; transform: scale(1) translate(0, 0) rotate(0deg); filter: contrast(1); }
+  /* 7. Top Bezel Upside-down Hang */
+  @keyframes enter-edge-hang-top {
+    0%   { opacity: 0; transform: translateY(-270px); }
+    58%  { opacity: 1; transform: translateY(14px); }
+    80%  { opacity: 1; transform: translateY(-10px); }
+    100% { opacity: 1; transform: translateY(-6px); }
   }
-  @keyframes exit-float-away {
-    0%   { opacity: 1; transform: translateY(0) scale(1); }
-    35%  { opacity: 0.9; transform: translateY(-18px) scale(1.03) rotate(-3deg); }
-    100% { opacity: 0; transform: translateY(-95px) scale(0.6) rotate(10deg); }
+  /* 8. Corner Dramatic Slam (Gekkiga!) */
+  @keyframes enter-corner-slam-bl {
+    0%   { opacity: 0; transform: translate(-180px, 180px) scale(1.75) rotate(14deg); filter: contrast(1.8); }
+    42%  { opacity: 1; transform: translate(10px, -8px) scale(0.95) rotate(-2deg); filter: contrast(1.25); }
+    62%  { opacity: 1; transform: translate(-8px, 4px) scale(1.04) rotate(2deg); }
+    80%  { opacity: 1; transform: translate(4px, -2px) scale(0.99) rotate(-1deg); }
+    100% { opacity: 1; transform: translate(-4px, 2px) scale(1) rotate(0deg); filter: contrast(1); }
+  }
+  @keyframes enter-corner-slam-br {
+    0%   { opacity: 0; transform: translate(180px, 180px) scale(1.75) rotate(-14deg); filter: contrast(1.8); }
+    42%  { opacity: 1; transform: translate(-10px, -8px) scale(0.95) rotate(2deg); filter: contrast(1.25); }
+    62%  { opacity: 1; transform: translate(8px, 4px) scale(1.04) rotate(-2deg); }
+    80%  { opacity: 1; transform: translate(-4px, -2px) scale(0.99) rotate(1deg); }
+    100% { opacity: 1; transform: translate(4px, 2px) scale(1) rotate(0deg); filter: contrast(1); }
   }
 
-  .anim-enter-edge_peek_left    { animation: enter-peek-left 0.65s cubic-bezier(0.22, 1.35, 0.36, 1) forwards; }
-  .anim-enter-edge_peek_right   { animation: enter-peek-right 0.65s cubic-bezier(0.22, 1.35, 0.36, 1) forwards; }
-  .anim-enter-edge_peek_bottom  { animation: enter-peek-bottom 0.68s cubic-bezier(0.22, 1.35, 0.36, 1) forwards; }
-  .anim-enter-edge_peek_top     { animation: enter-peek-top 0.68s cubic-bezier(0.22, 1.35, 0.36, 1) forwards; }
-  .anim-enter-zero_g_portal     { animation: enter-zero-g-portal 0.65s cubic-bezier(0.22, 1.25, 0.36, 1) forwards; }
-  .anim-enter-parachute_float   { animation: enter-parachute 1.05s cubic-bezier(0.25, 0.9, 0.3, 1) forwards; }
-  .anim-enter-spiral_warp       { animation: enter-spiral-warp 0.72s cubic-bezier(0.2, 1.2, 0.32, 1) forwards; }
-  .anim-enter-dramatic_slam     { animation: enter-dramatic-slam 0.52s cubic-bezier(0.18, 0.9, 0.25, 1) forwards; }
-  .anim-exit                    { animation: exit-float-away 0.52s ease-in forwards !important; }
+  /* Directional exits — retreat cleanly back behind the exact edge! */
+  @keyframes exit-bottom {
+    0%   { opacity: 1; transform: translateY(0); }
+    25%  { opacity: 1; transform: translateY(-14px); }
+    100% { opacity: 0; transform: translateY(300px); }
+  }
+  @keyframes exit-left {
+    0%   { opacity: 1; transform: translateX(-18px) rotate(6deg); }
+    100% { opacity: 0; transform: translateX(-280px) rotate(22deg); }
+  }
+  @keyframes exit-right {
+    0%   { opacity: 1; transform: translateX(18px) rotate(-6deg); }
+    100% { opacity: 0; transform: translateX(280px) rotate(-22deg); }
+  }
+  @keyframes exit-top {
+    0%   { opacity: 1; transform: translateY(-6px); }
+    25%  { opacity: 1; transform: translateY(12px); }
+    100% { opacity: 0; transform: translateY(-300px); }
+  }
+  @keyframes exit-bl {
+    0%   { opacity: 1; transform: translate(-10px, 4px) rotate(4deg); }
+    100% { opacity: 0; transform: translate(-240px, 240px) rotate(20deg); }
+  }
+  @keyframes exit-br {
+    0%   { opacity: 1; transform: translate(10px, 4px) rotate(-4deg); }
+    100% { opacity: 0; transform: translate(240px, 240px) rotate(-20deg); }
+  }
+
+  .anim-enter-taskbar_climb        { animation: enter-taskbar-climb 1.15s cubic-bezier(0.22, 1.15, 0.36, 1) forwards; }
+  .anim-enter-taskbar_pop          { animation: enter-taskbar-pop 0.72s cubic-bezier(0.22, 1.35, 0.36, 1) forwards; }
+  .anim-enter-edge_peek_left       { animation: enter-edge-peek-left 0.85s cubic-bezier(0.22, 1.25, 0.36, 1) forwards; }
+  .anim-enter-edge_peek_right      { animation: enter-edge-peek-right 0.85s cubic-bezier(0.22, 1.25, 0.36, 1) forwards; }
+  .anim-enter-corner_bottom_right  { animation: enter-corner-br 0.78s cubic-bezier(0.22, 1.28, 0.36, 1) forwards; }
+  .anim-enter-corner_bottom_left   { animation: enter-corner-bl 0.78s cubic-bezier(0.22, 1.28, 0.36, 1) forwards; }
+  .anim-enter-edge_hang_top        { animation: enter-edge-hang-top 0.85s cubic-bezier(0.22, 1.22, 0.36, 1) forwards; }
+  .anim-enter-corner_dramatic_slam-bl { animation: enter-corner-slam-bl 0.58s cubic-bezier(0.18, 0.9, 0.25, 1) forwards; }
+  .anim-enter-corner_dramatic_slam-br { animation: enter-corner-slam-br 0.58s cubic-bezier(0.18, 0.9, 0.25, 1) forwards; }
+
+  .anim-exit-bottom { animation: exit-bottom 0.48s ease-in forwards !important; }
+  .anim-exit-left   { animation: exit-left 0.46s ease-in forwards !important; }
+  .anim-exit-right  { animation: exit-right 0.46s ease-in forwards !important; }
+  .anim-exit-top    { animation: exit-top 0.48s ease-in forwards !important; }
+  .anim-exit-bl     { animation: exit-bl 0.46s ease-in forwards !important; }
+  .anim-exit-br     { animation: exit-br 0.46s ease-in forwards !important; }
 
   /* =========================================================
      CHARACTER CONTAINER & CONTINUOUS MOTIONS
@@ -171,6 +279,15 @@
     width: 240px;
     height: 290px;
     display: none;
+    background: transparent;
+  }
+
+  #rig2d-host {
+    width: 240px;
+    height: 290px;
+    display: none;
+    align-items: flex-end;
+    justify-content: center;
     background: transparent;
   }
 
@@ -401,9 +518,16 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-size: 10.5px;
+    gap: 8px;
+    font-size: 10px;
     opacity: 0.78;
     margin-top: 2px;
+    white-space: nowrap;
+  }
+  #motion-label, #hint-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   #timer-bar-wrap {
@@ -544,11 +668,13 @@
       </div>
 
       <div id="portal-ring"></div>
+      <div id="grip-bar"></div>
       <div id="fx-particles"></div>
 
       <div id="char-visual">
         <img id="sprite-img" alt="Antigravity-chan" draggable="false" />
         <canvas id="three-canvas" width="240" height="290"></canvas>
+        <div id="rig2d-host"></div>
       </div>
     </div>
 
@@ -577,12 +703,16 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/GLTFLoader.js';
+import { Rig2DController } from '/rig2d.js';
 
+const stage = document.getElementById('stage');
 const bundle = document.getElementById('mascot-bundle');
 const charSlot = document.getElementById('char-slot');
 const charVisual = document.getElementById('char-visual');
 const spriteImg = document.getElementById('sprite-img');
 const threeCanvas = document.getElementById('three-canvas');
+const rig2dHost = document.getElementById('rig2d-host');
+const rig2d = new Rig2DController();
 const bubble = document.getElementById('bubble');
 const styleBadge = document.getElementById('style-badge');
 const charName = document.getElementById('char-name');
@@ -591,6 +721,7 @@ const summaryText = document.getElementById('summary-text');
 const motionLabel = document.getElementById('motion-label');
 const timerBar = document.getElementById('timer-bar');
 const portalRing = document.getElementById('portal-ring');
+const gripBar = document.getElementById('grip-bar');
 const fxParticles = document.getElementById('fx-particles');
 const gekkigaFx = document.getElementById('gekkiga-fx');
 
@@ -654,10 +785,11 @@ function ensureThree() {
   animateLoop();
 }
 
-async function load3DModel(modelSpec, mood) {
+async function load3DModel(modelSpec, mood, motion) {
   ensureThree();
   threeActive = true;
   spriteImg.style.display = 'none';
+  rig2dHost.style.display = 'none';
   threeCanvas.style.display = 'block';
 
   if (current3DRoot) {
@@ -703,7 +835,12 @@ async function load3DModel(modelSpec, mood) {
   }
 
   const clipMap = modelSpec.clips || {};
-  const introKey = mood === 'panic' ? 'panic' : (mood === 'explain' ? 'explain' : 'happy');
+  let introKey = mood === 'panic' ? 'panic' : (mood === 'explain' ? 'explain' : 'happy');
+  if (motion === 'taskbar_climb' && clipMap.climb && currentClips[clipMap.climb]) {
+    introKey = 'climb';
+  } else if ((motion === 'edge_peek_left' || motion === 'edge_peek_right') && clipMap.peek && currentClips[clipMap.peek]) {
+    introKey = 'peek';
+  }
   const firstClipName = clipMap[introKey] || clipMap.wave || Object.keys(currentClips)[0];
   play3DClip(firstClipName);
 }
@@ -752,12 +889,14 @@ function typeText(el, fullText) {
   const chars = Array.from(fullText || '');
   let idx = 0;
   const step = Math.max(1, Math.ceil(chars.length / 42));
+  rig2d.setTalking(chars.length > 0);
   typingTimer = setInterval(() => {
     idx = Math.min(chars.length, idx + step);
     el.textContent = chars.slice(0, idx).join('');
     if (idx >= chars.length) {
       clearInterval(typingTimer);
       typingTimer = null;
+      rig2d.setTalking(false);
     }
   }, 22);
 }
@@ -795,14 +934,16 @@ function startDismissTimer(ms) {
   }, 100);
 }
 
+let currentAnchor = 'bottom';
+
 function triggerExit() {
   if (isExiting) return;
   isExiting = true;
   if (dismissInterval) clearInterval(dismissInterval);
-  bundle.className = bundle.className.replace(/anim-enter-\S+/g, '').trim() + ' anim-exit';
+  bundle.className = bundle.className.replace(/anim-enter-\S+|anim-exit-\S+/g, '').trim() + ` anim-exit-${currentAnchor}`;
   setTimeout(() => {
     fetch('/api/dismissed', { method: 'POST' }).catch(() => {});
-  }, 540);
+  }, 500);
 }
 
 // =========================================================
@@ -817,12 +958,17 @@ window.showMascot = async function(payload) {
   isExiting = false;
   const model = payload.model;
   const mood = payload.mood || 'happy';
-  const motion = payload.motion || 'zero_g_portal';
+  const motion = payload.motion || 'taskbar_climb';
   const side = payload.bubble_side || 'right';
+  const anchor = payload.anchor || 'bottom';
+  currentAnchor = anchor;
+
+  // Flush edge/corner/taskbar stage alignment
+  stage.className = `anchor-${anchor}`;
 
   // Reset classes & orientation
   bundle.className = side === 'left' ? 'bubble-left' : 'bubble-right';
-  if (motion === 'edge_peek_top') {
+  if (motion === 'edge_hang_top' || anchor === 'top') {
     bundle.classList.add('upside-down');
   }
   charVisual.className = '';
@@ -836,19 +982,55 @@ window.showMascot = async function(payload) {
   typeText(summaryText, payload.summary || '요청하신 작업이 완료되었습니다.');
 
   // FX Layers
-  gekkigaFx.classList.toggle('visible', model.kind === 'gekkiga' || motion === 'dramatic_slam');
+  gekkigaFx.classList.toggle('visible', model.kind === 'gekkiga' || motion === 'corner_dramatic_slam');
   portalRing.classList.remove('active');
+  gripBar.classList.remove('active');
   void portalRing.offsetWidth;
-  if (motion === 'zero_g_portal' || motion === 'spiral_warp') {
+  if (motion === 'taskbar_climb') {
+    gripBar.classList.add('active');
+  } else if (motion === 'taskbar_pop') {
     portalRing.classList.add('active');
   }
   spawnParticles(model.theme || 'anime', mood);
 
-  // Render 3D or 2D sprite
-  if (model.kind === '3d') {
-    await load3DModel(model, mood);
-    charVisual.classList.add(mood === 'panic' ? 'loop-panic' : 'loop-float');
+  // Render 2D Rigged Puppet, 3D GLB, or 2D static sprite
+  let skipOuterEnter = false;
+  // For rig2d + edge_peek_*, keep the speech bubble upright & legible while the puppet leans out!
+  if (model.kind === 'rig2d') {
+    threeActive = false;
+    threeCanvas.style.display = 'none';
+    spriteImg.style.display = 'none';
+    rig2dHost.style.display = 'flex';
+    rig2d.mount(rig2dHost, model.skin || 'anime');
+    rig2d.playSequence(motion, mood, side);
+    if (
+      motion === 'taskbar_climb' ||
+      motion === 'taskbar_pop' ||
+      motion === 'edge_peek_left' ||
+      motion === 'edge_peek_right'
+    ) {
+      skipOuterEnter = true;
+      bundle.style.opacity = '1';
+      bundle.style.transform = 'none';
+    }
+  } else if (model.kind === '3d') {
+    rig2dHost.style.display = 'none';
+    rig2d.stop();
+    try {
+      await load3DModel(model, mood, motion);
+      charVisual.classList.add(mood === 'panic' ? 'loop-panic' : 'loop-float');
+    } catch (err) {
+      console.error('Failed to load 3D model:', err);
+      threeActive = false;
+      threeCanvas.style.display = 'none';
+      spriteImg.style.display = 'block';
+      spriteImg.classList.remove('pixelated');
+      spriteImg.src = '/models/anime-2d/panic.png';
+      charVisual.classList.add('loop-float');
+    }
   } else {
+    rig2dHost.style.display = 'none';
+    rig2d.stop();
     threeActive = false;
     threeCanvas.style.display = 'none';
     spriteImg.style.display = 'block';
@@ -864,18 +1046,28 @@ window.showMascot = async function(payload) {
     charVisual.classList.add(loopCls);
   }
 
-  // Trigger entrance animation
+  // Trigger entrance animation + delayed speech bubble pop-in
   void bundle.offsetWidth;
-  bundle.classList.add(`anim-enter-${motion}`);
+  if (!skipOuterEnter) {
+    const enterCls = motion === 'corner_dramatic_slam'
+      ? `anim-enter-corner_dramatic_slam-${anchor === 'bl' ? 'bl' : 'br'}`
+      : `anim-enter-${motion}`;
+    bundle.classList.add(enterCls);
+  }
+  void bubble.offsetWidth;
+  bubble.classList.add('pop-in');
 
   startDismissTimer(payload.duration_ms ?? 12000);
 };
 
-// Click character -> cycle cute 3D clip or 2D reaction motion!
+// Click character -> cycle cute 3D clip, 2D rig motion, or 2D sprite reaction!
 charSlot.addEventListener('click', () => {
   if (!currentPayload) return;
   const model = currentPayload.model;
-  if (model.kind === '3d') {
+  if (model.kind === 'rig2d') {
+    const clip = rig2d.cycleReaction();
+    motionLabel.textContent = `2D 관절 모션: ${clip}`;
+  } else if (model.kind === '3d') {
     const names = Object.keys(currentClips);
     if (names.length > 0) {
       reactionIdx = (reactionIdx + 1) % names.length;
@@ -893,6 +1085,16 @@ charSlot.addEventListener('click', () => {
     void charVisual.offsetWidth;
     charVisual.classList.add('react-spin');
     setTimeout(() => charVisual.classList.remove('react-spin'), 620);
+  }
+});
+
+// Subtle eye gaze tracking for rigged 2D puppet
+window.addEventListener('mousemove', (e) => {
+  const rect = charSlot.getBoundingClientRect();
+  if (rect.width > 0) {
+    const nx = (e.clientX - (rect.left + rect.width / 2)) / 180;
+    const ny = (e.clientY - (rect.top + rect.height * 0.35)) / 180;
+    rig2d.setPointer(nx, ny);
   }
 });
 
@@ -935,6 +1137,9 @@ window.addEventListener('mouseup', () => { dragActive = false; });
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') triggerExit();
 });
+
+window.__MASCOT_READY__ = true;
+fetch('/api/ready', { method: 'POST' }).catch(() => {});
 </script>
 </body>
 </html>

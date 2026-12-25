@@ -230,32 +230,44 @@ def build_animations(arm_obj):
 
     def anim_wave(t):
         a = t * 2 * math.pi
-        pb["Root"].location = (0, 0, 0.10 * math.sin(a * 2))
-        pb["OrbitRing"].rotation_euler = (0, a * 2, 0)
-        pb["Head"].rotation_euler = (-0.06, 0, 0.14 * math.sin(a))
+        pb["Root"].location = (0, 0, 0.08 * math.sin(a * 2))
+        pb["OrbitRing"].rotation_euler = (0.12 * math.sin(a - 0.4), a * 2, 0)
+        pb["Head"].rotation_euler = (-0.06, 0.06 * math.sin(a - 0.35), 0.14 * math.sin(a - 0.45))
         pb["Arm.L"].rotation_euler = (0.2, 0, 1.35 + 0.35 * math.sin(a * 4))
-        pb["Arm.R"].rotation_euler = (0, 0, -0.25)
-        pb["Wing.L"].rotation_euler = (0.35 * math.sin(a * 4), 0, 0)
-        pb["Wing.R"].rotation_euler = (0.35 * math.sin(a * 4), 0, 0)
+        pb["Arm.R"].rotation_euler = (0, 0, -0.25 - 0.10 * math.sin(a * 2 - 0.35))
+        pb["Wing.L"].rotation_euler = (0.35 * math.sin(a * 4 - 0.4), 0, 0)
+        pb["Wing.R"].rotation_euler = (0.35 * math.sin(a * 4 - 0.4), 0, 0)
 
     def anim_jump(t):
         a = t * 2 * math.pi
-        j = max(0.0, math.sin(a * 2))
-        pb["Root"].location = (0, 0, 0.28 * j)
-        pb["OrbitRing"].rotation_euler = (0.3, a * 3, 0)
-        pb["Arm.L"].rotation_euler = (0, 0, 1.3 * j + 0.2)
-        pb["Arm.R"].rotation_euler = (0, 0, -1.3 * j - 0.2)
-        pb["Wing.L"].rotation_euler = (0.5 * math.sin(a * 4), 0, 0)
-        pb["Wing.R"].rotation_euler = (0.5 * math.sin(a * 4), 0, 0)
+        if t < 0.22:
+            p = math.sin((t / 0.22) * math.pi * 0.5)
+            pb["Root"].location = (0, 0, -0.09 * p)
+            pb["Body"].rotation_euler = (0.12 * p, 0, 0)
+        elif t < 0.72:
+            p = (t - 0.22) / 0.50
+            j = math.sin(p * math.pi)
+            lag = math.sin(max(0.0, p - 0.10) * math.pi)
+            pb["Root"].location = (0, 0, 0.30 * j)
+            pb["Body"].rotation_euler = (-0.12 * j, 0, 0)
+            pb["Head"].rotation_euler = (-0.10 * lag, 0, 0.10 * math.sin(a))
+            pb["Arm.L"].rotation_euler = (0, 0, 1.35 * j + 0.2)
+            pb["Arm.R"].rotation_euler = (0, 0, -1.35 * j - 0.2)
+        else:
+            p = math.sin(((t - 0.72) / 0.28) * math.pi)
+            pb["Root"].location = (0, 0, -0.05 * p)
+        pb["OrbitRing"].rotation_euler = (0.3 * math.sin(a - 0.4), a * 3, 0)
+        pb["Wing.L"].rotation_euler = (0.5 * math.sin(a * 4 - 0.4), 0, 0)
+        pb["Wing.R"].rotation_euler = (0.5 * math.sin(a * 4 - 0.4), 0, 0)
 
     def anim_explain(t):
         a = t * 2 * math.pi
         pb["Root"].location = (0, 0, 0.06 * math.sin(a * 2))
         pb["Body"].rotation_euler = (0.12, 0.08 * math.sin(a), 0)
-        pb["Head"].rotation_euler = (-0.08, 0.06 * math.cos(a), 0)
-        pb["OrbitRing"].rotation_euler = (0, a * 2, 0)
+        pb["Head"].rotation_euler = (-0.08, 0.06 * math.cos(a - 0.35), 0.04 * math.sin(a - 0.45))
+        pb["OrbitRing"].rotation_euler = (0.1 * math.sin(a - 0.4), a * 2, 0)
         pb["Arm.R"].rotation_euler = (-0.6, 0.2, -0.8 + 0.25 * math.sin(a * 2))
-        pb["Arm.L"].rotation_euler = (0.15, 0, 0.3 + 0.15 * math.cos(a * 2))
+        pb["Arm.L"].rotation_euler = (0.15, 0, 0.3 + 0.15 * math.cos(a * 2 - 0.35))
 
     def anim_spin(t):
         a = t * 2 * math.pi
@@ -268,17 +280,57 @@ def build_animations(arm_obj):
     def anim_panic(t):
         a = t * 2 * math.pi
         pb["Root"].location = (0.04 * math.sin(a * 6), 0, 0.05 * math.cos(a * 6))
-        pb["Head"].rotation_euler = (0.1, 0.28 * math.sin(a * 6), 0)
-        pb["OrbitRing"].rotation_euler = (0.5 * math.sin(a * 6), a * 5, 0.5 * math.cos(a * 6))
+        pb["Head"].rotation_euler = (0.1, 0.28 * math.sin(a * 6 - 0.4), 0)
+        pb["OrbitRing"].rotation_euler = (0.5 * math.sin(a * 6 - 0.3), a * 5, 0.5 * math.cos(a * 6))
         pb["Arm.L"].rotation_euler = (-0.7, 0, 1.2 + 0.3 * math.sin(a * 6))
         pb["Arm.R"].rotation_euler = (-0.7, 0, -1.2 - 0.3 * math.sin(a * 6))
 
+    def anim_climb(t):
+        if t < 0.35:
+            p = math.sin((t / 0.35) * math.pi * 0.5)
+            pb["Root"].location = (0, 0, -0.80 + 0.35 * p)
+            pb["Head"].rotation_euler = (-0.08, 0.24 * math.sin(t * 20), 0)
+            pb["Arm.L"].rotation_euler = (-0.85, 0, 1.15)
+            pb["Arm.R"].rotation_euler = (-0.85, 0, -1.15)
+        elif t < 0.50:
+            p = (t - 0.35) / 0.15
+            pb["Root"].location = (0, 0, -0.45 - 0.08 * p)
+            pb["Body"].rotation_euler = (0.14 * p, 0, 0)
+            pb["Arm.L"].rotation_euler = (-1.0, 0, 1.32)
+            pb["Arm.R"].rotation_euler = (-1.0, 0, -1.32)
+        elif t < 0.84:
+            p = (t - 0.50) / 0.34
+            ease = 1 - (1 - p) ** 2
+            overshoot = 0.09 * math.sin(p * math.pi)
+            pb["Root"].location = (0, 0, -0.53 + 0.53 * ease + overshoot)
+            pb["Body"].rotation_euler = (-0.12 * math.sin(p * math.pi), 0, 0)
+            pb["Arm.L"].rotation_euler = (-1.0 * (1 - ease), 0, 1.32 - 1.02 * ease)
+            pb["Arm.R"].rotation_euler = (-1.0 * (1 - ease), 0, -1.32 + 1.02 * ease)
+        else:
+            p = (t - 0.84) / 0.16
+            settle = math.sin(p * math.pi)
+            pb["Root"].location = (0, 0, -0.04 * settle)
+            pb["Arm.L"].rotation_euler = (0, 0, 0.30)
+            pb["Arm.R"].rotation_euler = (0, 0, -0.30)
+        pb["OrbitRing"].rotation_euler = (0.2, t * 4 * math.pi, 0)
+
+    def anim_peek(t):
+        a = t * 2 * math.pi
+        pb["Root"].location = (0.05 * math.sin(a), 0, 0.05 * math.sin(a * 2))
+        pb["Body"].rotation_euler = (0.05, 0, 0.18 + 0.06 * math.sin(a))
+        pb["Head"].rotation_euler = (-0.05, 0.10 * math.sin(a - 0.35), 0.16 + 0.06 * math.sin(a - 0.45))
+        pb["Arm.L"].rotation_euler = (0.2, 0, 1.35 + 0.25 * math.sin(a * 3))
+        pb["Arm.R"].rotation_euler = (-0.35, 0, -0.55)
+        pb["OrbitRing"].rotation_euler = (0.15 * math.sin(a - 0.4), a * 2, 0)
+
     make_clip("IdleFloat", 48, anim_idle)
     make_clip("WaveHello", 48, anim_wave)
-    make_clip("HappyJump", 40, anim_jump)
+    make_clip("HappyJump", 48, anim_jump)
     make_clip("ExplainPoint", 48, anim_explain)
     make_clip("VictorySpin", 48, anim_spin)
     make_clip("PanicShake", 36, anim_panic)
+    make_clip("TaskbarClimb", 56, anim_climb)
+    make_clip("EdgePeek", 48, anim_peek)
 
     bpy.ops.object.mode_set(mode="OBJECT")
 

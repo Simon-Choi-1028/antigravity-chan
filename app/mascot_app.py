@@ -14,6 +14,7 @@ import random
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ os.environ.setdefault(
 
 from PySide6.QtCore import QObject, QPoint, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QIcon, QPixmap
+from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QSystemTrayIcon
 
@@ -34,6 +36,8 @@ WEB_DIR = ROOT_DIR / "app" / "web"
 MODELS_DIR = ROOT_DIR / "models"
 REGISTRY_PATH = MODELS_DIR / "registry.json"
 SETTINGS_PATH = ROOT_DIR / "settings.json"
+WEB_CONSOLE_LOG = ROOT_DIR / "hooks" / "web_console.log"
+APP_ERROR_LOG = ROOT_DIR / "hooks" / "app_error.log"
 HOST = "127.0.0.1"
 PORT = 47821
 
@@ -41,16 +45,20 @@ WINDOW_W = 600
 WINDOW_H = 340
 
 MOTIONS: list[tuple[str, str]] = [
-    ("edge_peek_left", "왼쪽 가장자리 빼꼼"),
-    ("edge_peek_right", "오른쪽 가장자리 빼꼼"),
-    ("edge_peek_bottom", "작업표시줄 아래서 뿅!"),
-    ("edge_peek_top", "상단 반중력 거꾸로 등장"),
-    ("zero_g_portal", "무작위 지점 반중력 포털"),
-    ("parachute_float", "둥실둥실 낙하산 착지"),
-    ("spiral_warp", "360° 스파이럴 워프"),
-    ("dramatic_slam", "극화체 두둥!! 슬램"),
+    ("taskbar_climb", "작업표시줄 잡고 올라오기"),
+    ("taskbar_pop", "작업표시줄 아래서 뿅 점프"),
+    ("edge_peek_left", "왼쪽 화면 끝에서 빼꼼"),
+    ("edge_peek_right", "오른쪽 화면 끝에서 빼꼼"),
+    ("corner_bottom_right", "오른쪽 아래 모서리 빼꼼"),
+    ("corner_bottom_left", "왼쪽 아래 모서리 빼꼼"),
+    ("edge_hang_top", "화면 상단에서 반중력 거꾸로 빼꼼"),
+    ("corner_dramatic_slam", "모서리 극화체 두둥!! 난입"),
 ]
 MOTION_LABELS = dict(MOTIONS)
+
+
+class ReusableThreadingHTTPServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
 
 
 def load_models() -> list[dict[str, Any]]:
@@ -128,8 +136,19 @@ def load_models() -> list[dict[str, Any]]:
     return models
 
 
+class LoggingWebPage(QWebEnginePage):
+    def javaScriptConsoleMessage(self, level: Any, message: str, line_number: int, source_id: str) -> None:
+        try:
+            WEB_CONSOLE_LOG.parent.mkdir(parents=True, exist_ok=True)
+            with WEB_CONSOLE_LOG.open("a", encoding="utf-8") as f:
+                f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [{level}] {source_id}:{line_number} -> {message}\n")
+        except Exception:
+            pass
+
+
 class BridgeSignals(QObject):
     notify_received = Signal(dict)
+    ready_received = Signal()
     dismiss_requested = Signal()
     next_style_requested = Signal()
     move_requested = Signal(int, int)
@@ -184,6 +203,9 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         if req_path == "/" or req_path == "/index.html":
             self._serve_file(WEB_DIR / "index.html")
             return
+        if req_path == "/rig2d.js":
+            self._serve_file(WEB_DIR / "rig2d.js")
+            return
         if req_path.startswith("/vendor/"):
             target = (WEB_DIR / req_path.lstrip("/")).resolve()
             if str(target).startswith(str(WEB_DIR.resolve())):
@@ -211,6 +233,12 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
             if self.signals:
                 self.signals.notify_received.emit(payload)
             self._send_json(200, {"status": "queued"})
+            return
+
+        if req_path == "/api/ready":
+            if self.signals:
+                self.signals.ready_received.emit()
+            self._send_json(200, {"ok": True})
             return
 
         if req_path == "/api/dismissed":
@@ -260,9 +288,11 @@ class MascotOverlayWindow(QMainWindow):
         self.setStyleSheet("background: transparent;")
 
         self.view = QWebEngineView(self)
+        self.page_obj = LoggingWebPage(self.view)
+        self.view.setPage(self.page_obj)
         self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.view.setStyleSheet("background: transparent;")
-        self.view.page().setBackgroundColor(Qt.GlobalColor.transparent)
+        self.page_obj.setBackgroundColor(Qt.GlobalColor.transparent)
         self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self.view.loadFinished.connect(self._on_page_loaded)
         self.setCentralWidget(self.view)
@@ -270,6 +300,7 @@ class MascotOverlayWindow(QMainWindow):
 
         # Connect signals
         self.signals.notify_received.connect(self.handle_notification)
+        self.signals.ready_received.connect(self._on_module_ready)
         self.signals.dismiss_requested.connect(self._on_dismissed)
         self.signals.next_style_requested.connect(self.cycle_next_style)
         self.signals.move_requested.connect(self._on_drag_move)
@@ -301,12 +332,22 @@ class MascotOverlayWindow(QMainWindow):
     def reload_models(self) -> None:
         self.models = load_models()
 
+    def _on_module_ready(self) -> None:
+        if not self.page_ready:
+            self.page_ready = True
+            if self.pending_payload:
+                payload = self.pending_payload
+                self.pending_payload = None
+                self.handle_notification(payload)
+
     def _on_page_loaded(self, ok: bool) -> None:
-        self.page_ready = ok
-        if ok and self.pending_payload:
-            payload = self.pending_payload
-            self.pending_payload = None
-            self.handle_notification(payload)
+        if not ok or self.page_ready:
+            return
+        self.page_obj.runJavaScript("Boolean(window.__MASCOT_READY__)", self._on_ready_probe)
+
+    def _on_ready_probe(self, ready: Any) -> None:
+        if ready:
+            self._on_module_ready()
 
     def _pick_model(self, requested_id: str | None) -> dict[str, Any]:
         if not self.models:
@@ -324,49 +365,85 @@ class MascotOverlayWindow(QMainWindow):
         m = requested_motion or self.settings.get("motion_mode", "random")
         if m and m != "random" and m in MOTION_LABELS:
             return m
-        # Weighted random: give Gekkiga extra love for dramatic_slam while keeping all motions active
-        keys = [k for k, _ in MOTIONS]
-        if model.get("kind") == "gekkiga" and random.random() < 0.45:
-            return "dramatic_slam"
-        return random.choice(keys)
+        # Weighted edge/corner/taskbar choreography — never random mid-screen!
+        if model.get("kind") == "gekkiga" and random.random() < 0.40:
+            return "corner_dramatic_slam"
+        weighted_pool = [
+            ("taskbar_climb", 22),
+            ("taskbar_pop", 14),
+            ("edge_peek_left", 15),
+            ("edge_peek_right", 15),
+            ("corner_bottom_right", 13),
+            ("corner_bottom_left", 11),
+            ("edge_hang_top", 6),
+            ("corner_dramatic_slam", 4),
+        ]
+        keys = [k for k, _ in weighted_pool]
+        weights = [w for _, w in weighted_pool]
+        return random.choices(keys, weights=weights, k=1)[0]
 
-    def _compute_placement(self, motion: str) -> tuple[QPoint, str]:
+    def _compute_placement(self, motion: str) -> tuple[QPoint, str, str]:
         screens = QGuiApplication.screens()
         if not screens:
-            return QPoint(200, 200), "right"
+            return QPoint(200, 200), "right", "bottom"
         if self.settings.get("monitor_mode", "all") == "all" and len(screens) > 1:
             screen = random.choice(screens)
         else:
             screen = QGuiApplication.primaryScreen() or screens[0]
 
         avail = screen.availableGeometry()
-        min_x = avail.left() + 12
-        max_x = max(min_x, avail.right() - WINDOW_W - 12)
-        min_y = avail.top() + 12
-        max_y = max(min_y, avail.bottom() - WINDOW_H - 12)
+        min_x = avail.left() + 8
+        max_x = max(min_x, avail.right() - WINDOW_W - 8)
+        min_y = avail.top() + 8
+        max_y = max(min_y, avail.bottom() - WINDOW_H - 8)
 
-        if motion == "edge_peek_left":
-            x = avail.left() - 8
+        if motion in ("taskbar_climb", "taskbar_pop"):
+            x = random.randint(min_x, max_x)
+            y = avail.bottom() - WINDOW_H + 1
+            bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
+            anchor = "bottom"
+        elif motion == "edge_peek_left":
+            x = avail.left()
             y = random.randint(min_y, max_y)
             bubble_side = "right"
+            anchor = "left"
         elif motion == "edge_peek_right":
-            x = avail.right() - WINDOW_W + 8
+            x = avail.right() - WINDOW_W + 1
             y = random.randint(min_y, max_y)
             bubble_side = "left"
-        elif motion == "edge_peek_bottom":
+            anchor = "right"
+        elif motion == "corner_bottom_right":
+            x = avail.right() - WINDOW_W + 1
+            y = avail.bottom() - WINDOW_H + 1
+            bubble_side = "left"
+            anchor = "br"
+        elif motion == "corner_bottom_left":
+            x = avail.left()
+            y = avail.bottom() - WINDOW_H + 1
+            bubble_side = "right"
+            anchor = "bl"
+        elif motion == "edge_hang_top":
             x = random.randint(min_x, max_x)
-            y = avail.bottom() - WINDOW_H + 6
+            y = avail.top()
             bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
-        elif motion == "edge_peek_top":
-            x = random.randint(min_x, max_x)
-            y = avail.top() - 4
-            bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
+            anchor = "top"
+        elif motion == "corner_dramatic_slam":
+            if random.random() < 0.5:
+                x = avail.left()
+                bubble_side = "right"
+                anchor = "bl"
+            else:
+                x = avail.right() - WINDOW_W + 1
+                bubble_side = "left"
+                anchor = "br"
+            y = avail.bottom() - WINDOW_H + 1
         else:
             x = random.randint(min_x, max_x)
-            y = random.randint(min_y, max_y)
+            y = avail.bottom() - WINDOW_H + 1
             bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
+            anchor = "bottom"
 
-        return QPoint(x, y), bubble_side
+        return QPoint(x, y), bubble_side, anchor
 
     def handle_notification(self, raw: dict[str, Any]) -> None:
         if not self.page_ready:
@@ -382,7 +459,7 @@ class MascotOverlayWindow(QMainWindow):
             mood = "happy"
 
         motion = self._pick_motion(raw.get("motion"), model)
-        pos, bubble_side = self._compute_placement(motion)
+        pos, bubble_side, anchor = self._compute_placement(motion)
 
         greetings = model.get("greetings", {}).get(mood) or model.get("greetings", {}).get("happy") or [
             "작업 완료됐어요! ✨"
@@ -399,6 +476,7 @@ class MascotOverlayWindow(QMainWindow):
             "motion": motion,
             "motion_label": MOTION_LABELS.get(motion, motion),
             "bubble_side": bubble_side,
+            "anchor": anchor,
             "greeting": greeting,
             "summary": summary,
             "duration_ms": duration_ms,
@@ -447,7 +525,7 @@ class AntigravityTrayApp:
         self.signals = BridgeSignals()
         LocalMascotHTTPHandler.signals = self.signals
 
-        self.server = http.server.ThreadingHTTPServer((HOST, PORT), LocalMascotHTTPHandler)
+        self.server = ReusableThreadingHTTPServer((HOST, PORT), LocalMascotHTTPHandler)
         self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.server_thread.start()
 
@@ -628,7 +706,28 @@ def main() -> int:
         # Already running on this port
         print(f"[INFO] Antigravity-chan daemon already running ({exc}).")
         return 0
-    return tray_app.run()
+    except Exception:
+        import traceback
+        try:
+            APP_ERROR_LOG.parent.mkdir(parents=True, exist_ok=True)
+            with APP_ERROR_LOG.open("a", encoding="utf-8") as f:
+                f.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] Startup crash:\n")
+                f.write(traceback.format_exc())
+        except Exception:
+            pass
+        return 1
+    try:
+        return tray_app.run()
+    except Exception:
+        import traceback
+        try:
+            APP_ERROR_LOG.parent.mkdir(parents=True, exist_ok=True)
+            with APP_ERROR_LOG.open("a", encoding="utf-8") as f:
+                f.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] Runtime crash:\n")
+                f.write(traceback.format_exc())
+        except Exception:
+            pass
+        return 1
 
 
 if __name__ == "__main__":

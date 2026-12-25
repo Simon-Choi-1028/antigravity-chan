@@ -1,8 +1,53 @@
 {
   "models": [
     {
+      "id": "anime-rig2d",
+      "name": "안티그래비티-쨩 (2D 관절 리깅)",
+      "badge": "2D RIGGED",
+      "kind": "rig2d",
+      "skin": "anime",
+      "theme": "anime",
+      "greetings": {
+        "happy": [
+          "짜잔~! 작업표시줄 잡고 올라왔어요! ✨",
+          "18관절 풀리깅으로 등장 완료! 💫",
+          "반중력 특급 보고 배달 왔어요! 🚀"
+        ],
+        "explain": [
+          "방금 끝난 작업 정리해왔어요! 📝",
+          "짜잔, 여기 완료 브리핑이에요~ ✨"
+        ],
+        "panic": [
+          "으악!! 에러가 발생했어요!! 💦",
+          "잠깐만요! 확인이 필요해요~ 😵"
+        ]
+      }
+    },
+    {
+      "id": "pixel-rig2d",
+      "name": "도트 안티그래비티-쨩 (픽셀 관절 리깅)",
+      "badge": "PIXEL RIG",
+      "kind": "rig2d",
+      "skin": "pixel",
+      "theme": "pixel",
+      "greetings": {
+        "happy": [
+          "▶ 18관절 도트 쨩이 빼꼼 나타났다! ★",
+          "▶ 작업 완료! EXP +512 획득! 🕹️"
+        ],
+        "explain": [
+          "▶ 픽셀 리깅 보고서를 열어보았다!",
+          "▶ 새로운 완료 로그를 발견했다! ★"
+        ],
+        "panic": [
+          "▶ 앗! 야생의 버그가 나타났다!!",
+          "▶ 긴급 이벤트 발생!! HP 주의!"
+        ]
+      }
+    },
+    {
       "id": "anime-2d",
-      "name": "안티그래비티-쨩 (2D 애니)",
+      "name": "안티그래비티-쨩 (2D 일러스트)",
       "badge": "2D ANIME",
       "kind": "2d",
       "theme": "anime",
@@ -45,11 +90,13 @@
         "wave": "WaveHello",
         "explain": "ExplainPoint",
         "spin": "VictorySpin",
-        "panic": "PanicShake"
+        "panic": "PanicShake",
+        "climb": "TaskbarClimb",
+        "peek": "EdgePeek"
       },
       "greetings": {
         "happy": [
-          "3D로 뿅! 작업 완료됐어요~! 🌟",
+          "3D로 빼꼼! 작업 완료됐어요~! 🌟",
           "빙글빙글~ 임무 완료! ✨"
         ],
         "explain": [
@@ -80,7 +127,9 @@
         "wave": "WaveHello",
         "explain": "ExplainPoint",
         "spin": "HappyJump",
-        "panic": "PanicShake"
+        "panic": "PanicShake",
+        "climb": "TaskbarClimb",
+        "peek": "EdgePeek"
       },
       "greetings": {
         "happy": [
@@ -99,7 +148,7 @@
     },
     {
       "id": "pixel-retro",
-      "name": "도트 안티그래비티-쨩 (픽셀아트)",
+      "name": "도트 안티그래비티-쨩 (픽셀 일러스트)",
       "badge": "16-BIT PIXEL",
       "kind": "pixel",
       "theme": "pixel",
