@@ -203,8 +203,8 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         if req_path == "/" or req_path == "/index.html":
             self._serve_file(WEB_DIR / "index.html")
             return
-        if req_path == "/rig2d.js":
-            self._serve_file(WEB_DIR / "rig2d.js")
+        if req_path == "/artmesh2d.js":
+            self._serve_file(WEB_DIR / "artmesh2d.js")
             return
         if req_path.startswith("/vendor/"):
             target = (WEB_DIR / req_path.lstrip("/")).resolve()

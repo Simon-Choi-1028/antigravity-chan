@@ -161,6 +161,7 @@ def main() -> None:
         ("anime_happy.png", "anime-2d", "happy.png", "magenta", False),
         ("anime_explain.png", "anime-2d", "explain.png", "magenta", False),
         ("anime_panic.png", "anime-2d", "panic.png", "magenta", False),
+        ("anime_climb.png", "anime-2d", "climb.png", "magenta", False),
         ("pixel_happy.png", "pixel-retro", "happy.png", "green", True),
         ("pixel_talk.png", "pixel-retro", "explain.png", "green", True),
         ("gekkiga_heroic.png", "gekkiga-manga", "happy.png", "green", False),

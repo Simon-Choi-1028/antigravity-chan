@@ -282,13 +282,16 @@
     background: transparent;
   }
 
-  #rig2d-host {
-    width: 240px;
-    height: 290px;
+  #artmesh-canvas {
+    width: 250px;
+    height: 300px;
     display: none;
-    align-items: flex-end;
-    justify-content: center;
     background: transparent;
+    filter: drop-shadow(0 10px 18px rgba(15, 23, 52, 0.35));
+  }
+  #artmesh-canvas.pixelated {
+    image-rendering: pixelated;
+    filter: drop-shadow(0 6px 0 rgba(16, 20, 42, 0.45));
   }
 
   /* Procedural 2D / Pixel / Gekkiga live motions */
@@ -673,8 +676,8 @@
 
       <div id="char-visual">
         <img id="sprite-img" alt="Antigravity-chan" draggable="false" />
+        <canvas id="artmesh-canvas" width="250" height="300"></canvas>
         <canvas id="three-canvas" width="240" height="290"></canvas>
-        <div id="rig2d-host"></div>
       </div>
     </div>
 
@@ -703,16 +706,17 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/GLTFLoader.js';
-import { Rig2DController } from '/rig2d.js';
+import { ArtMesh2DController } from '/artmesh2d.js';
 
 const stage = document.getElementById('stage');
 const bundle = document.getElementById('mascot-bundle');
 const charSlot = document.getElementById('char-slot');
 const charVisual = document.getElementById('char-visual');
 const spriteImg = document.getElementById('sprite-img');
+const artmeshCanvas = document.getElementById('artmesh-canvas');
 const threeCanvas = document.getElementById('three-canvas');
-const rig2dHost = document.getElementById('rig2d-host');
-const rig2d = new Rig2DController();
+const artMesh = new ArtMesh2DController();
+artMesh.attach(artmeshCanvas);
 const bubble = document.getElementById('bubble');
 const styleBadge = document.getElementById('style-badge');
 const charName = document.getElementById('char-name');
@@ -785,11 +789,55 @@ function ensureThree() {
   animateLoop();
 }
 
+function createToonGradientMap() {
+  const data = new Uint8Array([
+    135, 135, 135, 255,
+    215, 215, 215, 255,
+    255, 255, 255, 255,
+  ]);
+  const tex = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const sharedToonGrad = createToonGradientMap();
+
+function applyAnimeToonShading(root) {
+  root.traverse((obj) => {
+    if (!obj.isMesh && !obj.isSkinnedMesh) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const converted = mats.map((m) => {
+      if (!m) return m;
+      if (m.isMeshToonMaterial) return m;
+      if (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial) {
+        return new THREE.MeshToonMaterial({
+          color: m.color ? m.color.clone() : new THREE.Color(0xffffff),
+          map: m.map || null,
+          gradientMap: sharedToonGrad,
+          transparent: Boolean(m.transparent),
+          opacity: m.opacity ?? 1,
+          alphaTest: m.alphaTest || 0,
+          emissive: m.emissive ? m.emissive.clone() : new THREE.Color(0x000000),
+          emissiveMap: m.emissiveMap || null,
+          emissiveIntensity: m.emissiveIntensity ?? 1,
+          side: m.side,
+        });
+      }
+      return m;
+    });
+    obj.material = Array.isArray(obj.material) ? converted : converted[0];
+  });
+}
+
 async function load3DModel(modelSpec, mood, motion) {
   ensureThree();
   threeActive = true;
   spriteImg.style.display = 'none';
-  rig2dHost.style.display = 'none';
+  artmeshCanvas.style.display = 'none';
+  artMesh.stop();
   threeCanvas.style.display = 'block';
 
   if (current3DRoot) {
@@ -816,6 +864,9 @@ async function load3DModel(modelSpec, mood, motion) {
   }
 
   current3DRoot = gltf.scene;
+  if (modelSpec.toon !== false) {
+    applyAnimeToonShading(current3DRoot);
+  }
   // Auto-center if custom GLB
   const box = new THREE.Box3().setFromObject(current3DRoot);
   const size = new THREE.Vector3();
@@ -889,17 +940,18 @@ function typeText(el, fullText) {
   const chars = Array.from(fullText || '');
   let idx = 0;
   const step = Math.max(1, Math.ceil(chars.length / 42));
-  rig2d.setTalking(chars.length > 0);
+  rig2dSetTalking(chars.length > 0);
   typingTimer = setInterval(() => {
     idx = Math.min(chars.length, idx + step);
     el.textContent = chars.slice(0, idx).join('');
     if (idx >= chars.length) {
       clearInterval(typingTimer);
       typingTimer = null;
-      rig2d.setTalking(false);
+      rig2dSetTalking(false);
     }
   }, 22);
 }
+function rig2dSetTalking(v) { artMesh.setTalking(v); }
 
 // =========================================================
 // AUTO-DISMISS TIMER (PAUSES ON HOVER)
@@ -993,29 +1045,11 @@ window.showMascot = async function(payload) {
   }
   spawnParticles(model.theme || 'anime', mood);
 
-  // Render 2D Rigged Puppet, 3D GLB, or 2D static sprite
+  // Render 3D GLB (anime toon shaded) OR Live2D-style ArtMesh2D on real Nano Banana sprites
   let skipOuterEnter = false;
-  // For rig2d + edge_peek_*, keep the speech bubble upright & legible while the puppet leans out!
-  if (model.kind === 'rig2d') {
-    threeActive = false;
-    threeCanvas.style.display = 'none';
-    spriteImg.style.display = 'none';
-    rig2dHost.style.display = 'flex';
-    rig2d.mount(rig2dHost, model.skin || 'anime');
-    rig2d.playSequence(motion, mood, side);
-    if (
-      motion === 'taskbar_climb' ||
-      motion === 'taskbar_pop' ||
-      motion === 'edge_peek_left' ||
-      motion === 'edge_peek_right'
-    ) {
-      skipOuterEnter = true;
-      bundle.style.opacity = '1';
-      bundle.style.transform = 'none';
-    }
-  } else if (model.kind === '3d') {
-    rig2dHost.style.display = 'none';
-    rig2d.stop();
+  if (model.kind === '3d') {
+    artmeshCanvas.style.display = 'none';
+    artMesh.stop();
     try {
       await load3DModel(model, mood, motion);
       charVisual.classList.add(mood === 'panic' ? 'loop-panic' : 'loop-float');
@@ -1023,27 +1057,23 @@ window.showMascot = async function(payload) {
       console.error('Failed to load 3D model:', err);
       threeActive = false;
       threeCanvas.style.display = 'none';
-      spriteImg.style.display = 'block';
-      spriteImg.classList.remove('pixelated');
-      spriteImg.src = '/models/anime-2d/panic.png';
-      charVisual.classList.add('loop-float');
+      spriteImg.style.display = 'none';
+      artmeshCanvas.style.display = 'block';
+      artmeshCanvas.classList.remove('pixelated');
+      await artMesh.setModel({ kind: '2d', theme: 'anime', sprites: { panic: '/models/anime-2d/panic.png' } }, 'panic', motion, side);
     }
   } else {
-    rig2dHost.style.display = 'none';
-    rig2d.stop();
     threeActive = false;
     threeCanvas.style.display = 'none';
-    spriteImg.style.display = 'block';
-    spriteImg.classList.toggle('pixelated', model.kind === 'pixel');
-    const sprites = model.sprites || {};
-    spriteImg.src = sprites[mood] || sprites.happy || Object.values(sprites)[0] || '';
-
-    let loopCls = 'loop-float';
-    if (mood === 'panic') loopCls = 'loop-panic';
-    else if (model.kind === 'pixel') loopCls = 'loop-pixel-hop';
-    else if (model.kind === 'gekkiga') loopCls = 'loop-gekkiga-menace';
-    else loopCls = ['loop-float', 'loop-bounce', 'loop-sway'][Math.floor(Math.random() * 3)];
-    charVisual.classList.add(loopCls);
+    spriteImg.style.display = 'none';
+    artmeshCanvas.style.display = 'block';
+    artmeshCanvas.classList.toggle('pixelated', model.kind === 'pixel');
+    await artMesh.setModel(model, mood, motion, side);
+    if (motion === 'taskbar_climb' || motion === 'taskbar_pop' || motion === 'edge_peek_left' || motion === 'edge_peek_right') {
+      skipOuterEnter = true;
+      bundle.style.opacity = '1';
+      bundle.style.transform = 'none';
+    }
   }
 
   // Trigger entrance animation + delayed speech bubble pop-in
@@ -1060,14 +1090,11 @@ window.showMascot = async function(payload) {
   startDismissTimer(payload.duration_ms ?? 12000);
 };
 
-// Click character -> cycle cute 3D clip, 2D rig motion, or 2D sprite reaction!
+// Click character -> cycle cute 3D clip or ArtMesh2D reaction!
 charSlot.addEventListener('click', () => {
   if (!currentPayload) return;
   const model = currentPayload.model;
-  if (model.kind === 'rig2d') {
-    const clip = rig2d.cycleReaction();
-    motionLabel.textContent = `2D 관절 모션: ${clip}`;
-  } else if (model.kind === '3d') {
+  if (model.kind === '3d') {
     const names = Object.keys(currentClips);
     if (names.length > 0) {
       reactionIdx = (reactionIdx + 1) % names.length;
@@ -1075,26 +1102,18 @@ charSlot.addEventListener('click', () => {
       motionLabel.textContent = `3D 모션: ${names[reactionIdx]}`;
     }
   } else {
-    const sprites = model.sprites || {};
-    const keys = Object.keys(sprites);
-    if (keys.length > 1) {
-      reactionIdx = (reactionIdx + 1) % keys.length;
-      spriteImg.src = sprites[keys[reactionIdx]];
-    }
-    charVisual.classList.remove('react-spin');
-    void charVisual.offsetWidth;
-    charVisual.classList.add('react-spin');
-    setTimeout(() => charVisual.classList.remove('react-spin'), 620);
+    const clip = artMesh.cycleReaction();
+    motionLabel.textContent = `모션 반응: ${clip}`;
   }
 });
 
-// Subtle eye gaze tracking for rigged 2D puppet
+// Subtle gaze parallax tracking for ArtMesh2D
 window.addEventListener('mousemove', (e) => {
   const rect = charSlot.getBoundingClientRect();
   if (rect.width > 0) {
     const nx = (e.clientX - (rect.left + rect.width / 2)) / 180;
     const ny = (e.clientY - (rect.top + rect.height * 0.35)) / 180;
-    rig2d.setPointer(nx, ny);
+    artMesh.setPointer(nx, ny);
   }
 });
 

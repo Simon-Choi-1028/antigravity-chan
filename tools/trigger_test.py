@@ -77,11 +77,9 @@ def main() -> None:
 
     if args.showcase:
         demos = [
-            ("anime-rig2d", "taskbar_climb", "explain", "1/5 [2D 관절 리깅] 작업표시줄을 잡고 빼꼼→올라오기! 18관절 + 스프링 물리 + 깜빡임/립싱크 적용 ✨"),
-            ("chibi-3d", "edge_peek_right", "happy", "2/5 [3D 치비] 오른쪽 화면 끝에서 빼꼼! Blender 5.1 리깅 8종 클립과 오버래핑 액션!"),
-            ("cyber-3d", "corner_bottom_right", "happy", "3/5 [3D 사이버] 오른쪽 아래 모서리 등장! 궤도 링·홀로그램 날개 실시간 3D 애니메이션!"),
-            ("pixel-rig2d", "edge_peek_left", "explain", "4/5 [픽셀 관절 리깅] 왼쪽 화면 끝에서 빼꼼! 16비트 도트도 18관절로 팔·머리·머리카락이 따로 움직여요!"),
-            ("gekkiga-manga", "corner_dramatic_slam", "happy", "5/5 [극화체] 모서리 두둥!! 네가 명한 모든 작업이 완벽하게 완료됐다!! 지금 당장 확인하라!!"),
+            ("anime-2d", "taskbar_climb", "explain", "1/3 [2D 애니 · ArtMesh] 작업표시줄을 잡고 뿅! 고품질 일러스트에 Live2D식 메쉬 변형 + 스프링 물리 적용 ✨"),
+            ("pixel-retro", "edge_peek_left", "happy", "2/3 [16-BIT 픽셀] 왼쪽 화면 끝에서 빼꼼! 퀘스트 클리어! 경험치 +256 획득!"),
+            ("gekkiga-manga", "corner_dramatic_slam", "happy", "3/3 [극화체] 모서리 두둥!! 네가 명한 모든 작업이 완벽하게 완료됐다!! 지금 당장 확인하라!!"),
         ]
         for mid, mot, mood, text in demos:
             send({"model_id": mid, "motion": mot, "mood": mood, "summary": text, "duration_ms": 5500})
