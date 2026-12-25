@@ -5,21 +5,23 @@ Desktop Mate 스타일의 투명 오버레이 데스크톱 마스코트입니다
 
 ---
 
-## 기본 내장 모델 & 스타일 (7종 · 정식 리깅 전용)
+## 기본 내장 모델 & 스타일 (9종 · 정식 리깅 전용)
 
 | ID | 이름 | 스타일 | 엔진 |
 | :--- | :--- | :--- | :--- |
+| `antigravity-live2d` | 안티그래비티-쨩 (기본) | 오리지널 2D Live2D | 정식 `.moc3` Cubism 4 리깅(`Mao.moc3` 기반 커스텀 텍스처 아틀라스 + 모자/소품 제거 + 헤드 트래킹 네온 헤일로·별 헤어핀) + 물리 엔진 |
+| `antigravity-vrm` | 안티그래비티-쨩 (3D VRM) | 오리지널 3D 애니 셀셰이딩 | CC0 `Vita.vrm` 기반 커스텀 텍스처 + Three.js 3D 발광 네온 헤일로·4각 별 헤어핀 + SpringBone 방향성 중력 물리 |
+| `antigravity-pixel` | 안티그래비티-쨩 도트 | 16-bit 픽셀 Live2D | 정식 `.moc3` 저해상도 WebGL 렌더링(`0.30x`) + `image-rendering: pixelated` |
+| `antigravity-gekkiga` | 안티그래비티-쨩 극화체 | 만화 잉크 Live2D | 고대비 만화 잉크 필터 + 만화 말풍선 |
 | `rice-live2d` | Rice | 2D 애니 Live2D | Live2D Cubism 4 (`.moc3` + `physics3.json` + 모션 4종 + 블링크/시선 추적) |
 | `mao-live2d` | Mao | 2D 애니 Live2D | Live2D Cubism 4 (`.moc3` + `physics3.json` + 표정 8종 + 모션 8종 + 립싱크) |
 | `hiyori-live2d` | Hiyori | 2D 애니 Live2D | Live2D Cubism 4 (`.moc3` + `physics3.json` + 모션 10종 + 립싱크) |
 | `vita-vrm` | Vita (CC0) | 3D 애니 셀셰이딩 | `@pixiv/three-vrm` 풀리깅 + 손가락 + SpringBone 헤어 물리 + 블링크/립싱크 |
 | `shino-vrm` | Shino (CC0) | 3D 애니 셀셰이딩 | `@pixiv/three-vrm` 풀리깅 + 손가락 + SpringBone 헤어 물리 + 블링크/립싱크 |
-| `pixel-live2d` | 도트 Live2D | 16-bit 픽셀 2D | 저해상도 WebGL 렌더링(`0.30x`) + `image-rendering: pixelated` |
-| `gekkiga-live2d` | 극화체 Live2D | 만화 잉크 2D | 고대비 만화 잉크 셰이딩 필터 + 만화 말풍선 |
 
 > **라이선스**:
-> - Live2D 샘플 모델 `Rice`, `Mao`, `Hiyori`는 [Live2D/CubismWebSamples](https://github.com/Live2D/CubismWebSamples) 의 **Live2D Free Material License** 하에 제공됩니다 (상업적 이용 시 Live2D 공식 약관 확인 필요).
-> - 3D VRoid 모델 `Vita.vrm`, `Sendagaya_Shino.vrm`은 [madjin/vrm-samples](https://github.com/madjin/vrm-samples) 의 **CC0 (Public Domain)** 샘플 모델입니다.
+> - Live2D 샘플 모델 `Rice`, `Mao`, `Hiyori` (및 `antigravity-live2d`의 기반 리깅 `Mao.moc3`)는 [Live2D/CubismWebSamples](https://github.com/Live2D/CubismWebSamples) 의 **Live2D Free Material License** 하에 제공됩니다 (상업적 이용 시 Live2D 공식 약관 확인 필요).
+> - 3D VRoid 모델 `Vita.vrm`, `Sendagaya_Shino.vrm` (및 `antigravity-vrm`의 기반 모델 `Vita.vrm`)는 [madjin/vrm-samples](https://github.com/madjin/vrm-samples) 의 **CC0 (Public Domain)** 샘플 모델입니다.
 
 ---
 

@@ -118,6 +118,7 @@ export class VRM3DController {
     this.motion = motion || "taskbar_climb";
     this.bubbleSide = bubbleSide || "left";
     this.anchor = anchor || "bottom";
+    this.hasAgAccessories = Boolean(modelSpec.antigravityAccessories);
     this.clipTime = 0;
     this.poseOverride = null;
 
@@ -174,6 +175,8 @@ export class VRM3DController {
       this.scene.add(vrm.scene);
     }
 
+    this._ensureAntigravityAccessories(vrm);
+
     // Measure actual head & chest bone heights for exact Desktop Mate bust-up framing!
     vrm.scene.position.set(0, 0, 0);
     vrm.scene.rotation.set(0, 0, 0);
@@ -188,10 +191,11 @@ export class VRM3DController {
     this.chestY = cPos.y > 0.3 ? cPos.y : this.headY - 0.25;
 
     // Frame bust-up closely like the Hatsune Miku Desktop Mate screenshots — face, shoulders & hands visible!
-    // Give upside-down hanging slightly extra headroom so gravity-drooped bangs stay unclipped.
+    // Give upside-down hanging or halo accessories slightly extra headroom so nothing clips.
     const isTop = this.anchor === "top";
-    const targetY = this.chestY + (isTop ? 0.04 : 0.08);
-    this.camera.position.set(0, targetY + 0.05, isTop ? 1.82 : 1.56);
+    const targetY = this.chestY + (isTop ? 0.05 : (this.hasAgAccessories ? 0.12 : 0.08));
+    const camZ = isTop ? 1.88 : (this.hasAgAccessories ? 1.76 : 1.56);
+    this.camera.position.set(0, targetY + 0.05, camZ);
     this.camera.lookAt(0, targetY, 0);
 
     // Apply initial pose and warm up SpringBone physics in the target gravity direction!
@@ -248,6 +252,74 @@ export class VRM3DController {
       this.renderer.render(this.scene, this.camera);
     };
     this.rafId = requestAnimationFrame(tick);
+  }
+
+  _makeStar4Mesh(radius, thickness, colorHex) {
+    const shape = new THREE.Shape();
+    const inner = radius * 0.30;
+    for (let i = 0; i < 8; i++) {
+      const a = i * (Math.PI / 4) - Math.PI / 2;
+      const r = i % 2 === 0 ? radius : inner;
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i === 0) shape.moveTo(x, y);
+      else shape.lineTo(x, y);
+    }
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false });
+    geo.center();
+    const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+    return new THREE.Mesh(geo, mat);
+  }
+
+  _ensureAntigravityAccessories(vrm) {
+    if (!vrm._agAccGroup) {
+      const headNode = vrm.humanoid?.getNormalizedBoneNode("head");
+      if (!headNode) return;
+      const group = new THREE.Group();
+      group.name = "AntigravityAccessories";
+
+      // Dual concentric neon cyan-violet halo + soft outer glow
+      const halo = new THREE.Group();
+      const outerRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.118, 0.0052, 14, 64),
+        new THREE.MeshBasicMaterial({ color: 0x3ef0ff })
+      );
+      const innerRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.105, 0.0040, 14, 64),
+        new THREE.MeshBasicMaterial({ color: 0xa66bff })
+      );
+      const glowRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.112, 0.0115, 10, 64),
+        new THREE.MeshBasicMaterial({ color: 0x4df2ff, transparent: true, opacity: 0.25, depthWrite: false })
+      );
+      halo.add(glowRing, outerRing, innerRing);
+      halo.position.set(0, 0.285, -0.01);
+      halo.rotation.x = Math.PI / 2 - 0.14;
+      halo.rotation.z = -0.05;
+      group.add(halo);
+      vrm._agHalo = halo;
+
+      // Crisp 3D 4-point star hairpins on front-side bangs (local -Z faces camera after rotateVRM0 + Math.PI!)
+      const starCyanL = this._makeStar4Mesh(0.022, 0.005, 0x3ef0ff);
+      starCyanL.position.set(-0.072, 0.118, -0.098);
+      starCyanL.rotation.set(0.12, -0.45, 0.18);
+      const starVioletL = this._makeStar4Mesh(0.015, 0.005, 0xa66bff);
+      starVioletL.position.set(-0.088, 0.094, -0.088);
+      starVioletL.rotation.set(0.10, -0.58, -0.22);
+
+      const starCyanR = this._makeStar4Mesh(0.020, 0.005, 0x3ef0ff);
+      starCyanR.position.set(0.074, 0.115, -0.096);
+      starCyanR.rotation.set(0.12, 0.45, -0.18);
+      const starVioletR = this._makeStar4Mesh(0.014, 0.005, 0xa66bff);
+      starVioletR.position.set(0.089, 0.092, -0.086);
+      starVioletR.rotation.set(0.10, 0.58, 0.22);
+
+      group.add(starCyanL, starVioletL, starCyanR, starVioletR);
+      headNode.add(group);
+      vrm._agAccGroup = group;
+    }
+    vrm._agAccGroup.visible = this.hasAgAccessories;
   }
 
   _bone(name) {
@@ -321,6 +393,10 @@ export class VRM3DController {
     if (!vrm) return;
 
     this._updateSpringBoneGravity(vrm, t, ct);
+    if (vrm._agHalo && vrm._agAccGroup?.visible) {
+      vrm._agHalo.position.y = 0.285 + 0.006 * Math.sin(t * 2.6);
+      vrm._agHalo.rotation.z = -0.05 + 0.03 * Math.sin(t * 1.4);
+    }
 
     // 1. Physical slide-in Y offset inside 3D viewport (ZERO opacity fade!)
     // Sideways/top edge peeks are rotated flush by #char-slot & slid by CSS.

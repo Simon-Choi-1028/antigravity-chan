@@ -107,7 +107,7 @@ def load_models() -> list[dict[str, Any]]:
                         continue
                 elif kind == "live2d":
                     rel = m.get("model3", "").lstrip("/")
-                    if not (ROOT_DIR / rel).exists():
+                    if not rel or not (ROOT_DIR / rel).exists():
                         continue
                 models.append(m)
                 known_ids.add(m["id"])
@@ -261,6 +261,9 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
             return
         if req_path in ("/live2d_ctrl.js", "/vrm3d.js"):
             self._serve_file(WEB_DIR / req_path.lstrip("/"))
+            return
+        if req_path == "/halo.png":
+            self._serve_file(ROOT_DIR / "assets" / "meshy_live2d" / "halo.png")
             return
         if req_path.startswith("/vendor/"):
             target = (WEB_DIR / req_path.lstrip("/")).resolve()
@@ -628,11 +631,14 @@ class MascotOverlayWindow(QMainWindow):
 
 
 def make_tray_icon() -> QIcon:
-    icon_src = MODELS_DIR / "anime-2d" / "happy.png"
-    if icon_src.exists():
-        pix = QPixmap(str(icon_src))
-        if not pix.isNull():
-            return QIcon(pix.scaled(64, 64, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+    for icon_src in (
+        ROOT_DIR / "assets" / "meshy_live2d" / "raw" / "00_master.png",
+        MODELS_DIR / "anime-2d" / "happy.png",
+    ):
+        if icon_src.exists():
+            pix = QPixmap(str(icon_src))
+            if not pix.isNull():
+                return QIcon(pix.scaled(64, 64, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
     return QIcon()
 
 

@@ -1,12 +1,12 @@
 /**
  * Real Live2D Cubism 4 Character Controller (live2dcubismcore + pixi.js 6.5 + pixi-live2d-display 0.4)
  *
- * Drives official rigged .moc3 Live2D avatars (Rice, Mao, Hiyori, or any custom .model3.json) with:
+ * Drives official rigged .moc3 Live2D avatars (Antigravity-chan, Rice, Mao, Hiyori, or any custom .model3.json) with:
  * - Authentic Live2D mesh deformation, breathing, blinking, physics3.json hair/cloth simulation
  * - Directional gravity/wind physics when hanging upside-down or peeking sideways from screen edges
  * - Real motion3.json playback (Idle & TapBody groups) and exp3.json facial expressions
  * - Real-time lip-sync synced to the speech bubble typing animation
- * - Cursor gaze tracking via model.focus(...) driving head, eyes, and physics follow-through
+ * - Optional `hideParts` (e.g. hiding witch hat/wand) and head-tracking `haloUrl` sprite overlay
  * - 3 visual rendering styles: 'anime' (crisp high-res), 'pixel' (low-res pixelated canvas),
  *   and 'gekkiga' (high-contrast manga ink filter)
  */
@@ -22,8 +22,11 @@ export class Live2DController {
     this.canvas = null;
     this.app = null;
     this.modelCache = new Map();
+    this.haloCache = new Map();
     this.currentModel = null;
     this.currentUrl = null;
+    this.activeHideParts = [];
+    this.activeHalo = null;
     this.active = false;
     this.styleMode = "anime";
     this.mood = "happy";
@@ -71,15 +74,12 @@ export class Live2DController {
   _computeWindVector(anchor, t, ct, includeImpulse = true) {
     const imp = includeImpulse && ct < 0.8 ? Math.exp(-4.2 * ct) * Math.cos(9.5 * ct) : 0;
     if (anchor === "left") {
-      // Visually verified in Cubism 4: negative wind.x drapes hair DOWN when rotated +90deg CW
       return { x: -2.15 + 0.14 * Math.sin(t * 2.0), y: -0.68 - 0.55 * imp };
     }
     if (anchor === "right") {
-      // Visually verified in Cubism 4: positive wind.x drapes hair DOWN when rotated -90deg CCW
       return { x: 2.15 + 0.14 * Math.sin(t * 2.0), y: -0.68 - 0.55 * imp };
     }
     if (anchor === "top") {
-      // Canvas -Y points screen DOWN (180deg upside-down)
       const asym = this.bubbleSide === "left" ? 0.36 : -0.36;
       return { x: asym + 0.28 * Math.sin(t * 1.5), y: -2.35 + 0.55 * imp };
     }
@@ -108,6 +108,29 @@ export class Live2DController {
     }
   }
 
+  _updateHalo(core) {
+    const halo = this.activeHalo;
+    if (!halo || !this.active || !core) return;
+    let ax = 0, ay = 0, az = 0, by = 0, breath = 0;
+    try { ax = core.getParameterValueById("ParamAngleX") || 0; } catch {}
+    try { ay = core.getParameterValueById("ParamAngleY") || 0; } catch {}
+    try { az = core.getParameterValueById("ParamAngleZ") || 0; } catch {}
+    try { by = core.getParameterValueById("ParamBodyAngleY") || 0; } catch {}
+    try { breath = core.getParameterValueById("ParamBreath") || 0; } catch {}
+
+    const baseX = 180 + (this.currentFraming.haloOffsetX ?? 0);
+    const baseY = 76 + (this.currentFraming.haloOffsetY ?? 0);
+    const bob = Math.sin(this.totalTime * 2.5) * 3.5;
+    halo.position.set(
+      baseX + ax * 0.55,
+      baseY - ay * 0.35 - by * 0.35 - breath * 2.5 + bob
+    );
+    halo.rotation = (az * Math.PI) / 180 * 0.55 + 0.025 * Math.sin(this.totalTime * 1.6);
+    const baseScaleY = halo._agBaseScaleY || 1;
+    halo.scale.y = baseScaleY * (1.0 + clamp(-ay / 90, -0.25, 0.25));
+    halo.alpha = 0.90 + 0.10 * Math.sin(this.totalTime * 4.2);
+  }
+
   _bindPhysicsAndLipSync(model) {
     if (model._agHooksBound) return;
     model._agHooksBound = true;
@@ -115,7 +138,6 @@ export class Live2DController {
     const internal = model.internalModel;
     if (!internal || typeof internal.on !== "function") return;
 
-    // Runs AFTER motionUpdate and BEFORE internal.physics.evaluate(coreModel, t)
     internal.on("afterMotionUpdate", () => {
       if (ctrl.currentModel !== model || !ctrl.active) return;
       const dtSec = Math.min(((ctrl.app?.ticker?.elapsedMS) || 16.67) / 1000, 0.05);
@@ -124,11 +146,17 @@ export class Live2DController {
       ctrl._applyPhysicsOptions(model, ctrl.totalTime, ctrl.clipTime, true);
     });
 
-    // Transient post-saveParameters hook: lip-sync + natural orientation tilt
     internal.on("beforeModelUpdate", () => {
       if (ctrl.currentModel !== model || !ctrl.active) return;
       const core = internal.coreModel;
       if (!core) return;
+
+      // Apply per-model hidden parts (e.g. remove witch hat/wand/rabbit on Antigravity-chan!)
+      if (ctrl.activeHideParts.length > 0 && typeof core.setPartOpacityById === "function") {
+        for (const pid of ctrl.activeHideParts) {
+          try { core.setPartOpacityById(pid, 0); } catch {}
+        }
+      }
 
       if (ctrl.talking && typeof core.setParameterValueById === "function") {
         ctrl.talkPhase += 0.24;
@@ -144,32 +172,26 @@ export class Live2DController {
       if (typeof core.addParameterValueById === "function") {
         let bodyZ = 0;
         let headZ = 0;
-        if (ctrl.anchor === "bl") {
-          bodyZ = -5; headZ = -6;
-        } else if (ctrl.anchor === "br") {
-          bodyZ = 5; headZ = 6;
-        } else if (ctrl.anchor === "left") {
-          bodyZ = -6; headZ = -10;
-        } else if (ctrl.anchor === "right") {
-          bodyZ = 6; headZ = 10;
-        } else if (ctrl.anchor === "top") {
+        if (ctrl.anchor === "bl") { bodyZ = -5; headZ = -6; }
+        else if (ctrl.anchor === "br") { bodyZ = 5; headZ = 6; }
+        else if (ctrl.anchor === "left") { bodyZ = -6; headZ = -10; }
+        else if (ctrl.anchor === "right") { bodyZ = 6; headZ = 10; }
+        else if (ctrl.anchor === "top") {
           bodyZ = 3 * Math.sin(ctrl.totalTime * 1.5);
           headZ = 5 * Math.sin(ctrl.totalTime * 1.5);
         }
-        if (bodyZ !== 0) {
-          try { core.addParameterValueById("ParamBodyAngleZ", bodyZ); } catch {}
-        }
-        if (headZ !== 0) {
-          try { core.addParameterValueById("ParamAngleZ", headZ); } catch {}
-        }
+        if (bodyZ !== 0) { try { core.addParameterValueById("ParamBodyAngleZ", bodyZ); } catch {} }
+        if (headZ !== 0) { try { core.addParameterValueById("ParamAngleZ", headZ); } catch {} }
       }
+
+      ctrl._updateHalo(core);
     });
   }
 
   _applyFraming(model, framing = {}) {
     const scaleMul = framing.scaleMul ?? 1.0;
     const focusX = framing.focusX ?? 0.5;
-    const focusY = framing.focusY ?? 0.28; // anchor Y ratio in model space (0=top, 1=bottom)
+    const focusY = framing.focusY ?? 0.28;
     const posX = framing.posX ?? 0;
     const posY = framing.posY ?? 0;
 
@@ -177,13 +199,41 @@ export class Live2DController {
     const internal = model.internalModel || {};
     const baseW = internal.originalWidth || internal.width || model.width || 1000;
     const baseH = internal.originalHeight || internal.height || model.height || 1000;
-
-    // Bust-up taskbar framing: fit upper body comfortably into 360x360 square canvas
     const baseScale = Math.max(SIZE / baseW, SIZE / baseH) * scaleMul;
     model.scale.set(baseScale);
 
     model.anchor.set(focusX, focusY);
     model.position.set(180 + posX, 180 + posY);
+  }
+
+  async _ensureHalo(haloUrl) {
+    if (!haloUrl) {
+      if (this.activeHalo && this.app) this.app.stage.removeChild(this.activeHalo);
+      this.activeHalo = null;
+      return;
+    }
+    const PIXI = window.PIXI;
+    let sprite = this.haloCache.get(haloUrl);
+    if (!sprite) {
+    const tex = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(PIXI.Texture.from(img));
+      img.onerror = (ev) => reject(new Error(`halo load failed: ${haloUrl}`));
+      img.src = haloUrl;
+    });
+      sprite = new PIXI.Sprite(tex);
+      sprite.anchor.set(0.5, 0.5);
+      sprite.width = 124;
+      sprite.height = 30;
+      sprite._agBaseScaleY = sprite.scale.y;
+      this.haloCache.set(haloUrl, sprite);
+    }
+    if (this.activeHalo && this.activeHalo !== sprite && this.app) {
+      this.app.stage.removeChild(this.activeHalo);
+    }
+    this.activeHalo = sprite;
+    if (!sprite.parent) this.app.stage.addChild(sprite);
+    sprite.visible = true;
   }
 
   _getMotionDefs(model, group) {
@@ -207,6 +257,7 @@ export class Live2DController {
     this.bubbleSide = bubbleSide || "left";
     this.anchor = anchor || "bottom";
     this.currentFraming = modelSpec.framing || {};
+    this.activeHideParts = Array.isArray(modelSpec.hideParts) ? modelSpec.hideParts : [];
     this._ensureApp(this.styleMode);
 
     const url = modelSpec.model3;
@@ -234,7 +285,8 @@ export class Live2DController {
     }
     model.visible = true;
 
-    // Pre-evaluate physics under steady target gravity so hair starts deflected immediately
+    await this._ensureHalo(modelSpec.haloUrl || null);
+
     if (model.internalModel?.physics && model.internalModel?.coreModel) {
       this._applyPhysicsOptions(model, this.totalTime, 1.0, false);
       for (let k = 0; k < 10; k++) {
@@ -242,14 +294,11 @@ export class Live2DController {
       }
     }
     this.clipTime = 0;
-
     this.app.ticker.start();
 
-    // Subtle gaze toward the speech bubble side initially
     const initNx = bubbleSide === "left" ? -0.35 : 0.35;
     this.setPointer(initNx, -0.05);
 
-    // Trigger mood expression if the model defines expressions
     const expDefs = this._getExpressionDefs(model);
     if (expDefs.length > 0 && typeof model.expression === "function") {
       if (this.mood === "panic") {
@@ -260,7 +309,6 @@ export class Live2DController {
       }
     }
 
-    // Play an entrance motion (TapBody fallback to Idle)
     const tapDefs = this._getMotionDefs(model, "TapBody");
     const idleDefs = this._getMotionDefs(model, "Idle");
     if (tapDefs.length > 0 && motion !== "idle") {
@@ -271,7 +319,8 @@ export class Live2DController {
       try { model.motion("Idle", 0); } catch {}
     }
 
-    // Render one immediate frame so grab()/initial paint is never blank
+    model.update(16);
+    this._updateHalo(model.internalModel?.coreModel);
     this.app.renderer.render(this.app.stage);
   }
 
@@ -323,6 +372,11 @@ export class Live2DController {
   stop() {
     this.active = false;
     this.talking = false;
+    if (this.activeHalo && this.app) {
+      this.activeHalo.visible = false;
+      this.app.stage.removeChild(this.activeHalo);
+      this.activeHalo = null;
+    }
     if (this.currentModel && this.app) {
       this.currentModel.visible = false;
       this.app.stage.removeChild(this.currentModel);

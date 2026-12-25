@@ -1,6 +1,89 @@
 {
   "models": [
     {
+      "id": "antigravity-live2d",
+      "name": "안티그래비티-쨩 (정식 .moc3 Live2D)",
+      "kind": "live2d",
+      "style": "anime",
+      "theme": "anime",
+      "model3": "/models/antigravity-live2d/Antigravity.model3.json",
+      "hideParts": ["PartHat", "PartRabbit", "PartWandA", "PartWandB", "PartInk", "PartSmoke"],
+      "haloUrl": "/halo.png",
+      "framing": {
+        "scaleMul": 1.48,
+        "focusY": 0.27,
+        "posX": 0,
+        "posY": 38,
+        "haloOffsetX": 0,
+        "haloOffsetY": 44
+      },
+      "greetings": {
+        "happy": ["다 끝났어요! ✨", "안티그래비티-쨩이에요!"],
+        "explain": ["요청하신 작업 끝났어요."],
+        "panic": ["어? 에러가 났어요! 💦"]
+      }
+    },
+    {
+      "id": "antigravity-vrm",
+      "name": "안티그래비티-쨩 (3D VRM 풀리깅)",
+      "kind": "vrm",
+      "style": "anime",
+      "theme": "anime",
+      "vrm": "/models/antigravity-vrm/model.vrm",
+      "antigravityAccessories": true,
+      "greetings": {
+        "happy": ["다 끝났어요! ✨", "3D 안티그래비티-쨩이에요!"],
+        "explain": ["요청하신 작업 끝났어요."],
+        "panic": ["어? 에러가 났어요! 💦"]
+      }
+    },
+    {
+      "id": "antigravity-pixel",
+      "name": "안티그래비티-쨩 (16-bit 도트 Live2D)",
+      "kind": "live2d",
+      "style": "pixel",
+      "theme": "pixel",
+      "model3": "/models/antigravity-live2d/Antigravity.model3.json",
+      "hideParts": ["PartHat", "PartRabbit", "PartWandA", "PartWandB", "PartInk", "PartSmoke"],
+      "haloUrl": "/halo.png",
+      "framing": {
+        "scaleMul": 1.48,
+        "focusY": 0.27,
+        "posX": 0,
+        "posY": 38,
+        "haloOffsetX": 0,
+        "haloOffsetY": 44
+      },
+      "greetings": {
+        "happy": ["▶ 클리어! ★"],
+        "explain": ["▶ 작업 완료!"],
+        "panic": ["▶ 에러 발생!"]
+      }
+    },
+    {
+      "id": "antigravity-gekkiga",
+      "name": "안티그래비티-쨩 (극화체 만화 Live2D)",
+      "kind": "live2d",
+      "style": "gekkiga",
+      "theme": "gekkiga",
+      "model3": "/models/antigravity-live2d/Antigravity.model3.json",
+      "hideParts": ["PartHat", "PartRabbit", "PartWandA", "PartWandB", "PartInk", "PartSmoke"],
+      "haloUrl": "/halo.png",
+      "framing": {
+        "scaleMul": 1.48,
+        "focusY": 0.27,
+        "posX": 0,
+        "posY": 38,
+        "haloOffsetX": 0,
+        "haloOffsetY": 44
+      },
+      "greetings": {
+        "happy": ["…끝났다."],
+        "explain": ["완수했다."],
+        "panic": ["나니?! 에러다!"]
+      }
+    },
+    {
       "id": "rice-live2d",
       "name": "Rice (Live2D Cubism 4)",
       "kind": "live2d",
@@ -81,44 +164,6 @@
         "happy": ["완료했어요! ✨", "확인해 보세요!"],
         "explain": ["작업 정리 끝났어요."],
         "panic": ["잠깐, 오류예요! 💦"]
-      }
-    },
-    {
-      "id": "pixel-live2d",
-      "name": "도트 Live2D (16-bit 픽셀)",
-      "kind": "live2d",
-      "style": "pixel",
-      "theme": "pixel",
-      "model3": "/models/rice-live2d/Rice.model3.json",
-      "framing": {
-        "scaleMul": 1.68,
-        "focusY": 0.25,
-        "posX": -102,
-        "posY": 36
-      },
-      "greetings": {
-        "happy": ["▶ 클리어! ★"],
-        "explain": ["▶ 작업 완료!"],
-        "panic": ["▶ 에러 발생!"]
-      }
-    },
-    {
-      "id": "gekkiga-live2d",
-      "name": "극화체 Live2D (만화 잉크)",
-      "kind": "live2d",
-      "style": "gekkiga",
-      "theme": "gekkiga",
-      "model3": "/models/mao-live2d/Mao.model3.json",
-      "framing": {
-        "scaleMul": 1.48,
-        "focusY": 0.27,
-        "posX": 0,
-        "posY": 24
-      },
-      "greetings": {
-        "happy": ["…끝났다."],
-        "explain": ["완수했다."],
-        "panic": ["나니?! 에러다!"]
       }
     }
   ]

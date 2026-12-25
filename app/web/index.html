@@ -433,7 +433,7 @@ window.showMascot = async function(payload) {
     try {
       await live2dCtrl.loadAndPlay(model, mood, motion, side, anchor);
     } catch (err) {
-      console.error("Live2D load error:", err);
+      console.error("Live2D load error:", err && (err.message || (err.target && err.target.src) || err));
       live2dCanvas.style.display = "none";
     }
   }

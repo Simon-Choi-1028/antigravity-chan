@@ -95,7 +95,7 @@ def send(payload: dict) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Trigger Antigravity-chan desktop mascot & toggle notification sources")
-    p.add_argument("--model", default=None, help="Model ID (rice-live2d, mao-live2d, hiyori-live2d, vita-vrm, shino-vrm, pixel-live2d, gekkiga-live2d)")
+    p.add_argument("--model", default=None, help="Model ID (antigravity-live2d, antigravity-vrm, antigravity-pixel, antigravity-gekkiga, rice-live2d, mao-live2d, hiyori-live2d, vita-vrm, shino-vrm, ...)")
     p.add_argument("--motion", default=None, help="Motion key (taskbar_climb, taskbar_pop, edge_peek_left, edge_peek_right, corner_bottom_right, corner_bottom_left, edge_hang_top, corner_dramatic_slam)")
     p.add_argument("--mood", default="happy", choices=["happy", "explain", "panic"])
     p.add_argument("--source", default="manual", choices=["manual", "ai_agents", "messengers", "phone_link"], help="Notification source category for gating tests")
@@ -139,11 +139,12 @@ def main() -> None:
 
     if args.showcase:
         demos = [
-            ("rice-live2d", "taskbar_climb", "explain", "다 끝났어요! 확인해 보세요."),
-            ("mao-live2d", "edge_peek_right", "happy", "짜잔, 완료했어요! ✨"),
+            ("antigravity-live2d", "taskbar_climb", "explain", "안티그래비티-쨩 Live2D 완성! ✨"),
+            ("antigravity-vrm", "taskbar_climb", "explain", "3D VRM 안티그래비티-쨩 등장! ✨"),
+            ("antigravity-pixel", "edge_peek_left", "happy", "▶ 도트 Live2D 클리어! ★"),
+            ("antigravity-gekkiga", "corner_bottom_right", "explain", "두둥!! 완수했다."),
             ("hiyori-live2d", "corner_bottom_left", "happy", "수고하셨어요! 끝났어요 ✨"),
             ("vita-vrm", "edge_peek_left", "explain", "3D VRM 중력 물리 OK!"),
-            ("pixel-live2d", "edge_peek_left", "explain", "▶ 클리어! ★"),
         ]
         for mid, mot, mood, text in demos:
             send({"model_id": mid, "motion": mot, "mood": mood, "summary": text, "duration_ms": 5500})
