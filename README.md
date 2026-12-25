@@ -84,4 +84,4 @@ powershell -ExecutionPolicy Bypass -File installer\build_installer.ps1
 
 ## 개발 인수인계 문서
 
-다른 기기에서 개발을 이어갈 때의 핵심 설계 판단, 모듈 구조, 환경 세팅 및 확장 포인트는 [docs/DEVELOPMENT_NOTES.md](docs/DEVELOPMENT_NOTES.md)에 정리되어 있습니다.
+사용자 요청 내역, 사고과정 요약 및 수행 결과는 [docs/DEVELOPMENT_NOTES.md](docs/DEVELOPMENT_NOTES.md)에 정리되어 있습니다.

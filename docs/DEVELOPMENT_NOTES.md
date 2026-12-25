@@ -1,43 +1,27 @@
-# 개발 인수인계 및 설계 요약 (Development Notes)
+# 프로젝트 요청 내역 · 사고과정 · 수행 결과
 
-다른 기기에서 프로젝트를 이어서 개발할 때 참고할 수 있도록 핵심 설계 판단과 코드 구조를 요약한 문서입니다.
+## 1. 사용자 명령 (요청 내역)
 
-## 1. 핵심 설계 판단 요약
+1. **기본 콘셉트 및 공개 배포**: 알람이 뜨거나 작업이 완료되면 모니터 모서리·작업표시줄에서 귀엽게 등장해 간결한 말풍선으로 완료 내용을 설명해주는 Desktop Mate 스타일 데스크톱 마스코트를 제작하고, 에셋과 필요한 파일을 모두 포함해 공개 GitHub 레포지토리에 업로드할 것.
+2. **알림 연동 및 에이전트별 캐릭터 분리**: AI 에이전트(안티그래비티 · 코덱스 · 클로드코드), 메신저, Windows 휴대폰과 연결 알림을 개별적으로 켜고 끌 수 있게 하고, 알람 종류에 따라 안티그래비티-쨩 / 코덱스-쨩 / 클로드코드-쨩이 구분되어 등장하게 할 것.
+3. **상호작용 · 성능 · 설치 편의성**: 화면 클릭을 막지 않는 투명 영역 클릭 통과, 전역 마우스 시선 트래킹, 머리 쓰다듬기 반응, 최대 120 FPS 구동 및 메모리 프리로드, 우클릭 대신 쓸 수 있는 별도 제어판 GUI, 커스텀 MMD 모델 호환성, Windows 설치파일(`AntigravityChanSetup.exe`)을 갖출 것.
+4. **캐릭터 라인업 정리**: 기존 샘플 에셋과 극화체를 모두 제거하고, 히스이 텐야·홀로라이브 시라카미 후부키 Live2D 버전별 모델(기본 · 만능 안경 · 쿠로카미 얼터, 공식 상반신 기준) 및 직접 디자인한 오리지널 캐릭터 6종(`antigravity-a/b`, `codex-a/b`, `claude-a/b`)으로 구성할 것.
+5. **3D 카툰 보행 및 2D 손 빼꼼 분리 · 디자인 QA/QC**: 어색한 2D 평면 걷기를 없애고 걷는 모션은 카툰 렌더링된 3D 모델로 한정하며, 2D·Live2D 모델은 캐릭터 크기에 비례하는 자연스러운 원화 손으로 작업표시줄·열린 창 상단·모니터 베젤에서 빼꼼(및 잘림 없는 잡아당기기)하도록 구현한 뒤 전 기능과 디자인 QA/QC를 마무리할 것.
 
-투명 데스크톱 오버레이 위에서 2D·Live2D·3D 캐릭터를 동시에 구동하기 위해 `PySide6` + `QtWebEngine`(120 FPS WebGL)과 Win32 `WS_EX_LAYERED | WS_EX_TRANSPARENT` 히트맵 폴링 구조를 채택했습니다. 정면 2D 일러스트와 3D 모델의 표현 특성을 분리하여, 보행(작업표시줄 산책)은 셀 셰이딩·외곽선이 적용된 3D 모델(`Toon3DController`) 전용으로 제한하고 2D·Live2D 모델은 작업표시줄·창 상단·모니터 베젤을 잡고 빼꼼하는 연출에 집중하도록 구성했습니다. 배포 환경에서는 Python 의존성 없이 바로 실행되도록 `PyInstaller` 번들과 `Inno Setup` 설치파일(`AntigravityChanSetup.exe`)로 패키징했습니다.
+## 2. 사고과정
 
-## 2. 디렉터리 및 모듈 구조
+데스크톱 화면 위에서 사용자 작업을 방해하지 않으면서 자연스럽게 알림을 전달하기 위해, 투명 오버레이 창에서 실제 캐릭터와 말풍선 픽셀에만 마우스 입력을 허용하고 나머지 여백은 클릭을 통과시키는 구조를 선택했습니다. 캐릭터 연출에서는 정면 2D 일러스트와 3D 모델의 구조적 차이를 고려해, 작업표시줄 위 보행은 셀 셰이딩과 외곽선이 적용된 3D 모델이 전담하고 2D·Live2D 모델은 화면 모서리와 열린 창 상단을 잡고 빼꼼하는 연출에 집중하도록 역할을 분리했습니다. 또한 알림 출처별로 안티그래비티·코덱스·클로드코드 페르소나를 자동 매칭해 직관성을 높이고, 전역 시선 추적·쓰다듬기 상호작용과 전용 제어판 GUI를 결합해 사용성을 완성했습니다. 마지막으로 별도 개발 환경 없이 다른 기기에서도 즉시 설치·실행할 수 있도록 단일 Windows 설치파일과 공개 GitHub 릴리스 형태로 패키징했습니다.
 
-- `app/mascot_app.py`: 시스템 트레이 데몬, 로컬 HTTP 브리지(`127.0.0.1:47821`), Win32 픽셀 클릭 통과 제어, 열려있는 창 상단(`DwmGetWindowAttribute`) 추적, 알림 소스 라우팅.
-- `app/control_panel.py`: 캐릭터 카드 그리드, 상반신/전신 모드, 알림 소스 ON/OFF, 인터랙션 설정 및 빠른 테스트 GUI.
-- `app/notification_watcher.py`: Windows 토스트 알림(메신저·휴대폰과 연결·AI 에이전트) 감지 워처.
-- `app/web/index.html`: 투명 스테이지 레이아웃, 말풍선 위치/타이핑, 전역 마우스 시선 및 쓰다듬기 입력 라우팅, `32×32` 알파 히트맵 생성.
-- `app/web/toon3d.js`: Three.js 기반 카툰 3D 보행 컨트롤러 (`MeshToonMaterial` 2단 셀 램프, 스킨드 역-껍질 외곽선, 발밑 그림자, 호버 정지 및 정면 회전).
-- `app/web/sd_rig.js`: PixiJS 계층 본 기반 2D 파츠 리깅 컨트롤러 (층별 눈동자 시선, 눈깜빡임/눈웃음, 립싱크, 베젤/창 상단 마스크 및 손 빼꼼).
-- `app/web/live2d_ctrl.js`: Cubism 4 `.moc3` Live2D 컨트롤러 (눈 거리 비례 손 빼꼼 배치, 눈 추적 안경 오버레이, 물리 연산).
-- `app/web/vrm3d.js` / `app/web/mmd3d.js`: 커스텀 `.vrm` 및 `.pmx`/`.pmd`(선택 `.vmd`) 로더.
-- `models/registry.json`: 내장 13종 모델 메타데이터 정의 (`toon3d` 3종, `sd` 7종, `live2d` 3종).
-- `hooks/` & `install_hook.py`: Antigravity · Claude Code · Codex 작업 완료 훅 스크립트 및 자동 등록기.
-- `tools/`: 캐릭터 파츠 분리, 원화 손 매팅(`build_painted_grip_hands.py`), 3D 꼬리 웨이트 보정(`fix_codex_3d_tail.py`), 카드 썸네일 생성(`build_all_card_thumbs.py`) 파이프라인.
-- `installer/`: `antigravity_chan.spec`(`PyInstaller`) 및 `AntigravityChan.iss`(`Inno Setup`), 원클릭 빌드 스크립트 `build_installer.ps1`.
+## 3. 수행 결과
 
-## 3. 새 기기에서 개발 환경 세팅 및 빌드
-
-```powershell
-git clone https://github.com/Simon-Choi-1028/antigravity-chan.git
-cd antigravity-chan
-
-python -m venv .venv
-.venv\Scripts\pip install -r requirements.txt
-
-# 데몬 + 제어판 실행
-.venv\Scripts\python app\mascot_app.py --panel
-
-# 설치파일(dist\AntigravityChanSetup.exe) 재빌드 (Inno Setup 6 필요)
-powershell -ExecutionPolicy Bypass -File installer\build_installer.ps1
-```
-
-## 4. 향후 확장 포인트
-
-- **3D 카툰 모델 추가**: `models/<id>/walk.glb`(Mixamo 호환 biped 클립)와 `rig.glb`, `thumb.png`를 추가하고 `models/registry.json`에 `"kind": "toon3d", "canWalk": true` 항목을 등록하면 즉시 산책 풀에 합류합니다.
-- **2D / Live2D 모델 추가**: `models/`(또는 설치 버전의 `%LOCALAPPDATA%\Antigravity-chan\custom_models\`) 아래에 폴더를 넣고 제어판의 `모델 다시 스캔`을 누르면 자동 등록됩니다.
+- **내장 캐릭터 13종 구축 (`models/registry.json`)**
+  - **3D 카툰 산책 3종 (`toon3d`)**: `antigravity-3d`(3D 프리즘 헤일로 포함), `codex-3d`(백룡 뿔·꼬리 웨이트 보정), `claude-3d`. 따뜻한 2단 셀 셰이딩, 스킨드 외곽선, 발밑 그림자, `±70°` 3/4 측면 보행, 마우스 호버/쓰다듬기 시 정지 및 정면 회전을 구현했습니다.
+  - **2D 파츠 리깅 7종 (`sd`)**: 오리지널 6종(`antigravity-a/b`, `codex-a/b`, `claude-a/b`) 및 `hisui-tenya`. 층별 눈동자 시선, 눈깜빡임/눈웃음, 립싱크, 2관절 팔/머리카락 스프링 물리와 원화 스타일 손 빼꼼(`models/shared_hands/`)을 적용했습니다.
+  - **홀로라이브 후부키 Live2D 3종 (`live2d`)**: 기본 백여우, 눈 위치 추적 만능 안경, 쿠로카미 흑여우 얼터(상반신 전용 고정 및 실시간 눈 거리 비례 손 빼꼼 배치).
+- **데스크톱 펫 연출 및 상호작용 (`app/mascot_app.py`, `app/web/`)**
+  - 작업표시줄 손만 빼꼼, 작업표시줄 짚고 상반신 내밀기, 열려있는 창 상단 빼꼼(창 이동 실시간 추적), 좌·우·상단 베젤 빼꼼, 화면 경계 내 전신 잡아당기기, 3D 작업표시줄 산책을 구현했습니다.
+  - 120 FPS WebGL 렌더링, RAM/GPU 프리로드, Win32 `WS_EX_TRANSPARENT` 픽셀 클릭 통과, 전역 마우스 시선 트래킹, 상태별 동적 히트박스 머리 쓰다듬기(하트·눈웃음 반응), 캐릭터 밀착형 미니멀 말풍선을 적용했습니다.
+- **알림 연동 · 제어판 GUI · 배포 (`app/control_panel.py`, `installer/`)**
+  - Antigravity · Claude Code · Codex 완료 훅 자동 설치기(`install_hook.py`) 및 메신저·Windows 휴대폰과 연결 토스트 워처를 탑재했습니다.
+  - 투명 배경 바스트/실제 3D 카툰 썸네일과 한글 배지(`3D 카툰` · `2D 리깅` · `Live2D`)를 갖춘 제어판 GUI를 완성했습니다.
+  - 전체 소스·에셋을 공개 레포지토리(`https://github.com/Simon-Choi-1028/antigravity-chan`)에 푸시하고, `AntigravityChanSetup.exe`(`227.9 MB`)를 Release `v1.0.0`에 배포했습니다.
