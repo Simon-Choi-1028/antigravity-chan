@@ -602,19 +602,25 @@ def split_parts(normal_im: Image.Image) -> None:
             outer_pts.append((cx_i + side_sgn * w_out, cy_i))
             inner_pts.append((cx_i - side_sgn * w_in, cy_i))
         poly = outer_pts + list(reversed(inner_pts))
-        sd.polygon(poly, fill=(242, 246, 248, 212))
-        # Subtle warm arm skin shining through sheer white silk
-        sd.line([(sx, sy + 6 * S), (ex, ey - 2 * S)], fill=(252, 232, 224, 130), width=int(16 * S))
-        # Crisp glossy white sheer fold highlight along outer curve
+        sd.polygon(poly, fill=(242, 246, 248, 242))
+        # Draw translucent skin/highlight/shadow/straps on separate layers & alpha_composite
+        # so Pillow NEVER overwrites base sleeve alpha downward!
+        skin_ly = Image.new("RGBA", (W * S, H * S), (0, 0, 0, 0))
+        ImageDraw.Draw(skin_ly, "RGBA").line([(sx, sy + 6 * S), (ex, ey - 2 * S)], fill=(252, 234, 226, 135), width=int(16 * S))
+        sleeve.alpha_composite(skin_ly)
+        hl_ly = Image.new("RGBA", (W * S, H * S), (0, 0, 0, 0))
         hl_pts = [(p[0] - side_sgn * 5 * S, p[1]) for p in outer_pts[2:-2]]
-        sd.line(hl_pts, fill=(255, 255, 255, 195), width=int(5.5 * S), joint="curve")
-        # Delicate cool-jade inner shadow outline
+        ImageDraw.Draw(hl_ly, "RGBA").line(hl_pts, fill=(255, 255, 255, 195), width=int(5.5 * S), joint="curve")
+        sleeve.alpha_composite(hl_ly)
+        sh_ly = Image.new("RGBA", (W * S, H * S), (0, 0, 0, 0))
         sh_pts = [(p[0] + side_sgn * 2 * S, p[1]) for p in outer_pts[1:]]
-        sd.line(sh_pts, fill=(182, 198, 206, 150), width=int(2.0 * S), joint="curve")
-        # Gold shoulder ribbon strap matching original design
-        sd.line([(sx - side_sgn * 10 * S, sy + 12 * S), (sx + side_sgn * 16 * S, sy + 4 * S)], fill=(208, 172, 122, 225), width=int(2.8 * S))
-        # Smooth rounded cuff seat overlapping behind forearm
-        sd.ellipse([ex - 19 * S, ey - 10 * S, ex + 19 * S, ey + 14 * S], fill=(242, 246, 248, 220))
+        ImageDraw.Draw(sh_ly, "RGBA").line(sh_pts, fill=(182, 198, 206, 165), width=int(2.0 * S), joint="curve")
+        sleeve.alpha_composite(sh_ly)
+        st_ly = Image.new("RGBA", (W * S, H * S), (0, 0, 0, 0))
+        std = ImageDraw.Draw(st_ly, "RGBA")
+        std.line([(sx - side_sgn * 10 * S, sy + 12 * S), (sx + side_sgn * 16 * S, sy + 4 * S)], fill=(208, 172, 122, 240), width=int(2.8 * S))
+        std.ellipse([ex - 19 * S, ey - 10 * S, ex + 19 * S, ey + 14 * S], fill=(242, 246, 248, 242))
+        sleeve.alpha_composite(st_ly)
         out_u = sleeve.resize((W, H), Image.Resampling.LANCZOS)
         # Soft feather on outer edge only
         ua = np.array(out_u)
@@ -651,10 +657,10 @@ def split_parts(normal_im: Image.Image) -> None:
         hga[..., 3] = np.where(hkeep[hlbl], hga[..., 3], 0).astype(np.uint8)
     Image.fromarray(hga, "RGBA").save(parts_dir / "hagoromo.png")
 
-    # 9. Torso + Pink Hip Beads + Legs + Boots (clip outer sleeve overhangs cleanly so ZERO ghost arms/hands!)
+    # 9. Torso + Pink Hip Beads + Legs + Boots (tight around qipao waist so ZERO static white sleeve slivers!)
     m_torso = _soft_poly(
         H, W,
-        [(246, 260), (434, 260), (440, 440), (456, 515), (446, 1080), (234, 1080), (224, 515), (240, 440)],
+        [(264, 260), (416, 260), (406, 335), (406, 455), (456, 486), (446, 1080), (234, 1080), (224, 486), (274, 455), (274, 335)],
         feather=3.0,
     )
     # Subtract upper arms/forearms cleanly EXCEPT keep pink hip beads 100% opaque circles!
@@ -684,6 +690,8 @@ def split_parts(normal_im: Image.Image) -> None:
         "hasCrownAcc": True,
         "hasLayeredEyes": True,
         "hasForearms": True,
+        "restArmL": -0.10,
+        "restArmR": 0.06,
         "headBox": [210, 36, 466, 290],
         "eyeLayer": {"maxDX": 5.8, "maxDY": 3.4},
         "pivots": {

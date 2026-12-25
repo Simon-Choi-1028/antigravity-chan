@@ -231,6 +231,25 @@ def _build_coherent_sd_rig(
     _apply_mask(head_im, _soft_poly(H, W, side_l_poly, feather=5.0)).save(parts_dir / "side_hair_l.png")
     _apply_mask(head_im, _soft_poly(H, W, side_r_poly, feather=5.0)).save(parts_dir / "side_hair_r.png")
 
+    # When restArmL/R rotates T-pose arms down into relaxed A-pose, save composite A-pose as normal.png
+    # so derived pixel-art sprites (`antigravity-pixel`) inherit the natural relaxed pose!
+    if abs(rest_arm_l) > 0.05 or abs(rest_arm_r) > 0.05:
+        comp = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        comp.alpha_composite(Image.fromarray(bh_arr, "RGBA"))
+        comp.alpha_composite(cap)
+        arm_l_im = _apply_mask(full_im, m_arm_l).rotate(
+            float(np.rad2deg(-rest_arm_l)), center=sh_l, resample=Image.Resampling.BICUBIC
+        )
+        arm_r_im = _apply_mask(full_im, m_arm_r).rotate(
+            float(np.rad2deg(-rest_arm_r)), center=sh_r, resample=Image.Resampling.BICUBIC
+        )
+        comp.alpha_composite(arm_l_im)
+        comp.alpha_composite(arm_r_im)
+        comp.alpha_composite(head_im)
+        if crown_mask is not None:
+            comp.alpha_composite(_apply_mask(full_im, crown_mask))
+        comp.save(out_dir / "normal.png")
+
     # Update thumb.png from crisp coherent face/head
     th_bg = Image.new("RGBA", (220, 220), (20, 24, 38, 255))
     h_crop = full_im.crop((90, 24, 630, ny + 72))

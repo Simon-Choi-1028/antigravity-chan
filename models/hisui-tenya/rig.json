@@ -9,6 +9,8 @@
   "hasCrownAcc": true,
   "hasLayeredEyes": true,
   "hasForearms": true,
+  "restArmL": -0.1,
+  "restArmR": 0.06,
   "headBox": [
     210,
     36,
