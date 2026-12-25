@@ -2,8 +2,8 @@
   "width": 720,
   "height": 1080,
   "fullBody": true,
-  "bustZoom": 1.55,
-  "bustFocusY": 0.45,
+  "bustZoom": 1.56,
+  "bustFocusY": 0.44,
   "hasTail": false,
   "hasHagoromo": false,
   "hasCrownAcc": false,
@@ -12,31 +12,31 @@
   "pivots": {
     "neck": [
       360,
-      528
+      536
     ],
     "shoulderL": [
       268,
-      560
+      568
     ],
     "shoulderR": [
       452,
-      560
+      568
     ],
     "templeL": [
-      220,
-      327
+      168,
+      332
     ],
     "templeR": [
-      500,
-      327
+      551,
+      332
     ],
     "crown": [
       360,
-      130
+      140
     ],
     "tail": [
       360,
-      740
+      760
     ]
   },
   "face": {

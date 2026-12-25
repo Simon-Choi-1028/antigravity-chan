@@ -205,6 +205,11 @@ def load_models() -> list[dict[str, Any]]:
                     rel = m.get("model3", "").lstrip("/")
                     if not rel or not (ROOT_DIR / rel).exists():
                         continue
+                    fb_dir = m.get("fullBodyAssetsDir", "").lstrip("/")
+                    if fb_dir and not (ROOT_DIR / fb_dir / "parts" / "torso.png").exists():
+                        m = dict(m)
+                        m.pop("fullBodyAssetsDir", None)
+                        m["supportsFullBody"] = False
                 elif kind == "gekkiga":
                     rel = m.get("assetsDir", "").lstrip("/")
                     if not rel or not (ROOT_DIR / rel / "normal.png").exists():
@@ -223,7 +228,12 @@ def load_models() -> list[dict[str, Any]]:
             print(f"[WARN] Failed reading registry.json: {exc}")
 
     # Auto-discover any extra custom models dropped in models/<folder>/ or %LOCALAPPDATA%\Antigravity-chan\custom_models\<folder>\
-    legacy_skip = {"anime-2d", "gekkiga-manga", "pixel-retro", "_mmd_smoke_test"} if os.environ.get("AG_ALLOW_MMD_SMOKE") != "1" else {"anime-2d", "gekkiga-manga", "pixel-retro"}
+    legacy_skip = {
+        "anime-2d", "gekkiga-manga", "pixel-retro",
+        "fubuki-full-rig", "fubuki-glasses-full-rig", "fubuki-kurokami-full-rig",
+    }
+    if os.environ.get("AG_ALLOW_MMD_SMOKE") != "1":
+        legacy_skip.add("_mmd_smoke_test")
     scan_roots: list[tuple[Path, str]] = [(MODELS_DIR, "/models")]
     if CUSTOM_MODELS_DIR != MODELS_DIR and CUSTOM_MODELS_DIR.exists():
         scan_roots.append((CUSTOM_MODELS_DIR, "/custom_models"))
@@ -604,6 +614,8 @@ class MascotOverlayWindow(QMainWindow):
         self._last_ptr_pos: tuple[int, int] | None = None
         self._last_ptr_payload: tuple[float, float, int, int] | None = None
         self._pet_since: float | None = None
+        self._dragging_bubble: bool = False
+        self._drag_last_global: tuple[int, int] | None = None
         self._win_h: int = WINDOW_H_BUST
 
         self.setWindowTitle("Antigravity-chan")
@@ -721,13 +733,33 @@ class MascotOverlayWindow(QMainWindow):
             self._bubble_hover_since = None
             self._set_click_through(True)
             return
-        if sys.platform == "win32" and self._is_click_through is False:
+        lbtn_down = False
+        if sys.platform == "win32":
             try:
-                if ctypes.windll.user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000:
-                    return  # Keep interactive during bubble drag!
+                lbtn_down = bool(ctypes.windll.user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
             except Exception:
-                pass
+                lbtn_down = False
         cur = QCursor.pos()
+        if self._dragging_bubble:
+            if lbtn_down and self._drag_last_global is not None:
+                dx = cur.x() - self._drag_last_global[0]
+                dy = cur.y() - self._drag_last_global[1]
+                if dx or dy:
+                    self.move(self.x() + dx, self.y() + dy)
+                self._drag_last_global = (cur.x(), cur.y())
+                return
+            self._dragging_bubble = False
+            self._drag_last_global = None
+        if lbtn_down and self._is_click_through is False:
+            lx0 = cur.x() - self.x()
+            ly0 = cur.y() - self.y()
+            in_b0, _ = self._point_hits_ui(lx0, ly0)
+            b = self._hitmap.get("bubble")
+            on_close = isinstance(b, (list, tuple)) and len(b) == 4 and lx0 >= (b[0] + b[2] - 24) and ly0 <= (b[1] + 22)
+            if in_b0 and not on_close:
+                self._dragging_bubble = True
+                self._drag_last_global = (cur.x(), cur.y())
+            return  # Keep interactive during click/drag!
         lx = cur.x() - self.x()
         ly = cur.y() - self.y()
 
@@ -1018,6 +1050,8 @@ class MascotOverlayWindow(QMainWindow):
         self._last_ptr_pos = None
         self._last_ptr_payload = None
         self._pet_since = None
+        self._dragging_bubble = False
+        self._drag_last_global = None
         self._set_click_through(True, force=True)
 
         # Enforce exact screen-edge geometry before and after show() (Qt6/DWM quirk fix)
@@ -1061,6 +1095,8 @@ class MascotOverlayWindow(QMainWindow):
         self._last_ptr_pos = None
         self._last_ptr_payload = None
         self._pet_since = None
+        self._dragging_bubble = False
+        self._drag_last_global = None
         self._set_click_through(True)
         self.hide()
 

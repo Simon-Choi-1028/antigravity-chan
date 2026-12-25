@@ -497,8 +497,20 @@ hitCanvas.width = HIT_GRID;
 hitCanvas.height = HIT_GRID;
 const hitCtx = hitCanvas.getContext("2d", { willReadFrequently: true });
 
+function effectiveModelSpec(model, framingMode) {
+  if (model && framingMode === "full" && model.fullBodyAssetsDir) {
+    return {
+      ...model,
+      kind: "sd",
+      assetsDir: model.fullBodyAssetsDir,
+      haloUrl: null,
+    };
+  }
+  return model;
+}
+
 function activeCanvasEl() {
-  const k = currentPayload?.model?.kind;
+  const k = (currentPayload?.effectiveModel || currentPayload?.model)?.kind;
   if (k === "live2d") return live2dCanvas;
   if (k === "sd") return sdCanvas;
   if (k === "gekkiga") return gekkigaCanvas;
@@ -755,7 +767,12 @@ async function preloadAllModels() {
       if (preloadPaused) break;
       if (preloadedIds.has(m.id)) continue;
       try {
-        if (m.kind === "live2d") await live2dCtrl.preload(m);
+        if (m.kind === "live2d") {
+          await live2dCtrl.preload(m);
+          if (m.fullBodyAssetsDir) {
+            await sdCtrl.preload(effectiveModelSpec(m, "full"));
+          }
+        }
         else if (m.kind === "sd") await sdCtrl.preload(m);
         else if (m.kind === "gekkiga") await gekkigaCtrl.preload(m);
         else if (m.kind === "pixel") await pixelCtrl.preload(m);
@@ -819,6 +836,8 @@ window.showMascot = async function(payload) {
   const side = payload.bubble_side || "left";
   const anchor = payload.anchor || "bottom";
   const framingMode = payload.framing_mode || "bust";
+  const effModel = effectiveModelSpec(model, framingMode);
+  payload.effectiveModel = effModel;
   const isFull = framingMode === "full";
   currentAnchor = anchor;
 
@@ -847,50 +866,50 @@ window.showMascot = async function(payload) {
 
   const text = (payload.summary || payload.greeting || "완료했어요! ✨").trim();
 
-  if (model.kind === "vrm") {
+  if (effModel.kind === "vrm") {
     vrmCanvas.style.display = "block";
     try {
-      await vrmCtrl.loadAndPlay(model, mood, motion, side, anchor);
+      await vrmCtrl.loadAndPlay(effModel, mood, motion, side, anchor);
     } catch (err) {
       console.error("VRM load error:", err);
       vrmCanvas.style.display = "none";
     }
-  } else if (model.kind === "mmd") {
+  } else if (effModel.kind === "mmd") {
     mmdCanvas.style.display = "block";
     try {
-      await mmdCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
+      await mmdCtrl.loadAndPlay(effModel, mood, motion, side, anchor, framingMode);
     } catch (err) {
       console.error("MMD load error:", err);
       mmdCanvas.style.display = "none";
     }
-  } else if (model.kind === "live2d") {
+  } else if (effModel.kind === "live2d") {
     live2dCanvas.style.display = "block";
     try {
-      await live2dCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
+      await live2dCtrl.loadAndPlay(effModel, mood, motion, side, anchor, framingMode);
     } catch (err) {
       console.error("Live2D load error:", err && (err.message || (err.target && err.target.src) || err));
       live2dCanvas.style.display = "none";
     }
-  } else if (model.kind === "pixel") {
+  } else if (effModel.kind === "pixel") {
     pixelCanvas.style.display = "block";
     try {
-      await pixelCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
+      await pixelCtrl.loadAndPlay(effModel, mood, motion, side, anchor, framingMode);
     } catch (err) {
       console.error("Pixel rig error:", err);
       pixelCanvas.style.display = "none";
     }
-  } else if (model.kind === "gekkiga") {
+  } else if (effModel.kind === "gekkiga") {
     gekkigaCanvas.style.display = "block";
     try {
-      await gekkigaCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
+      await gekkigaCtrl.loadAndPlay(effModel, mood, motion, side, anchor, framingMode);
     } catch (err) {
       console.error("Gekkiga rig error:", err);
       gekkigaCanvas.style.display = "none";
     }
-  } else if (model.kind === "sd") {
+  } else if (effModel.kind === "sd") {
     sdCanvas.style.display = "block";
     try {
-      await sdCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
+      await sdCtrl.loadAndPlay(effModel, mood, motion, side, anchor, framingMode);
     } catch (err) {
       console.error("SD rig error:", err);
       sdCanvas.style.display = "none";
@@ -905,7 +924,7 @@ window.showMascot = async function(payload) {
   if (isExiting || currentPayload !== payload) return;
 
   bundle.classList.remove(`pre-slide-${anchor}`);
-  if (!(model.kind === "vrm" && motion === "taskbar_climb")) {
+  if (!(effModel.kind === "vrm" && motion === "taskbar_climb")) {
     bundle.classList.add(`slide-in-${anchor}`);
   }
   void bubble.offsetWidth;
@@ -923,7 +942,7 @@ window.showMascot = async function(payload) {
 // Click character -> cycle rigged motion/expression!
 charSlot.addEventListener("click", () => {
   if (!currentPayload) return;
-  const k = currentPayload.model.kind;
+  const k = (currentPayload.effectiveModel || currentPayload.model).kind;
   if (k === "vrm") vrmCtrl.cyclePose();
   else if (k === "mmd") mmdCtrl.cyclePose();
   else if (k === "live2d") live2dCtrl.cycleMotion();
@@ -968,23 +987,7 @@ window.addEventListener("mousemove", (e) => {
   }
 });
 
-// Drag bubble to reposition
-let dragging = false, lx = 0, ly = 0;
-bubble.addEventListener("mousedown", (e) => {
-  if (e.target.id === "btn-close") return;
-  dragging = true;
-  lx = e.screenX;
-  ly = e.screenY;
-});
-window.addEventListener("mousemove", (e) => {
-  if (!dragging) return;
-  const dx = e.screenX - lx;
-  const dy = e.screenY - ly;
-  lx = e.screenX;
-  ly = e.screenY;
-  if (dx || dy) fetch(`/api/move?dx=${dx}&dy=${dy}`, { method: "POST" }).catch(() => {});
-});
-window.addEventListener("mouseup", () => { dragging = false; });
+// Bubble dragging is driven natively at 125Hz in app/mascot_app.py for zero-latency cross-monitor drags!
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") triggerExit();
@@ -1006,10 +1009,11 @@ window.__FPS_STATS__ = { fps: 0, maxFPS: 120, samples: 0, activeMaxFPS: 120 };
       const avg = _frameTimes.reduce((a, b) => a + b, 0) / _frameTimes.length;
       window.__FPS_STATS__.fps = Math.round((1000 / Math.max(avg, 0.1)) * 10) / 10;
       window.__FPS_STATS__.samples = _frameTimes.length;
+      const ek = (currentPayload?.effectiveModel || currentPayload?.model)?.kind;
       const activeTicker =
-        (currentPayload?.model?.kind === "live2d" && live2dCtrl.app?.ticker) ||
-        (currentPayload?.model?.kind === "sd" && sdCtrl.app?.ticker) ||
-        (currentPayload?.model?.kind === "gekkiga" && gekkigaCtrl.app?.ticker) ||
+        (ek === "live2d" && live2dCtrl.app?.ticker) ||
+        (ek === "sd" && sdCtrl.app?.ticker) ||
+        (ek === "gekkiga" && gekkigaCtrl.app?.ticker) ||
         null;
       window.__FPS_STATS__.activeMaxFPS = activeTicker ? activeTicker.maxFPS : 120;
     }

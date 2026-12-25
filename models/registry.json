@@ -12,25 +12,25 @@
       "haloUrl": "/halo.png",
       "supportsFullBody": true,
       "framing": {
-        "scaleMul": 1.48,
-        "focusY": 0.27,
+        "scaleMul": 1.56,
+        "focusY": 0.28,
         "posX": 0,
-        "posY": 38,
+        "posY": 62,
         "haloOffsetX": 0,
-        "haloOffsetY": 44,
+        "haloOffsetY": 62,
         "haloWidth": 124,
         "haloHeight": 30
       },
       "fullFraming": {
-        "scaleMul": 0.88,
+        "scaleMul": 1.05,
         "focusX": 0.5,
         "focusY": 0.50,
         "posX": 0,
-        "posY": 16,
+        "posY": 11,
         "haloOffsetX": 0,
-        "haloOffsetY": 24,
-        "haloWidth": 72,
-        "haloHeight": 18
+        "haloOffsetY": 22,
+        "haloWidth": 82,
+        "haloHeight": 20
       },
       "greetings": {
         "happy": ["다 끝났어요! ✨", "안티그래비티-쨩이에요!"],
@@ -77,15 +77,15 @@
         "haloRigidScaleY": true
       },
       "fullFraming": {
-        "scaleMul": 1.60,
+        "scaleMul": 2.15,
         "focusX": 0.5,
         "focusY": 0.50,
-        "posX": -90,
-        "posY": 32,
-        "haloOffsetX": -28,
-        "haloOffsetY": 138,
-        "haloWidth": 62,
-        "haloHeight": 30,
+        "posX": -120,
+        "posY": 39,
+        "haloOffsetX": 2,
+        "haloOffsetY": 66,
+        "haloWidth": 84,
+        "haloHeight": 40,
         "haloRigidScaleY": true
       },
       "greetings": {
@@ -132,15 +132,15 @@
         "haloRigidScaleY": true
       },
       "fullFraming": {
-        "scaleMul": 0.94,
+        "scaleMul": 1.11,
         "focusX": 0.5,
         "focusY": 0.50,
         "posX": 0,
-        "posY": 10,
-        "haloOffsetX": -20,
-        "haloOffsetY": 30,
-        "haloWidth": 26,
-        "haloHeight": 26,
+        "posY": 4,
+        "haloOffsetX": -34,
+        "haloOffsetY": 10,
+        "haloWidth": 28,
+        "haloHeight": 28,
         "haloRigidScaleY": true
       },
       "greetings": {
@@ -174,24 +174,12 @@
       "theme": "anime",
       "supportsFullBody": true,
       "model3": "/models/fubuki-live2d/Live 2D.model3.json",
-      "lowerBodyUrl": "/models/fubuki-live2d/lower_fubuki.png",
-      "waistUrl": "/models/fubuki-live2d/waist_fubuki.png",
-      "tailUrl": "/models/fubuki-live2d/tail_fubuki.png",
+      "fullBodyAssetsDir": "/models/fubuki-full-rig",
       "framing": {
         "scaleMul": 1.15,
         "focusY": 0.34,
         "posX": 0,
         "posY": 26
-      },
-      "fullFraming": {
-        "scaleMul": 0.72,
-        "focusX": 0.5,
-        "focusY": 0.42,
-        "posX": 0,
-        "posY": -96,
-        "lowerBody": { "width": 152, "height": 236, "offsetX": 0, "offsetY": 286 },
-        "waist": { "width": 208, "height": 48, "offsetX": 0, "offsetY": 324 },
-        "tail": { "width": 144, "offsetX": 28, "offsetY": 356 }
       },
       "greetings": {
         "happy": ["콘콘키츠네~! 끝났어요! 🌽"],
@@ -209,9 +197,7 @@
       "supportsFullBody": true,
       "model3": "/models/fubuki-live2d/Live 2D.model3.json",
       "haloUrl": "/models/fubuki-glasses-live2d/glasses_fubuki.png",
-      "lowerBodyUrl": "/models/fubuki-live2d/lower_fubuki.png",
-      "waistUrl": "/models/fubuki-live2d/waist_fubuki.png",
-      "tailUrl": "/models/fubuki-live2d/tail_fubuki.png",
+      "fullBodyAssetsDir": "/models/fubuki-glasses-full-rig",
       "defaultParams": { "ParamProportion": 0.72, "ParamHairpinVisible": 1.0 },
       "framing": {
         "scaleMul": 1.18,
@@ -223,21 +209,6 @@
         "haloWidth": 148,
         "haloHeight": 52,
         "haloTrackEyes": true
-      },
-      "fullFraming": {
-        "scaleMul": 0.72,
-        "focusX": 0.5,
-        "focusY": 0.42,
-        "posX": 0,
-        "posY": -96,
-        "haloOffsetX": 0,
-        "haloOffsetY": 84,
-        "haloWidth": 90,
-        "haloHeight": 32,
-        "haloTrackEyes": true,
-        "lowerBody": { "width": 152, "height": 236, "offsetX": 0, "offsetY": 286 },
-        "waist": { "width": 208, "height": 48, "offsetX": 0, "offsetY": 324 },
-        "tail": { "width": 144, "offsetX": 28, "offsetY": 356 }
       },
       "greetings": {
         "happy": ["안경은 정말 만능이랍니다! 👓✨"],
@@ -254,25 +225,13 @@
       "theme": "anime",
       "supportsFullBody": true,
       "model3": "/models/fubuki-kurokami-live2d/Live 2D.model3.json",
-      "lowerBodyUrl": "/models/fubuki-kurokami-live2d/lower_kurokami.png",
-      "waistUrl": "/models/fubuki-kurokami-live2d/waist_kurokami.png",
-      "tailUrl": "/models/fubuki-kurokami-live2d/tail_kurokami.png",
+      "fullBodyAssetsDir": "/models/fubuki-kurokami-full-rig",
       "defaultParams": { "ParamHairpinVisible": 0.0 },
       "framing": {
         "scaleMul": 1.15,
         "focusY": 0.34,
         "posX": 0,
         "posY": 26
-      },
-      "fullFraming": {
-        "scaleMul": 0.72,
-        "focusX": 0.5,
-        "focusY": 0.42,
-        "posX": 0,
-        "posY": -96,
-        "lowerBody": { "width": 152, "height": 236, "offsetX": 0, "offsetY": 286 },
-        "waist": { "width": 208, "height": 48, "offsetX": 0, "offsetY": 324 },
-        "tail": { "width": 144, "offsetX": 28, "offsetY": 356 }
       },
       "greetings": {
         "happy": ["흥, 끝내놨다. 감사하라고. 🖤"],

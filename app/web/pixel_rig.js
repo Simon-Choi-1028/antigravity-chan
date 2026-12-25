@@ -162,10 +162,10 @@ export class PixelDeformeController {
     } else if (pose === "tilt") {
       dx = Math.round(Math.sin(t * 5.2));
     } else {
-      // Gentle integer-dot breathing + talking hop + happy petting bounce
+      // Gentle integer-dot breathing + talking hop + happy petting bounce (keep shoes grounded when idle in full mode!)
       if (this.petLevel > 0.20) dy = Math.sin(t * 18.0) > 0.2 ? -2 : 0;
       else if (this.talking) dy = Math.sin(t * 15.0) > 0.45 ? -1 : 0;
-      else dy = Math.sin(t * 3.0) > 0.78 ? -1 : 0;
+      else dy = isFull ? 0 : (Math.sin(t * 3.0) > 0.78 ? -1 : 0);
       dx = Math.round(this.ptrX * 1.0);
     }
 

@@ -2,61 +2,61 @@
   "width": 720,
   "height": 1080,
   "fullBody": true,
-  "bustZoom": 1.55,
-  "bustFocusY": 0.45,
+  "bustZoom": 1.56,
+  "bustFocusY": 0.44,
   "hasTail": true,
   "hasHagoromo": false,
-  "hasCrownAcc": false,
-  "restArmL": -0.92,
-  "restArmR": 0.92,
+  "hasCrownAcc": true,
+  "restArmL": 0.0,
+  "restArmR": 0.0,
   "pivots": {
     "neck": [
-      360,
-      548
+      328,
+      512
     ],
     "shoulderL": [
-      268,
+      212,
       560
     ],
     "shoulderR": [
-      452,
+      444,
       560
     ],
     "templeL": [
-      220,
-      339
+      166,
+      317
     ],
     "templeR": [
-      500,
-      339
+      485,
+      317
     ],
     "crown": [
-      360,
-      130
+      328,
+      178
     ],
     "tail": [
-      360,
-      740
+      436,
+      765
     ]
   },
   "face": {
     "eyeL": [
-      0.42,
-      0.35
+      0.367,
+      0.348
     ],
     "eyeR": [
-      0.58,
-      0.35
+      0.547,
+      0.348
     ],
     "mouth": [
-      0.5,
-      0.43
+      0.456,
+      0.411
     ],
     "center": [
-      0.5,
-      0.36
+      0.457,
+      0.348
     ],
-    "eyeRadius": 0.04,
+    "eyeRadius": 0.044,
     "mouthRadius": 0.035,
     "faceRadius": 0.14
   }

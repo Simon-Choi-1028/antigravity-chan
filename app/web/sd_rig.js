@@ -416,9 +416,10 @@ export class SDChibiController {
 
     if (rig.rigMeta.fullBody) {
       if (useFull) {
-        // Leave 6px breathing margin above/below so bounce & squash NEVER clip boots or horns!
-        rig.baseScale = 0.96;
-        rig.rootBaseY = viewH - 6;
+        // Anchor shoe soles dead-flush on y = viewH (taskbar top edge: 0px float, upward-only bounce!)
+        // Optional per-rig fullScale leaves side margin for waving 2-joint arms while keeping soles at y=539!
+        rig.baseScale = rig.rigMeta.fullScale || 1.0;
+        rig.rootBaseY = viewH;
       } else {
         const bz = rig.rigMeta.bustZoom || 1.68;
         const bfy = rig.rigMeta.bustFocusY ?? 0.44;
@@ -426,8 +427,8 @@ export class SDChibiController {
         rig.rootBaseY = Math.round(SIZE + (rig.renderH * (1 - bfy)) * bz);
       }
     } else {
-      rig.baseScale = useFull ? 0.96 : 1.0;
-      rig.rootBaseY = useFull ? (viewH - 6) : SIZE;
+      rig.baseScale = 1.0;
+      rig.rootBaseY = viewH;
     }
 
     if (this.activeRig && this.activeRig !== rig) {
@@ -507,9 +508,12 @@ export class SDChibiController {
     const talkHop = this.talking ? Math.abs(Math.sin(t * 10.0)) * 0.024 * amp : 0;
     const petPurr = pet > 0.04 ? Math.sin(t * 12.0) * 0.022 * pet * amp : 0;
     const breathS = Math.sin(t * 2.6) * 0.015 * amp;
+    const scaleY = isFullRig && this.framingMode === "full"
+      ? Math.max(1.0, 1.0 + squash + breathS + talkHop - petPurr * 0.35)
+      : (1.0 + squash + breathS + talkHop - petPurr);
     r.root.scale.set(
-      bs * (1.0 - squash * 0.65 - breathS * 0.5 + petPurr * 0.7),
-      bs * (1.0 + squash + breathS + talkHop - petPurr)
+      bs * (1.0 - (scaleY - 1.0) * 0.45),
+      bs * scaleY
     );
     r.root.position.y = r.rootBaseY;
 
@@ -560,8 +564,8 @@ export class SDChibiController {
       } else {
         // Default lively greeting wave + conversational talking right-arm gesture!
         const patFlut = pet > 0.08 ? Math.sin(t * 9.5) * 0.24 * pet : 0;
-        r.armLBone.rotation = restArmL + 0.34 + Math.sin(t * waveFreq) * 0.14 + patFlut * 0.5;
-        r.forearmLBone.rotation = 0.36 + Math.sin(t * waveFreq - 0.45) * 0.34 + patFlut;
+        r.armLBone.rotation = restArmL + 0.22 + Math.sin(t * waveFreq) * 0.10 + patFlut * 0.5;
+        r.forearmLBone.rotation = 0.24 + Math.sin(t * waveFreq - 0.45) * 0.26 + patFlut;
         if (this.talking) {
           r.armRBone.rotation = restArmR - 0.22 + Math.sin(t * 5.6) * 0.10;
           r.forearmRBone.rotation = -0.28 + Math.sin(t * 5.6 - 0.5) * 0.22;

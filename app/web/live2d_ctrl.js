@@ -28,12 +28,6 @@ export class Live2DController {
     this.activeHideParts = [];
     this.activeDefaultParams = null;
     this.activeHalo = null;
-    this.activeLowerBody = null;
-    this.activeWaist = null;
-    this.activeTail = null;
-    this.activeTailBase = null;
-    this.activeLowerBase = null;
-    this.activeWaistBase = null;
     this._lastDtSec = 1 / 120;
     this.active = false;
     this.styleMode = "anime";
@@ -171,43 +165,6 @@ export class Live2DController {
     };
   }
 
-  _updateBodyExt(core) {
-    if (!this.active || this.viewH !== 540 || !core) return;
-    let bx = 0, bz = 0, breath = 0;
-    try { const v = core.getParameterValueById("ParamBodyAngleX"); if (Number.isFinite(v)) bx = clamp(v, -15, 15); } catch {}
-    try { const v = core.getParameterValueById("ParamBodyAngleZ"); if (Number.isFinite(v)) bz = clamp(v, -15, 15); } catch {}
-    try { const v = core.getParameterValueById("ParamBreath"); if (Number.isFinite(v)) breath = clamp(v, 0, 1); } catch {}
-
-    if (this.activeLowerBody && this.activeLowerBase) {
-      const lb = this.activeLowerBody;
-      const cfg = this.activeLowerBase;
-      lb.position.set(cfg.x + bx * 0.28, cfg.y - breath * 1.4);
-      lb.rotation = (bz * Math.PI) / 180 * 0.16;
-      lb.scale.set(cfg.sx, cfg.sy * (1.0 + breath * 0.008));
-      lb.visible = true;
-    }
-    if (this.activeWaist && this.activeWaistBase) {
-      const ws = this.activeWaist;
-      const cfg = this.activeWaistBase;
-      ws.position.set(cfg.x + bx * 0.28, cfg.y - breath * 1.4);
-      ws.rotation = (bz * Math.PI) / 180 * 0.16;
-      ws.visible = true;
-      if (ws.parent && this.app) {
-        const idx = this.activeHalo && this.activeHalo.parent ? this.app.stage.children.length - 2 : this.app.stage.children.length - 1;
-        this.app.stage.setChildIndex(ws, Math.max(0, idx));
-      }
-    }
-    if (this.activeTail && this.activeTailBase) {
-      const tl = this.activeTail;
-      const cfg = this.activeTailBase;
-      const wagFreq = this.petLevel > 0.05 ? 8.8 : 2.8;
-      const wagAmp = this.petLevel > 0.05 ? 0.24 : 0.11;
-      tl.position.set(cfg.x + bx * 0.22, cfg.y - breath * 1.2);
-      tl.rotation = Math.sin(this.totalTime * wagFreq) * wagAmp + (bz * Math.PI) / 180 * 0.22;
-      tl.visible = true;
-    }
-  }
-
   _bindPhysicsAndLipSync(model) {
     if (model._agHooksBound) return;
     model._agHooksBound = true;
@@ -287,7 +244,6 @@ export class Live2DController {
         if (headZ !== 0) { try { core.addParameterValueById("ParamAngleZ", headZ); } catch {} }
       }
 
-      ctrl._updateBodyExt(core);
       ctrl._updateHalo(core);
     });
   }
@@ -354,85 +310,6 @@ export class Live2DController {
     sprite.visible = true;
   }
 
-  async _ensureBodyExt(modelSpec, useFull) {
-    // Clean previous hybrid lower-body / waist / tail sprites
-    if (this.activeLowerBody && this.app) {
-      this.activeLowerBody.visible = false;
-      this.app.stage.removeChild(this.activeLowerBody);
-      this.activeLowerBody = null;
-      this.activeLowerBase = null;
-    }
-    if (this.activeWaist && this.app) {
-      this.activeWaist.visible = false;
-      this.app.stage.removeChild(this.activeWaist);
-      this.activeWaist = null;
-      this.activeWaistBase = null;
-    }
-    if (this.activeTail && this.app) {
-      this.activeTail.visible = false;
-      this.app.stage.removeChild(this.activeTail);
-      this.activeTail = null;
-      this.activeTailBase = null;
-    }
-    if (!useFull || !modelSpec.lowerBodyUrl) return;
-
-    const lbCfg = modelSpec.fullFraming?.lowerBody || {};
-    const lbSpr = await this._loadHaloTexture(modelSpec.lowerBodyUrl);
-    lbSpr.anchor.set(0.5, 0.0);
-    const ltw = Math.max(1, lbSpr.texture?.orig?.width || lbSpr.texture?.width || 100);
-    const lth = Math.max(1, lbSpr.texture?.orig?.height || lbSpr.texture?.height || 100);
-    const lw = lbCfg.width ?? 230;
-    const lh = lbCfg.height ?? Math.round((lth / ltw) * lw);
-    const lsx = lw / ltw;
-    const lsy = lh / lth;
-    lbSpr.scale.set(lsx, lsy);
-    const lx = 180 + (lbCfg.offsetX ?? 0);
-    const ly = lbCfg.offsetY ?? 220;
-    lbSpr.position.set(lx, ly);
-    lbSpr.visible = true;
-    this.activeLowerBody = lbSpr;
-    this.activeLowerBase = { x: lx, y: ly, sx: lsx, sy: lsy };
-
-    if (modelSpec.tailUrl) {
-      const tlCfg = modelSpec.fullFraming?.tail || {};
-      const tlSpr = await this._loadHaloTexture(modelSpec.tailUrl);
-      tlSpr.anchor.set(0.22, 0.72);
-      const ttw = Math.max(1, tlSpr.texture?.orig?.width || tlSpr.texture?.width || 100);
-      const tth = Math.max(1, tlSpr.texture?.orig?.height || tlSpr.texture?.height || 100);
-      const tw = tlCfg.width ?? 165;
-      const th = tlCfg.height ?? Math.round((tth / ttw) * tw);
-      tlSpr.scale.set(tw / ttw, th / tth);
-      const tx = 180 + (tlCfg.offsetX ?? 24);
-      const ty = tlCfg.offsetY ?? 402;
-      tlSpr.position.set(tx, ty);
-      tlSpr.visible = true;
-      this.activeTail = tlSpr;
-      this.activeTailBase = { x: tx, y: ty };
-      this.app.stage.addChildAt(tlSpr, 0);
-      this.app.stage.addChildAt(lbSpr, 1);
-    } else {
-      this.app.stage.addChildAt(lbSpr, 0);
-    }
-
-    if (modelSpec.waistUrl) {
-      const wsCfg = modelSpec.fullFraming?.waist || {};
-      const wsSpr = await this._loadHaloTexture(modelSpec.waistUrl);
-      wsSpr.anchor.set(0.5, 0.5);
-      const wtw = Math.max(1, wsSpr.texture?.orig?.width || wsSpr.texture?.width || 100);
-      const wth = Math.max(1, wsSpr.texture?.orig?.height || wsSpr.texture?.height || 100);
-      const ww = wsCfg.width ?? 176;
-      const wh = wsCfg.height ?? Math.round((wth / wtw) * ww);
-      wsSpr.scale.set(ww / wtw, wh / wth);
-      const wx = 180 + (wsCfg.offsetX ?? 0);
-      const wy = wsCfg.offsetY ?? 240;
-      wsSpr.position.set(wx, wy);
-      wsSpr.visible = true;
-      this.activeWaist = wsSpr;
-      this.activeWaistBase = { x: wx, y: wy };
-      this.app.stage.addChild(wsSpr);
-    }
-  }
-
   async preload(modelSpec) {
     const PIXI = window.PIXI;
     if (!PIXI || !PIXI.live2d || !PIXI.live2d.Live2DModel) return;
@@ -444,10 +321,9 @@ export class Live2DController {
       this._bindPhysicsAndLipSync(model);
       this.modelCache.set(url, model);
     }
-    for (const extraUrl of [modelSpec.haloUrl, modelSpec.lowerBodyUrl, modelSpec.waistUrl, modelSpec.tailUrl]) {
-      if (!extraUrl) continue;
+    if (modelSpec.haloUrl) {
       try {
-        const hs = await this._loadHaloTexture(extraUrl);
+        const hs = await this._loadHaloTexture(modelSpec.haloUrl);
         if (!this.active && this.app.renderer?.texture?.bind) {
           this.app.renderer.texture.bind(hs.texture.baseTexture);
         }
@@ -516,12 +392,8 @@ export class Live2DController {
     this.clipTime = 0;
 
     this._applyFraming(model, this.currentFraming, viewH);
-    await this._ensureBodyExt(modelSpec, useFull);
     if (!model.parent) {
       this.app.stage.addChild(model);
-    } else if (this.activeLowerBody) {
-      const targetIdx = this.activeTail ? 2 : 1;
-      this.app.stage.setChildIndex(model, Math.min(targetIdx, this.app.stage.children.length - 1));
     }
     model.visible = true;
 
@@ -597,7 +469,6 @@ export class Live2DController {
     }
 
     model.update(16);
-    this._updateBodyExt(model.internalModel?.coreModel);
     this._updateHalo(model.internalModel?.coreModel);
     this.app.renderer.render(this.app.stage);
   }
@@ -653,24 +524,6 @@ export class Live2DController {
   stop() {
     this.active = false;
     this.talking = false;
-    if (this.activeLowerBody && this.app) {
-      this.activeLowerBody.visible = false;
-      this.app.stage.removeChild(this.activeLowerBody);
-      this.activeLowerBody = null;
-      this.activeLowerBase = null;
-    }
-    if (this.activeWaist && this.app) {
-      this.activeWaist.visible = false;
-      this.app.stage.removeChild(this.activeWaist);
-      this.activeWaist = null;
-      this.activeWaistBase = null;
-    }
-    if (this.activeTail && this.app) {
-      this.activeTail.visible = false;
-      this.app.stage.removeChild(this.activeTail);
-      this.activeTail = null;
-      this.activeTailBase = null;
-    }
     if (this.activeHalo && this.app) {
       this.activeHalo.visible = false;
       this.app.stage.removeChild(this.activeHalo);
