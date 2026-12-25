@@ -1,0 +1,78 @@
+{
+  "width": 236,
+  "height": 384,
+  "drawOrder": [
+    "leg_l",
+    "leg_r",
+    "arm_l",
+    "torso",
+    "arm_r",
+    "head",
+    "halo"
+  ],
+  "parts": {
+    "halo": {
+      "file": "halo.png",
+      "x": 146,
+      "y": 14,
+      "w": 28,
+      "h": 12,
+      "pivotX": 118,
+      "pivotY": 46
+    },
+    "head": {
+      "file": "head.png",
+      "x": 2,
+      "y": 2,
+      "w": 232,
+      "h": 148,
+      "pivotX": 118,
+      "pivotY": 138
+    },
+    "torso": {
+      "file": "torso.png",
+      "x": 58,
+      "y": 138,
+      "w": 132,
+      "h": 129,
+      "pivotX": 118,
+      "pivotY": 264
+    },
+    "arm_l": {
+      "file": "arm_l.png",
+      "x": 2,
+      "y": 137,
+      "w": 67,
+      "h": 104,
+      "pivotX": 70,
+      "pivotY": 165
+    },
+    "arm_r": {
+      "file": "arm_r.png",
+      "x": 168,
+      "y": 190,
+      "w": 26,
+      "h": 51,
+      "pivotX": 165,
+      "pivotY": 165
+    },
+    "leg_l": {
+      "file": "leg_l.png",
+      "x": 30,
+      "y": 263,
+      "w": 90,
+      "h": 119,
+      "pivotX": 94,
+      "pivotY": 264
+    },
+    "leg_r": {
+      "file": "leg_r.png",
+      "x": 116,
+      "y": 263,
+      "w": 62,
+      "h": 75,
+      "pivotX": 141,
+      "pivotY": 264
+    }
+  }
+}

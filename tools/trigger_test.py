@@ -77,9 +77,11 @@ def main() -> None:
 
     if args.showcase:
         demos = [
-            ("anime-2d", "taskbar_climb", "explain", "1/3 [2D 애니 · ArtMesh] 작업표시줄을 잡고 뿅! 고품질 일러스트에 Live2D식 메쉬 변형 + 스프링 물리 적용 ✨"),
-            ("pixel-retro", "edge_peek_left", "happy", "2/3 [16-BIT 픽셀] 왼쪽 화면 끝에서 빼꼼! 퀘스트 클리어! 경험치 +256 획득!"),
-            ("gekkiga-manga", "corner_dramatic_slam", "happy", "3/3 [극화체] 모서리 두둥!! 네가 명한 모든 작업이 완벽하게 완료됐다!! 지금 당장 확인하라!!"),
+            ("vita-vrm", "taskbar_climb", "explain", "다 끝났어요! 확인해 보세요."),
+            ("shino-vrm", "edge_peek_right", "happy", "작업 완료됐어요! ✨"),
+            ("pixel-vrm", "edge_peek_left", "explain", "▶ 클리어! ★"),
+            ("gekkiga-vrm", "corner_bottom_right", "happy", "두둥!! 완료됐다."),
+            ("anime-2d", "taskbar_climb", "happy", "짜잔, 끝났어요! ✨"),
         ]
         for mid, mot, mood, text in demos:
             send({"model_id": mid, "motion": mot, "mood": mood, "summary": text, "duration_ms": 5500})

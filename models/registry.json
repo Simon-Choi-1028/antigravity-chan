@@ -1,10 +1,62 @@
 {
   "models": [
     {
+      "id": "vita-vrm",
+      "name": "Vita (3D VRM 풀리깅 · CC0)",
+      "kind": "vrm",
+      "style": "anime",
+      "theme": "anime",
+      "vrm": "/models/vita-vrm/model.vrm",
+      "greetings": {
+        "happy": ["다 끝났어요! ✨", "작업 완료됐어요!"],
+        "explain": ["요청하신 작업 끝났어요."],
+        "panic": ["어? 에러가 났어요! 💦"]
+      }
+    },
+    {
+      "id": "shino-vrm",
+      "name": "Shino (3D VRM 풀리깅 · CC0)",
+      "kind": "vrm",
+      "style": "anime",
+      "theme": "anime",
+      "vrm": "/models/shino-vrm/model.vrm",
+      "greetings": {
+        "happy": ["완료했어요! ✨", "확인해 보세요!"],
+        "explain": ["작업 정리 끝났어요."],
+        "panic": ["잠깐, 오류예요! 💦"]
+      }
+    },
+    {
+      "id": "pixel-vrm",
+      "name": "도트 3D VRM (16-bit 픽셀)",
+      "kind": "vrm",
+      "style": "pixel",
+      "theme": "pixel",
+      "vrm": "/models/vita-vrm/model.vrm",
+      "greetings": {
+        "happy": ["▶ 클리어! ★"],
+        "explain": ["▶ 작업 완료!"],
+        "panic": ["▶ 에러 발생!"]
+      }
+    },
+    {
+      "id": "gekkiga-vrm",
+      "name": "극화체 3D VRM (만화 잉크)",
+      "kind": "vrm",
+      "style": "gekkiga",
+      "theme": "gekkiga",
+      "vrm": "/models/shino-vrm/model.vrm",
+      "greetings": {
+        "happy": ["…끝났다."],
+        "explain": ["완수했다."],
+        "panic": ["나니?! 에러다!"]
+      }
+    },
+    {
       "id": "anime-2d",
-      "name": "안티그래비티-쨩 (2D 애니 · ArtMesh)",
-      "badge": "2D ANIME",
+      "name": "안티그래비티-쨩 (2D 일러스트)",
       "kind": "2d",
+      "style": "anime",
       "theme": "anime",
       "sprites": {
         "happy": "/models/anime-2d/happy.png",
@@ -12,26 +64,16 @@
         "panic": "/models/anime-2d/panic.png"
       },
       "greetings": {
-        "happy": [
-          "짜잔~! 작업표시줄 잡고 올라왔어요! ✨",
-          "마스터! 다 끝났어요~ 💫",
-          "반중력 특급 배달 완료! 🚀"
-        ],
-        "explain": [
-          "방금 끝난 작업 정리해왔어요! 📝",
-          "짜잔, 여기 완료 브리핑이에요~ ✨"
-        ],
-        "panic": [
-          "으악! 에러가 발생했어요!! 💦",
-          "잠깐만요! 확인이 필요해요~ 😵"
-        ]
+        "happy": ["짜잔, 끝났어요! ✨"],
+        "explain": ["완료했어요!"],
+        "panic": ["앗, 에러예요! 💦"]
       }
     },
     {
       "id": "pixel-retro",
-      "name": "도트 안티그래비티-쨩 (16-bit 픽셀)",
-      "badge": "16-BIT PIXEL",
+      "name": "도트 쨩 (2D 픽셀)",
       "kind": "pixel",
+      "style": "pixel",
       "theme": "pixel",
       "sprites": {
         "happy": "/models/pixel-retro/happy.png",
@@ -39,25 +81,16 @@
         "panic": "/models/pixel-retro/explain.png"
       },
       "greetings": {
-        "happy": [
-          "▶ 퀘스트를 클리어했다! ★",
-          "▶ 작업 완료! EXP +256 획득! 🕹️"
-        ],
-        "explain": [
-          "▶ 안티그래비티-쨩의 보고서!",
-          "▶ 새로운 로그를 발견했다! ★"
-        ],
-        "panic": [
-          "▶ 앗! 야생의 에러가 나타났다!",
-          "▶ 긴급 이벤트 발생!! HP 주의!"
-        ]
+        "happy": ["▶ 퀘스트 완료! ★"],
+        "explain": ["▶ 작업 끝!"],
+        "panic": ["▶ 버그 출현!"]
       }
     },
     {
       "id": "gekkiga-manga",
-      "name": "극화체 안티그래비티-쨩 (배틀만화)",
-      "badge": "극화체 MANGA",
+      "name": "극화체 쨩 (배틀만화 2D)",
       "kind": "gekkiga",
+      "style": "gekkiga",
       "theme": "gekkiga",
       "sprites": {
         "happy": "/models/gekkiga-manga/happy.png",
@@ -65,19 +98,9 @@
         "panic": "/models/gekkiga-manga/panic.png"
       },
       "greetings": {
-        "happy": [
-          "…끝났다. 네가 명한 작업은 완벽히 완료됐다.",
-          "두둥!! 중력을 거스르고 임무를 완수했다!!",
-          "크킄… 지금 당장 그 결과를 확인하라!!"
-        ],
-        "explain": [
-          "잘 들어라… 방금 끝낸 작업의 전말이다.",
-          "이것이… 네가 원하던 결과물이다!!"
-        ],
-        "panic": [
-          "나니?! 에러라고…?! 말도 안 돼!!",
-          "크억… 예상치 못한 오류가 덮쳐왔다!!"
-        ]
+        "happy": ["두둥!! 완료됐다."],
+        "explain": ["끝냈다. 확인하라."],
+        "panic": ["나니?! 오류라고?!"]
       }
     }
   ]

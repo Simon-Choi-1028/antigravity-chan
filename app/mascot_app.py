@@ -41,8 +41,8 @@ APP_ERROR_LOG = ROOT_DIR / "hooks" / "app_error.log"
 HOST = "127.0.0.1"
 PORT = 47821
 
-WINDOW_W = 600
-WINDOW_H = 340
+WINDOW_W = 620
+WINDOW_H = 380
 
 MOTIONS: list[tuple[str, str]] = [
     ("taskbar_climb", "작업표시줄 잡고 올라오기"),
@@ -84,32 +84,26 @@ def load_models() -> list[dict[str, Any]]:
         for sub in sorted(MODELS_DIR.iterdir()):
             if not sub.is_dir() or sub.name in known_ids:
                 continue
-            glbs = list(sub.glob("*.glb")) + list(sub.glob("*.gltf"))
+            glbs = list(sub.glob("*.vrm")) + list(sub.glob("*.glb")) + list(sub.glob("*.gltf"))
             if glbs:
-                models.append(
-                    {
-                        "id": sub.name,
-                        "name": f"커스텀 3D ({sub.name})",
-                        "badge": "CUSTOM 3D",
-                        "kind": "3d",
-                        "theme": "anime",
-                        "glb": f"/models/{sub.name}/{glbs[0].name}",
-                        "camera": {"distance": 3.25, "targetY": 0.92, "fov": 34},
-                        "clips": {
-                            "idle": "IdleFloat",
-                            "happy": "HappyJump",
-                            "wave": "WaveHello",
-                            "explain": "ExplainPoint",
-                            "spin": "VictorySpin",
-                            "panic": "PanicShake",
-                        },
-                        "greetings": {
-                            "happy": ["커스텀 3D 모델 등장! 작업 완료됐어요! ✨"],
-                            "explain": ["작업 결과 브리핑이에요! 📝"],
-                            "panic": ["에러가 발생했어요! 확인해주세요! 💦"],
-                        },
-                    }
-                )
+                f = glbs[0]
+                is_vrm = f.suffix.lower() == ".vrm"
+                entry: dict[str, Any] = {
+                    "id": sub.name,
+                    "name": f"커스텀 3D ({sub.name})",
+                    "kind": "vrm" if is_vrm else "3d",
+                    "style": "anime",
+                    "greetings": {
+                        "happy": ["다 끝났어요! ✨"],
+                        "explain": ["작업 완료했어요!"],
+                        "panic": ["에러가 났어요! 💦"],
+                    },
+                }
+                if is_vrm:
+                    entry["vrm"] = f"/models/{sub.name}/{f.name}"
+                else:
+                    entry["glb"] = f"/models/{sub.name}/{f.name}"
+                models.append(entry)
                 continue
             pngs = sorted(sub.glob("*.png"))
             if pngs:
@@ -182,6 +176,7 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
             ".jpg": "image/jpeg",
             ".svg": "image/svg+xml",
             ".glb": "model/gltf-binary",
+            ".vrm": "model/gltf-binary",
             ".gltf": "model/gltf+json",
             ".json": "application/json; charset=utf-8",
         }.get(ext, "application/octet-stream")
@@ -203,8 +198,8 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         if req_path == "/" or req_path == "/index.html":
             self._serve_file(WEB_DIR / "index.html")
             return
-        if req_path == "/artmesh2d.js":
-            self._serve_file(WEB_DIR / "artmesh2d.js")
+        if req_path in ("/artmesh2d.js", "/cutout2d.js", "/vrm3d.js"):
+            self._serve_file(WEB_DIR / req_path.lstrip("/"))
             return
         if req_path.startswith("/vendor/"):
             target = (WEB_DIR / req_path.lstrip("/")).resolve()

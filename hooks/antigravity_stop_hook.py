@@ -70,23 +70,26 @@ def ensure_daemon_running() -> bool:
     return False
 
 
-def clean_markdown(text: str, max_chars: int = 230) -> str:
+def clean_markdown(text: str, max_chars: int = 62) -> str:
     if not text:
         return ""
-    # Remove fenced code blocks
-    text = re.sub(r"```[\s\S]*?```", " [코드] ", text)
-    # Replace markdown links [label](url) -> label
+    # Remove fenced code blocks, URLs, and markdown noise
+    text = re.sub(r"```[\s\S]*?```", "", text)
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
-    # Strip heading hashes, bold/italic markers, backticks, blockquotes
+    text = re.sub(r"https?://\S+", "", text)
     text = re.sub(r"^#{1,6}\s+", "", text, flags=re.MULTILINE)
-    text = re.sub(r"^\s*>\s*", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^\s*[-*>]\s+", "", text, flags=re.MULTILINE)
     text = text.replace("**", "").replace("__", "").replace("`", "")
-    # Collapse excessive blank lines
+    # Pick the first meaningful short sentence!
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    joined = "\n".join(lines[:4])
-    if len(joined) > max_chars:
-        joined = joined[: max_chars - 1].rstrip() + "…"
-    return joined
+    if not lines:
+        return "작업 완료했어요! ✨"
+    first = lines[0]
+    m = re.split(r"(?<=[.!?다요죠])\s+", first)
+    sent = m[0].strip() if m and m[0].strip() else first
+    if len(sent) > max_chars:
+        sent = sent[: max_chars - 1].rstrip() + "…"
+    return sent
 
 
 def extract_latest_summary(transcript_path: str, last_user_input: str, error_msg: str) -> str:
