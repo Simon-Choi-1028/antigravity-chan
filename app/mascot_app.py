@@ -1,0 +1,635 @@
+"""
+Antigravity-chan Multi-Style / Multi-Motion Desktop Mascot App
+- Transparent always-on-top PySide6 + QtWebEngine overlay (2D, 3D GLB/Three.js, Pixel, Gekkiga)
+- Stays hidden in the Windows System Tray until triggered by Antigravity Stop hook or HTTP/CLI
+- Pops in at a random monitor coordinate / screen edge with 8 diverse entrance motions (Silent)
+"""
+from __future__ import annotations
+
+import functools
+import http.server
+import json
+import os
+import random
+import subprocess
+import sys
+import threading
+import urllib.parse
+from pathlib import Path
+from typing import Any
+
+# Enable smooth WebGL for 3D GLB models inside transparent QtWebEngine
+os.environ.setdefault(
+    "QTWEBENGINE_CHROMIUM_FLAGS",
+    "--enable-webgl --ignore-gpu-blocklist --autoplay-policy=no-user-gesture-required",
+)
+
+from PySide6.QtCore import QObject, QPoint, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QIcon, QPixmap
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QSystemTrayIcon
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+WEB_DIR = ROOT_DIR / "app" / "web"
+MODELS_DIR = ROOT_DIR / "models"
+REGISTRY_PATH = MODELS_DIR / "registry.json"
+SETTINGS_PATH = ROOT_DIR / "settings.json"
+HOST = "127.0.0.1"
+PORT = 47821
+
+WINDOW_W = 600
+WINDOW_H = 340
+
+MOTIONS: list[tuple[str, str]] = [
+    ("edge_peek_left", "왼쪽 가장자리 빼꼼"),
+    ("edge_peek_right", "오른쪽 가장자리 빼꼼"),
+    ("edge_peek_bottom", "작업표시줄 아래서 뿅!"),
+    ("edge_peek_top", "상단 반중력 거꾸로 등장"),
+    ("zero_g_portal", "무작위 지점 반중력 포털"),
+    ("parachute_float", "둥실둥실 낙하산 착지"),
+    ("spiral_warp", "360° 스파이럴 워프"),
+    ("dramatic_slam", "극화체 두둥!! 슬램"),
+]
+MOTION_LABELS = dict(MOTIONS)
+
+
+def load_models() -> list[dict[str, Any]]:
+    models: list[dict[str, Any]] = []
+    known_ids: set[str] = set()
+
+    if REGISTRY_PATH.exists():
+        try:
+            data = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+            for m in data.get("models", []):
+                # Verify asset exists
+                if m.get("kind") == "3d":
+                    rel = m.get("glb", "").lstrip("/")
+                    if not (ROOT_DIR / rel).exists():
+                        continue
+                models.append(m)
+                known_ids.add(m["id"])
+        except Exception as exc:
+            print(f"[WARN] Failed reading registry.json: {exc}")
+
+    # Auto-discover any extra custom models dropped in models/<folder>/
+    if MODELS_DIR.exists():
+        for sub in sorted(MODELS_DIR.iterdir()):
+            if not sub.is_dir() or sub.name in known_ids:
+                continue
+            glbs = list(sub.glob("*.glb")) + list(sub.glob("*.gltf"))
+            if glbs:
+                models.append(
+                    {
+                        "id": sub.name,
+                        "name": f"커스텀 3D ({sub.name})",
+                        "badge": "CUSTOM 3D",
+                        "kind": "3d",
+                        "theme": "anime",
+                        "glb": f"/models/{sub.name}/{glbs[0].name}",
+                        "camera": {"distance": 3.25, "targetY": 0.92, "fov": 34},
+                        "clips": {
+                            "idle": "IdleFloat",
+                            "happy": "HappyJump",
+                            "wave": "WaveHello",
+                            "explain": "ExplainPoint",
+                            "spin": "VictorySpin",
+                            "panic": "PanicShake",
+                        },
+                        "greetings": {
+                            "happy": ["커스텀 3D 모델 등장! 작업 완료됐어요! ✨"],
+                            "explain": ["작업 결과 브리핑이에요! 📝"],
+                            "panic": ["에러가 발생했어요! 확인해주세요! 💦"],
+                        },
+                    }
+                )
+                continue
+            pngs = sorted(sub.glob("*.png"))
+            if pngs:
+                sprites = {"happy": f"/models/{sub.name}/{pngs[0].name}"}
+                for p in pngs:
+                    stem = p.stem.lower()
+                    if stem in ("happy", "explain", "panic"):
+                        sprites[stem] = f"/models/{sub.name}/{p.name}"
+                models.append(
+                    {
+                        "id": sub.name,
+                        "name": f"커스텀 2D ({sub.name})",
+                        "badge": "CUSTOM 2D",
+                        "kind": "2d",
+                        "theme": "anime",
+                        "sprites": sprites,
+                        "greetings": {
+                            "happy": ["커스텀 안티그래비티-쨩! 작업 완료! ✨"],
+                            "explain": ["완료 보고서예요! 📝"],
+                            "panic": ["앗, 에러 발생! 💦"],
+                        },
+                    }
+                )
+    return models
+
+
+class BridgeSignals(QObject):
+    notify_received = Signal(dict)
+    dismiss_requested = Signal()
+    next_style_requested = Signal()
+    move_requested = Signal(int, int)
+
+
+class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
+    signals: BridgeSignals | None = None
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return  # Keep console clean
+
+    def _send_json(self, code: int, obj: dict[str, Any]) -> None:
+        raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _serve_file(self, path: Path) -> None:
+        if not path.exists() or not path.is_file():
+            self.send_error(404, "Not Found")
+            return
+        ext = path.suffix.lower()
+        ctype = {
+            ".html": "text/html; charset=utf-8",
+            ".js": "application/javascript; charset=utf-8",
+            ".css": "text/css; charset=utf-8",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".svg": "image/svg+xml",
+            ".glb": "model/gltf-binary",
+            ".gltf": "model/gltf+json",
+            ".json": "application/json; charset=utf-8",
+        }.get(ext, "application/octet-stream")
+        data = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        req_path = urllib.parse.unquote(parsed.path)
+
+        if req_path == "/health":
+            self._send_json(200, {"status": "ok", "app": "antigravity-chan"})
+            return
+        if req_path == "/" or req_path == "/index.html":
+            self._serve_file(WEB_DIR / "index.html")
+            return
+        if req_path.startswith("/vendor/"):
+            target = (WEB_DIR / req_path.lstrip("/")).resolve()
+            if str(target).startswith(str(WEB_DIR.resolve())):
+                self._serve_file(target)
+                return
+        if req_path.startswith("/models/"):
+            target = (ROOT_DIR / req_path.lstrip("/")).resolve()
+            if str(target).startswith(str(MODELS_DIR.resolve())):
+                self._serve_file(target)
+                return
+        self.send_error(404, "Not Found")
+
+    def do_POST(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        req_path = parsed.path
+
+        if req_path == "/notify":
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                payload = json.loads(body.decode("utf-8"))
+            except Exception as exc:
+                self._send_json(400, {"error": f"Invalid JSON: {exc}"})
+                return
+            if self.signals:
+                self.signals.notify_received.emit(payload)
+            self._send_json(200, {"status": "queued"})
+            return
+
+        if req_path == "/api/dismissed":
+            if self.signals:
+                self.signals.dismiss_requested.emit()
+            self._send_json(200, {"ok": True})
+            return
+
+        if req_path == "/api/next_style":
+            if self.signals:
+                self.signals.next_style_requested.emit()
+            self._send_json(200, {"ok": True})
+            return
+
+        if req_path == "/api/move":
+            qs = urllib.parse.parse_qs(parsed.query)
+            dx = int(float(qs.get("dx", ["0"])[0]))
+            dy = int(float(qs.get("dy", ["0"])[0]))
+            if self.signals:
+                self.signals.move_requested.emit(dx, dy)
+            self._send_json(200, {"ok": True})
+            return
+
+        self.send_error(404, "Not Found")
+
+
+class MascotOverlayWindow(QMainWindow):
+    def __init__(self, signals: BridgeSignals) -> None:
+        super().__init__()
+        self.signals = signals
+        self.models = load_models()
+        self.settings = self._load_settings()
+        self.page_ready = False
+        self.pending_payload: dict[str, Any] | None = None
+        self.last_notification: dict[str, Any] | None = None
+        self.last_model_id: str | None = None
+
+        self.setWindowTitle("Antigravity-chan")
+        self.setFixedSize(WINDOW_W, WINDOW_H)
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setStyleSheet("background: transparent;")
+
+        self.view = QWebEngineView(self)
+        self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.view.setStyleSheet("background: transparent;")
+        self.view.page().setBackgroundColor(Qt.GlobalColor.transparent)
+        self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
+        self.view.loadFinished.connect(self._on_page_loaded)
+        self.setCentralWidget(self.view)
+        self.view.load(QUrl(f"http://{HOST}:{PORT}/index.html"))
+
+        # Connect signals
+        self.signals.notify_received.connect(self.handle_notification)
+        self.signals.dismiss_requested.connect(self._on_dismissed)
+        self.signals.next_style_requested.connect(self.cycle_next_style)
+        self.signals.move_requested.connect(self._on_drag_move)
+
+    def _load_settings(self) -> dict[str, Any]:
+        defaults = {
+            "model_mode": "random",  # "random" or specific model id
+            "motion_mode": "random",  # "random" or specific motion key
+            "monitor_mode": "all",  # "primary" or "all"
+            "duration_ms": 12000,  # 0 = manual close
+        }
+        if SETTINGS_PATH.exists():
+            try:
+                saved = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+                defaults.update(saved)
+            except Exception:
+                pass
+        return defaults
+
+    def save_settings(self) -> None:
+        try:
+            SETTINGS_PATH.write_text(
+                json.dumps(self.settings, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
+    def reload_models(self) -> None:
+        self.models = load_models()
+
+    def _on_page_loaded(self, ok: bool) -> None:
+        self.page_ready = ok
+        if ok and self.pending_payload:
+            payload = self.pending_payload
+            self.pending_payload = None
+            self.handle_notification(payload)
+
+    def _pick_model(self, requested_id: str | None) -> dict[str, Any]:
+        if not self.models:
+            self.models = load_models()
+        target_id = requested_id or self.settings.get("model_mode", "random")
+        if target_id and target_id != "random":
+            for m in self.models:
+                if m["id"] == target_id:
+                    return m
+        # Avoid repeating the exact same model twice in a row when random!
+        candidates = [m for m in self.models if m["id"] != self.last_model_id] or self.models
+        return random.choice(candidates)
+
+    def _pick_motion(self, requested_motion: str | None, model: dict[str, Any]) -> str:
+        m = requested_motion or self.settings.get("motion_mode", "random")
+        if m and m != "random" and m in MOTION_LABELS:
+            return m
+        # Weighted random: give Gekkiga extra love for dramatic_slam while keeping all motions active
+        keys = [k for k, _ in MOTIONS]
+        if model.get("kind") == "gekkiga" and random.random() < 0.45:
+            return "dramatic_slam"
+        return random.choice(keys)
+
+    def _compute_placement(self, motion: str) -> tuple[QPoint, str]:
+        screens = QGuiApplication.screens()
+        if not screens:
+            return QPoint(200, 200), "right"
+        if self.settings.get("monitor_mode", "all") == "all" and len(screens) > 1:
+            screen = random.choice(screens)
+        else:
+            screen = QGuiApplication.primaryScreen() or screens[0]
+
+        avail = screen.availableGeometry()
+        min_x = avail.left() + 12
+        max_x = max(min_x, avail.right() - WINDOW_W - 12)
+        min_y = avail.top() + 12
+        max_y = max(min_y, avail.bottom() - WINDOW_H - 12)
+
+        if motion == "edge_peek_left":
+            x = avail.left() - 8
+            y = random.randint(min_y, max_y)
+            bubble_side = "right"
+        elif motion == "edge_peek_right":
+            x = avail.right() - WINDOW_W + 8
+            y = random.randint(min_y, max_y)
+            bubble_side = "left"
+        elif motion == "edge_peek_bottom":
+            x = random.randint(min_x, max_x)
+            y = avail.bottom() - WINDOW_H + 6
+            bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
+        elif motion == "edge_peek_top":
+            x = random.randint(min_x, max_x)
+            y = avail.top() - 4
+            bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
+        else:
+            x = random.randint(min_x, max_x)
+            y = random.randint(min_y, max_y)
+            bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
+
+        return QPoint(x, y), bubble_side
+
+    def handle_notification(self, raw: dict[str, Any]) -> None:
+        if not self.page_ready:
+            self.pending_payload = raw
+            return
+
+        self.last_notification = dict(raw)
+        model = self._pick_model(raw.get("model_id"))
+        self.last_model_id = model["id"]
+
+        mood = raw.get("mood") or "happy"
+        if mood not in ("happy", "explain", "panic"):
+            mood = "happy"
+
+        motion = self._pick_motion(raw.get("motion"), model)
+        pos, bubble_side = self._compute_placement(motion)
+
+        greetings = model.get("greetings", {}).get(mood) or model.get("greetings", {}).get("happy") or [
+            "작업 완료됐어요! ✨"
+        ]
+        greeting = raw.get("title") or random.choice(greetings)
+        summary = (raw.get("summary") or "요청하신 작업이 완료되었습니다.").strip()
+        duration_ms = raw.get("duration_ms")
+        if duration_ms is None:
+            duration_ms = self.settings.get("duration_ms", 12000)
+
+        js_payload = {
+            "model": model,
+            "mood": mood,
+            "motion": motion,
+            "motion_label": MOTION_LABELS.get(motion, motion),
+            "bubble_side": bubble_side,
+            "greeting": greeting,
+            "summary": summary,
+            "duration_ms": duration_ms,
+        }
+
+        self.move(pos)
+        self.show()
+        self.raise_()
+        script = f"window.showMascot({json.dumps(js_payload, ensure_ascii=False)});"
+        self.view.page().runJavaScript(script)
+
+    def cycle_next_style(self) -> None:
+        if not self.models:
+            return
+        ids = [m["id"] for m in self.models]
+        cur = ids.index(self.last_model_id) if self.last_model_id in ids else -1
+        next_id = ids[(cur + 1) % len(ids)]
+        base = dict(self.last_notification or {})
+        base["model_id"] = next_id
+        # Clear custom title so the new style shows its own fun greeting!
+        base.pop("title", None)
+        self.handle_notification(base)
+
+    def _on_drag_move(self, dx: int, dy: int) -> None:
+        self.move(self.x() + dx, self.y() + dy)
+
+    def _on_dismissed(self) -> None:
+        self.hide()
+
+
+def make_tray_icon() -> QIcon:
+    icon_src = MODELS_DIR / "anime-2d" / "happy.png"
+    if icon_src.exists():
+        pix = QPixmap(str(icon_src))
+        if not pix.isNull():
+            return QIcon(pix.scaled(64, 64, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+    return QIcon()
+
+
+class AntigravityTrayApp:
+    def __init__(self) -> None:
+        self.app = QApplication(sys.argv)
+        self.app.setQuitOnLastWindowClosed(False)
+        self.app.setApplicationName("Antigravity-chan")
+
+        self.signals = BridgeSignals()
+        LocalMascotHTTPHandler.signals = self.signals
+
+        self.server = http.server.ThreadingHTTPServer((HOST, PORT), LocalMascotHTTPHandler)
+        self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.server_thread.start()
+
+        self.window = MascotOverlayWindow(self.signals)
+        self.tray = QSystemTrayIcon(make_tray_icon(), self.app)
+        self.tray.setToolTip("안티그래비티-쨩 (작업 완료 알림 대기 중)")
+        self._build_menu()
+        self.tray.activated.connect(self._on_tray_activated)
+        self.tray.show()
+
+        # Optional startup greeting if --greet flag passed
+        if "--greet" in sys.argv:
+            QTimer.singleShot(
+                900,
+                lambda: self.window.handle_notification(
+                    {
+                        "mood": "happy",
+                        "summary": "안티그래비티-쨩이 시스템 트레이에서 대기 중이에요!\nAntigravity 작업이 완료되면 무작위 위치에서 뿅 등장해 설명해드릴게요 ✨",
+                    }
+                ),
+            )
+
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+            self._trigger_demo()
+
+    def _trigger_demo(self, model_id: str | None = None) -> None:
+        samples = [
+            "코드 리팩토링과 단위 테스트 12건을 모두 통과시켰어요!\n변경된 파일 3개가 정상 저장되었습니다.",
+            "빌드가 에러 없이 완료되었고, 데스크톱 마스코트 모션 8종이 준비되었어요!",
+            "API 연동 검증 및 문서 정리를 마쳤어요. 바로 확인해 보실 수 있습니다!",
+        ]
+        self.window.handle_notification(
+            {
+                "model_id": model_id,
+                "mood": random.choice(["happy", "explain"]),
+                "summary": random.choice(samples),
+            }
+        )
+
+    def _build_menu(self) -> None:
+        menu = QMenu()
+
+        act_test = QAction("✨ 랜덤 스타일로 테스트 등장", menu)
+        act_test.triggered.connect(lambda: self._trigger_demo())
+        menu.addAction(act_test)
+
+        act_panic = QAction("💦 에러(패닉) 연출 테스트", menu)
+        act_panic.triggered.connect(
+            lambda: self.window.handle_notification(
+                {
+                    "mood": "panic",
+                    "summary": "테스트용 에러 알림이에요!\n실제 작업 중 오류가 나면 이렇게 깜짝 놀라며 알려드려요.",
+                }
+            )
+        )
+        menu.addAction(act_panic)
+
+        menu.addSeparator()
+
+        # Model / Style Submenu
+        style_menu = QMenu("🎭 모델 / 스타일 선택", menu)
+        style_group = QActionGroup(style_menu)
+        style_group.setExclusive(True)
+
+        cur_model = self.window.settings.get("model_mode", "random")
+        act_rand_m = QAction("🎲 매번 랜덤 스타일 (기본)", style_menu, checkable=True)
+        act_rand_m.setChecked(cur_model == "random")
+        act_rand_m.triggered.connect(lambda: self._set_setting("model_mode", "random"))
+        style_group.addAction(act_rand_m)
+        style_menu.addAction(act_rand_m)
+        style_menu.addSeparator()
+
+        for m in self.window.models:
+            act = QAction(f"{m['name']}", style_menu, checkable=True)
+            act.setChecked(cur_model == m["id"])
+            act.triggered.connect(functools.partial(self._select_and_preview_model, m["id"]))
+            style_group.addAction(act)
+            style_menu.addAction(act)
+        menu.addMenu(style_menu)
+
+        # Motion Submenu
+        motion_menu = QMenu("🎬 등장 모션 선택", menu)
+        motion_group = QActionGroup(motion_menu)
+        motion_group.setExclusive(True)
+
+        cur_motion = self.window.settings.get("motion_mode", "random")
+        act_rand_mo = QAction("🎲 매번 랜덤 모션 (기본)", motion_menu, checkable=True)
+        act_rand_mo.setChecked(cur_motion == "random")
+        act_rand_mo.triggered.connect(lambda: self._set_setting("motion_mode", "random"))
+        motion_group.addAction(act_rand_mo)
+        motion_menu.addAction(act_rand_mo)
+        motion_menu.addSeparator()
+
+        for key, label in MOTIONS:
+            act = QAction(label, motion_menu, checkable=True)
+            act.setChecked(cur_motion == key)
+            act.triggered.connect(functools.partial(self._set_setting, "motion_mode", key))
+            motion_group.addAction(act)
+            motion_menu.addAction(act)
+        menu.addMenu(motion_menu)
+
+        # Monitor Mode Submenu
+        mon_menu = QMenu("🖥️ 등장 모니터 범위", menu)
+        mon_group = QActionGroup(mon_menu)
+        mon_group.setExclusive(True)
+        cur_mon = self.window.settings.get("monitor_mode", "all")
+        for val, lbl in (("all", "모든 모니터 무작위"), ("primary", "주 모니터만")):
+            act = QAction(lbl, mon_menu, checkable=True)
+            act.setChecked(cur_mon == val)
+            act.triggered.connect(functools.partial(self._set_setting, "monitor_mode", val))
+            mon_group.addAction(act)
+            mon_menu.addAction(act)
+        menu.addMenu(mon_menu)
+
+        # Duration Submenu
+        dur_menu = QMenu("⏱️ 말풍선 유지 시간", menu)
+        dur_group = QActionGroup(dur_menu)
+        dur_group.setExclusive(True)
+        cur_dur = self.window.settings.get("duration_ms", 12000)
+        for ms, lbl in ((8000, "8초"), (12000, "12초 (기본)"), (18000, "18초"), (0, "수동으로 닫을 때까지")):
+            act = QAction(lbl, dur_menu, checkable=True)
+            act.setChecked(cur_dur == ms)
+            act.triggered.connect(functools.partial(self._set_setting, "duration_ms", ms))
+            dur_group.addAction(act)
+            dur_menu.addAction(act)
+        menu.addMenu(dur_menu)
+
+        menu.addSeparator()
+
+        act_reload = QAction("🔄 커스텀 모델 다시 스캔", menu)
+        act_reload.triggered.connect(self._reload_models)
+        menu.addAction(act_reload)
+
+        act_open_dir = QAction("📂 models 폴더 열기", menu)
+        act_open_dir.triggered.connect(lambda: subprocess.Popen(["explorer", str(MODELS_DIR)]))
+        menu.addAction(act_open_dir)
+
+        menu.addSeparator()
+
+        act_quit = QAction("❌ 종료", menu)
+        act_quit.triggered.connect(self._quit)
+        menu.addAction(act_quit)
+
+        self.tray.setContextMenu(menu)
+
+    def _set_setting(self, key: str, val: Any) -> None:
+        self.window.settings[key] = val
+        self.window.save_settings()
+
+    def _select_and_preview_model(self, model_id: str) -> None:
+        self._set_setting("model_mode", model_id)
+        self._trigger_demo(model_id=model_id)
+
+    def _reload_models(self) -> None:
+        self.window.reload_models()
+        self._build_menu()
+        self.window.handle_notification(
+            {
+                "mood": "happy",
+                "summary": f"모델 폴더를 다시 스캔했어요! 현재 총 {len(self.window.models)}개의 스타일을 사용할 수 있습니다.",
+            }
+        )
+
+    def _quit(self) -> None:
+        self.tray.hide()
+        self.server.shutdown()
+        self.app.quit()
+
+    def run(self) -> int:
+        return self.app.exec()
+
+
+def main() -> int:
+    try:
+        tray_app = AntigravityTrayApp()
+    except OSError as exc:
+        # Already running on this port
+        print(f"[INFO] Antigravity-chan daemon already running ({exc}).")
+        return 0
+    return tray_app.run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

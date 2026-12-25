@@ -1,0 +1,154 @@
+{
+  "models": [
+    {
+      "id": "anime-2d",
+      "name": "안티그래비티-쨩 (2D 애니)",
+      "badge": "2D ANIME",
+      "kind": "2d",
+      "theme": "anime",
+      "sprites": {
+        "happy": "/models/anime-2d/happy.png",
+        "explain": "/models/anime-2d/explain.png",
+        "panic": "/models/anime-2d/panic.png"
+      },
+      "greetings": {
+        "happy": [
+          "짜잔~! 작업 완료됐어요! ✨",
+          "마스터! 다 끝났어요~ 💫",
+          "반중력 특급 배달 완료! 🚀"
+        ],
+        "explain": [
+          "작업 결과 정리해왔어요! 📝",
+          "짜잔, 여기 완료 보고서예요~ ✨"
+        ],
+        "panic": [
+          "으악! 에러가 발생했어요!! 💦",
+          "잠깐만요! 확인이 필요해요~ 😵"
+        ]
+      }
+    },
+    {
+      "id": "chibi-3d",
+      "name": "안티그래비티-쨩 (3D 치비)",
+      "badge": "3D RIGGED",
+      "kind": "3d",
+      "theme": "anime",
+      "glb": "/models/chibi-3d/model.glb",
+      "camera": {
+        "distance": 3.25,
+        "targetY": 0.92,
+        "fov": 34
+      },
+      "clips": {
+        "idle": "IdleFloat",
+        "happy": "HappyJump",
+        "wave": "WaveHello",
+        "explain": "ExplainPoint",
+        "spin": "VictorySpin",
+        "panic": "PanicShake"
+      },
+      "greetings": {
+        "happy": [
+          "3D로 뿅! 작업 완료됐어요~! 🌟",
+          "빙글빙글~ 임무 완료! ✨"
+        ],
+        "explain": [
+          "3D 브리핑 시작할게요! 💫",
+          "방금 끝난 작업 알려드릴게요~ ⭐"
+        ],
+        "panic": [
+          "끼약! 3D 긴급 경보예요!! 🚨",
+          "앗, 오류가 생겼어요! 확인해주세요~ 💦"
+        ]
+      }
+    },
+    {
+      "id": "cyber-3d",
+      "name": "사이버 안티그래비티-쨩 (3D 메카)",
+      "badge": "3D CYBER",
+      "kind": "3d",
+      "theme": "cyber",
+      "glb": "/models/cyber-3d/model.glb",
+      "camera": {
+        "distance": 3.25,
+        "targetY": 0.96,
+        "fov": 34
+      },
+      "clips": {
+        "idle": "IdleFloat",
+        "happy": "VictorySpin",
+        "wave": "WaveHello",
+        "explain": "ExplainPoint",
+        "spin": "HappyJump",
+        "panic": "PanicShake"
+      },
+      "greetings": {
+        "happy": [
+          "[SYSTEM] 태스크 정상 완료! ⚡",
+          "반중력 프로토콜 실행 완료 🛰️"
+        ],
+        "explain": [
+          "[REPORT] 실행 결과 브리핑 📡",
+          "데이터 동기화 및 작업 완료 ⚡"
+        ],
+        "panic": [
+          "[ALERT] 예외 상황 감지됨! ⚠️",
+          "[ERROR] 시스템 점검 필요! 🔴"
+        ]
+      }
+    },
+    {
+      "id": "pixel-retro",
+      "name": "도트 안티그래비티-쨩 (픽셀아트)",
+      "badge": "16-BIT PIXEL",
+      "kind": "pixel",
+      "theme": "pixel",
+      "sprites": {
+        "happy": "/models/pixel-retro/happy.png",
+        "explain": "/models/pixel-retro/explain.png",
+        "panic": "/models/pixel-retro/explain.png"
+      },
+      "greetings": {
+        "happy": [
+          "▶ 퀘스트를 클리어했다! ★",
+          "▶ 작업 완료! EXP +256 획득! 🕹️"
+        ],
+        "explain": [
+          "▶ 안티그래비티-쨩의 보고서!",
+          "▶ 새로운 로그를 발견했다! ★"
+        ],
+        "panic": [
+          "▶ 앗! 야생의 에러가 나타났다!",
+          "▶ 긴급 이벤트 발생!! HP 주의!"
+        ]
+      }
+    },
+    {
+      "id": "gekkiga-manga",
+      "name": "극화체 안티그래비티-쨩 (배틀만화)",
+      "badge": "극화체 MANGA",
+      "kind": "gekkiga",
+      "theme": "gekkiga",
+      "sprites": {
+        "happy": "/models/gekkiga-manga/happy.png",
+        "explain": "/models/gekkiga-manga/happy.png",
+        "panic": "/models/gekkiga-manga/panic.png"
+      },
+      "greetings": {
+        "happy": [
+          "…끝났다. 네가 명한 작업은 완벽히 완료됐다.",
+          "두둥!! 중력을 거스르고 임무를 완수했다!!",
+          "크킄… 지금 당장 그 결과를 확인하라!!"
+        ],
+        "explain": [
+          "잘 들어라… 방금 끝낸 작업의 전말이다.",
+          "이것이… 네가 원하던 결과물이다!!"
+        ],
+        "panic": [
+          "나니?! 에러라고…?! 말도 안 돼!!",
+          "크억… 예상치 못한 오류가 덮쳐왔다!!"
+        ]
+      }
+    }
+  ]
+}
