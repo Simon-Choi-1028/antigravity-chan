@@ -41,11 +41,16 @@ if str(APP_DIR) not in sys.path:
 
 from notification_watcher import WindowsNotificationWatcher
 
-# Enable smooth WebGL for 3D GLB models inside transparent QtWebEngine
-os.environ.setdefault(
-    "QTWEBENGINE_CHROMIUM_FLAGS",
-    "--enable-webgl --ignore-gpu-blocklist --autoplay-policy=no-user-gesture-required",
+# Enable smooth 120 FPS WebGL for 2D/3D models inside transparent QtWebEngine
+_req_flags = (
+    "--enable-webgl --ignore-gpu-blocklist --autoplay-policy=no-user-gesture-required "
+    "--disable-frame-rate-limit --disable-gpu-vsync --enable-gpu-rasterization"
 )
+_cur_flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+for _fl in _req_flags.split():
+    if _fl not in _cur_flags:
+        _cur_flags = f"{_cur_flags} {_fl}".strip()
+os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = _cur_flags
 
 from PySide6.QtCore import QObject, QPoint, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QCursor, QGuiApplication, QIcon, QPixmap
@@ -597,6 +602,7 @@ class MascotOverlayWindow(QMainWindow):
         self._hitmap: dict[str, Any] = {}
         self._bubble_hover_since: float | None = None
         self._last_ptr_pos: tuple[int, int] | None = None
+        self._last_ptr_payload: tuple[float, float, int, int] | None = None
         self._pet_since: float | None = None
         self._win_h: int = WINDOW_H_BUST
 
@@ -623,9 +629,10 @@ class MascotOverlayWindow(QMainWindow):
         self.setCentralWidget(self.view)
         self.view.load(QUrl(f"http://{HOST}:{PORT}/index.html"))
 
-        # Hit-test polling timer (ONLY runs while overlay is visible)
+        # Adaptive hit-test & global pointer polling timer:
+        # 8ms (~125 Hz) while visible, 40ms (idle) when hidden!
         self._hit_timer = QTimer(self)
-        self._hit_timer.setInterval(25)
+        self._hit_timer.setInterval(40)
         self._hit_timer.timeout.connect(self._update_click_through)
 
         # Python-side failsafe auto-hide timer (guarantees overlay can NEVER get stuck!)
@@ -703,9 +710,13 @@ class MascotOverlayWindow(QMainWindow):
 
     def _update_click_through(self) -> None:
         if not self.isVisible():
+            if self._hit_timer.interval() != 40:
+                self._hit_timer.setInterval(40)
             self._hit_timer.stop()
             self._set_click_through(True)
             return
+        if self._hit_timer.interval() != 8:
+            self._hit_timer.setInterval(8)
         if bool(self.settings.get("click_through", False)) or self._is_exiting:
             self._bubble_hover_since = None
             self._set_click_through(True)
@@ -721,13 +732,15 @@ class MascotOverlayWindow(QMainWindow):
         ly = cur.y() - self.y()
 
         # Global mouse gaze tracking & head-patting (works even while WS_EX_TRANSPARENT is ON!)
-        mt = bool(self.settings.get("mouse_tracking", True))
-        hp = bool(self.settings.get("head_patting", True))
-        if (mt or hp) and self._last_ptr_pos != (lx, ly):
+        mt = 1 if bool(self.settings.get("mouse_tracking", True)) else 0
+        hp = 1 if bool(self.settings.get("head_patting", True)) else 0
+        payload = (round(float(lx), 1), round(float(ly), 1), mt, hp)
+        if (mt or hp) and self._last_ptr_payload != payload:
+            self._last_ptr_payload = payload
             self._last_ptr_pos = (lx, ly)
             try:
                 self.view.page().runJavaScript(
-                    f"window.updateGlobalPointer && window.updateGlobalPointer({lx},{ly},{1 if mt else 0},{1 if hp else 0});"
+                    f"window.updateGlobalPointer && window.updateGlobalPointer({lx},{ly},{mt},{hp});"
                 )
             except Exception:
                 pass
@@ -971,11 +984,7 @@ class MascotOverlayWindow(QMainWindow):
 
         motion = self._pick_motion(raw.get("motion"), model)
         req_framing = str(raw.get("framing_mode") or self.settings.get("framing_mode", "bust")).lower()
-        use_full = (
-            req_framing == "full"
-            and bool(model.get("supportsFullBody"))
-            and motion in ("taskbar_climb", "taskbar_pop", "corner_bottom_left", "corner_bottom_right", "corner_dramatic_slam")
-        )
+        use_full = (req_framing == "full" and bool(model.get("supportsFullBody", True)))
         win_h = WINDOW_H_FULL if use_full else WINDOW_H_BUST
         self._win_h = win_h
         pos, bubble_side, anchor = self._compute_placement(motion, win_h)
@@ -1007,6 +1016,7 @@ class MascotOverlayWindow(QMainWindow):
         self._is_exiting = False
         self._bubble_hover_since = None
         self._last_ptr_pos = None
+        self._last_ptr_payload = None
         self._pet_since = None
         self._set_click_through(True, force=True)
 
@@ -1017,6 +1027,7 @@ class MascotOverlayWindow(QMainWindow):
         self.move(pos)
         self.raise_()
         self._set_click_through(True, force=True)
+        self._hit_timer.setInterval(8)
         self._hit_timer.start()
         if duration_ms and int(duration_ms) > 0:
             self._failsafe_timer.start(int(duration_ms) + 3500)
@@ -1041,12 +1052,14 @@ class MascotOverlayWindow(QMainWindow):
         self.move(self.x() + dx, self.y() + dy)
 
     def _on_dismissed(self) -> None:
+        self._hit_timer.setInterval(40)
         self._hit_timer.stop()
         self._failsafe_timer.stop()
         self._hitmap = {}
         self._is_exiting = False
         self._bubble_hover_since = None
         self._last_ptr_pos = None
+        self._last_ptr_payload = None
         self._pet_since = None
         self._set_click_through(True)
         self.hide()

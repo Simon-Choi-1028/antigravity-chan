@@ -26,7 +26,15 @@ export class Live2DController {
     this.currentModel = null;
     this.currentUrl = null;
     this.activeHideParts = [];
+    this.activeDefaultParams = null;
     this.activeHalo = null;
+    this.activeLowerBody = null;
+    this.activeWaist = null;
+    this.activeTail = null;
+    this.activeTailBase = null;
+    this.activeLowerBase = null;
+    this.activeWaistBase = null;
+    this._lastDtSec = 1 / 120;
     this.active = false;
     this.styleMode = "anime";
     this.mood = "happy";
@@ -66,7 +74,7 @@ export class Live2DController {
         resolution: targetRes,
         preserveDrawingBuffer: true,
       });
-      this.app.ticker.maxFPS = 60;
+      this.app.ticker.maxFPS = 120;
       this.viewH = viewH;
     } else if (this.viewH !== viewH || Math.abs((this.app.renderer.resolution || 1) - targetRes) > 0.01) {
       this.viewH = viewH;
@@ -115,26 +123,35 @@ export class Live2DController {
   _updateHalo(core) {
     const halo = this.activeHalo;
     if (!halo || !this.active || !core) return;
-    let ax = 0, ay = 0, az = 0, by = 0, breath = 0;
+    let ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0, breath = 0;
     try { const v = core.getParameterValueById("ParamAngleX"); if (Number.isFinite(v)) ax = clamp(v, -30, 30); } catch {}
     try { const v = core.getParameterValueById("ParamAngleY"); if (Number.isFinite(v)) ay = clamp(v, -30, 30); } catch {}
     try { const v = core.getParameterValueById("ParamAngleZ"); if (Number.isFinite(v)) az = clamp(v, -30, 30); } catch {}
+    try { const v = core.getParameterValueById("ParamBodyAngleX"); if (Number.isFinite(v)) bx = clamp(v, -15, 15); } catch {}
     try { const v = core.getParameterValueById("ParamBodyAngleY"); if (Number.isFinite(v)) by = clamp(v, -10, 10); } catch {}
+    try { const v = core.getParameterValueById("ParamBodyAngleZ"); if (Number.isFinite(v)) bz = clamp(v, -15, 15); } catch {}
     try { const v = core.getParameterValueById("ParamBreath"); if (Number.isFinite(v)) breath = clamp(v, 0, 1); } catch {}
 
     const baseX = 180 + (this.currentFraming.haloOffsetX ?? 0);
     const baseY = 76 + (this.currentFraming.haloOffsetY ?? 0);
     const rigid = Boolean(this.currentFraming.haloRigidScaleY);
+    const trackEyes = Boolean(this.currentFraming.haloTrackEyes);
     const fullMul = this.viewH === 540 ? 0.55 : 1.0;
-    const bob = rigid ? 0 : Math.sin(this.totalTime * 2.5) * 3.5 * fullMul;
-    const nx = baseX + ax * (rigid ? 0.95 : 0.55) * fullMul;
-    const ny = baseY - ay * (rigid ? 0.72 : 0.35) * fullMul - by * 0.35 * fullMul - breath * 2.5 * fullMul + bob;
+    const bob = (rigid || trackEyes) ? 0 : Math.sin(this.totalTime * 2.5) * 3.5 * fullMul;
+    const nx = trackEyes
+      ? baseX + (ax * 0.92 + bx * 0.35) * fullMul
+      : baseX + ax * (rigid ? 0.95 : 0.55) * fullMul;
+    const ny = trackEyes
+      ? baseY - (ay * 0.78 + by * 0.35) * fullMul - breath * 2.2 * fullMul
+      : baseY - ay * (rigid ? 0.72 : 0.35) * fullMul - by * 0.35 * fullMul - breath * 2.5 * fullMul + bob;
     halo.position.set(Number.isFinite(nx) ? nx : baseX, Number.isFinite(ny) ? ny : baseY);
-    const rot = (az * Math.PI) / 180 * (rigid ? 0.85 : 0.55) + (rigid ? 0 : 0.025 * Math.sin(this.totalTime * 1.6));
+    const rot = trackEyes
+      ? ((az + bz * 0.35) * Math.PI) / 180 * 0.92
+      : (az * Math.PI) / 180 * (rigid ? 0.85 : 0.55) + (rigid ? 0 : 0.025 * Math.sin(this.totalTime * 1.6));
     halo.rotation = Number.isFinite(rot) ? rot : 0;
     const baseScaleY = halo._agBaseScaleY || halo.scale.y || 1;
-    halo.scale.y = rigid ? baseScaleY : baseScaleY * (1.0 + clamp(-ay / 90, -0.25, 0.25));
-    halo.alpha = rigid ? 1.0 : (0.90 + 0.10 * Math.sin(this.totalTime * 4.2));
+    halo.scale.y = (rigid || trackEyes) ? baseScaleY : baseScaleY * (1.0 + clamp(-ay / 90, -0.25, 0.25));
+    halo.alpha = (rigid || trackEyes) ? 1.0 : (0.90 + 0.10 * Math.sin(this.totalTime * 4.2));
     halo.visible = true;
     if (halo.parent && this.app) {
       this.app.stage.setChildIndex(halo, this.app.stage.children.length - 1);
@@ -154,6 +171,43 @@ export class Live2DController {
     };
   }
 
+  _updateBodyExt(core) {
+    if (!this.active || this.viewH !== 540 || !core) return;
+    let bx = 0, bz = 0, breath = 0;
+    try { const v = core.getParameterValueById("ParamBodyAngleX"); if (Number.isFinite(v)) bx = clamp(v, -15, 15); } catch {}
+    try { const v = core.getParameterValueById("ParamBodyAngleZ"); if (Number.isFinite(v)) bz = clamp(v, -15, 15); } catch {}
+    try { const v = core.getParameterValueById("ParamBreath"); if (Number.isFinite(v)) breath = clamp(v, 0, 1); } catch {}
+
+    if (this.activeLowerBody && this.activeLowerBase) {
+      const lb = this.activeLowerBody;
+      const cfg = this.activeLowerBase;
+      lb.position.set(cfg.x + bx * 0.28, cfg.y - breath * 1.4);
+      lb.rotation = (bz * Math.PI) / 180 * 0.16;
+      lb.scale.set(cfg.sx, cfg.sy * (1.0 + breath * 0.008));
+      lb.visible = true;
+    }
+    if (this.activeWaist && this.activeWaistBase) {
+      const ws = this.activeWaist;
+      const cfg = this.activeWaistBase;
+      ws.position.set(cfg.x + bx * 0.28, cfg.y - breath * 1.4);
+      ws.rotation = (bz * Math.PI) / 180 * 0.16;
+      ws.visible = true;
+      if (ws.parent && this.app) {
+        const idx = this.activeHalo && this.activeHalo.parent ? this.app.stage.children.length - 2 : this.app.stage.children.length - 1;
+        this.app.stage.setChildIndex(ws, Math.max(0, idx));
+      }
+    }
+    if (this.activeTail && this.activeTailBase) {
+      const tl = this.activeTail;
+      const cfg = this.activeTailBase;
+      const wagFreq = this.petLevel > 0.05 ? 8.8 : 2.8;
+      const wagAmp = this.petLevel > 0.05 ? 0.24 : 0.11;
+      tl.position.set(cfg.x + bx * 0.22, cfg.y - breath * 1.2);
+      tl.rotation = Math.sin(this.totalTime * wagFreq) * wagAmp + (bz * Math.PI) / 180 * 0.22;
+      tl.visible = true;
+    }
+  }
+
   _bindPhysicsAndLipSync(model) {
     if (model._agHooksBound) return;
     model._agHooksBound = true;
@@ -163,7 +217,8 @@ export class Live2DController {
 
     internal.on("afterMotionUpdate", () => {
       if (ctrl.currentModel !== model || !ctrl.active) return;
-      const dtSec = Math.min(((ctrl.app?.ticker?.elapsedMS) || 16.67) / 1000, 0.05);
+      const dtSec = Math.min(((ctrl.app?.ticker?.elapsedMS) || 8.33) / 1000, 0.05);
+      ctrl._lastDtSec = dtSec;
       ctrl.totalTime += dtSec;
       ctrl.clipTime += dtSec;
       ctrl._applyPhysicsOptions(model, ctrl.totalTime, ctrl.clipTime, true);
@@ -181,8 +236,16 @@ export class Live2DController {
         }
       }
 
+      // Apply per-model default parameter overrides (e.g. Fubuki Chibi proportion or Kurokami hairpin off!)
+      if (ctrl.activeDefaultParams && typeof core.setParameterValueById === "function") {
+        for (const [paramId, val] of Object.entries(ctrl.activeDefaultParams)) {
+          try { core.setParameterValueById(paramId, Number(val)); } catch {}
+        }
+      }
+
+      // dt-independent lip-sync (runs identically at 60 or 120 FPS!)
       if (ctrl.talking && typeof core.setParameterValueById === "function") {
-        ctrl.talkPhase += 0.24;
+        ctrl.talkPhase += (ctrl._lastDtSec || (1 / 120)) * 16.5;
         const open = clamp(
           0.18 + 0.58 * Math.abs(Math.sin(ctrl.talkPhase)) + 0.20 * Math.sin(ctrl.talkPhase * 2.3),
           0,
@@ -193,6 +256,11 @@ export class Live2DController {
       }
 
       if (typeof core.addParameterValueById === "function") {
+        // Lively fox-ear spring micro-motion (no-op on models without these params)
+        const earBase = Math.sin(ctrl.totalTime * 3.4) * 0.22;
+        const earPat = ctrl.petLevel > 0.04 ? Math.sin(ctrl.totalTime * 11.0) * 0.45 * ctrl.petLevel : 0;
+        try { core.addParameterValueById("ParamEarSpringL", earBase + earPat); } catch {}
+        try { core.addParameterValueById("ParamEarSpringR", -earBase * 0.85 - earPat); } catch {}
         let bodyZ = 0;
         let headZ = 0;
         if (ctrl.anchor === "bl") { bodyZ = -5; headZ = -6; }
@@ -219,6 +287,7 @@ export class Live2DController {
         if (headZ !== 0) { try { core.addParameterValueById("ParamAngleZ", headZ); } catch {} }
       }
 
+      ctrl._updateBodyExt(core);
       ctrl._updateHalo(core);
     });
   }
@@ -285,6 +354,85 @@ export class Live2DController {
     sprite.visible = true;
   }
 
+  async _ensureBodyExt(modelSpec, useFull) {
+    // Clean previous hybrid lower-body / waist / tail sprites
+    if (this.activeLowerBody && this.app) {
+      this.activeLowerBody.visible = false;
+      this.app.stage.removeChild(this.activeLowerBody);
+      this.activeLowerBody = null;
+      this.activeLowerBase = null;
+    }
+    if (this.activeWaist && this.app) {
+      this.activeWaist.visible = false;
+      this.app.stage.removeChild(this.activeWaist);
+      this.activeWaist = null;
+      this.activeWaistBase = null;
+    }
+    if (this.activeTail && this.app) {
+      this.activeTail.visible = false;
+      this.app.stage.removeChild(this.activeTail);
+      this.activeTail = null;
+      this.activeTailBase = null;
+    }
+    if (!useFull || !modelSpec.lowerBodyUrl) return;
+
+    const lbCfg = modelSpec.fullFraming?.lowerBody || {};
+    const lbSpr = await this._loadHaloTexture(modelSpec.lowerBodyUrl);
+    lbSpr.anchor.set(0.5, 0.0);
+    const ltw = Math.max(1, lbSpr.texture?.orig?.width || lbSpr.texture?.width || 100);
+    const lth = Math.max(1, lbSpr.texture?.orig?.height || lbSpr.texture?.height || 100);
+    const lw = lbCfg.width ?? 230;
+    const lh = lbCfg.height ?? Math.round((lth / ltw) * lw);
+    const lsx = lw / ltw;
+    const lsy = lh / lth;
+    lbSpr.scale.set(lsx, lsy);
+    const lx = 180 + (lbCfg.offsetX ?? 0);
+    const ly = lbCfg.offsetY ?? 220;
+    lbSpr.position.set(lx, ly);
+    lbSpr.visible = true;
+    this.activeLowerBody = lbSpr;
+    this.activeLowerBase = { x: lx, y: ly, sx: lsx, sy: lsy };
+
+    if (modelSpec.tailUrl) {
+      const tlCfg = modelSpec.fullFraming?.tail || {};
+      const tlSpr = await this._loadHaloTexture(modelSpec.tailUrl);
+      tlSpr.anchor.set(0.22, 0.72);
+      const ttw = Math.max(1, tlSpr.texture?.orig?.width || tlSpr.texture?.width || 100);
+      const tth = Math.max(1, tlSpr.texture?.orig?.height || tlSpr.texture?.height || 100);
+      const tw = tlCfg.width ?? 165;
+      const th = tlCfg.height ?? Math.round((tth / ttw) * tw);
+      tlSpr.scale.set(tw / ttw, th / tth);
+      const tx = 180 + (tlCfg.offsetX ?? 24);
+      const ty = tlCfg.offsetY ?? 402;
+      tlSpr.position.set(tx, ty);
+      tlSpr.visible = true;
+      this.activeTail = tlSpr;
+      this.activeTailBase = { x: tx, y: ty };
+      this.app.stage.addChildAt(tlSpr, 0);
+      this.app.stage.addChildAt(lbSpr, 1);
+    } else {
+      this.app.stage.addChildAt(lbSpr, 0);
+    }
+
+    if (modelSpec.waistUrl) {
+      const wsCfg = modelSpec.fullFraming?.waist || {};
+      const wsSpr = await this._loadHaloTexture(modelSpec.waistUrl);
+      wsSpr.anchor.set(0.5, 0.5);
+      const wtw = Math.max(1, wsSpr.texture?.orig?.width || wsSpr.texture?.width || 100);
+      const wth = Math.max(1, wsSpr.texture?.orig?.height || wsSpr.texture?.height || 100);
+      const ww = wsCfg.width ?? 176;
+      const wh = wsCfg.height ?? Math.round((wth / wtw) * ww);
+      wsSpr.scale.set(ww / wtw, wh / wth);
+      const wx = 180 + (wsCfg.offsetX ?? 0);
+      const wy = wsCfg.offsetY ?? 240;
+      wsSpr.position.set(wx, wy);
+      wsSpr.visible = true;
+      this.activeWaist = wsSpr;
+      this.activeWaistBase = { x: wx, y: wy };
+      this.app.stage.addChild(wsSpr);
+    }
+  }
+
   async preload(modelSpec) {
     const PIXI = window.PIXI;
     if (!PIXI || !PIXI.live2d || !PIXI.live2d.Live2DModel) return;
@@ -296,9 +444,10 @@ export class Live2DController {
       this._bindPhysicsAndLipSync(model);
       this.modelCache.set(url, model);
     }
-    if (modelSpec.haloUrl) {
+    for (const extraUrl of [modelSpec.haloUrl, modelSpec.lowerBodyUrl, modelSpec.waistUrl, modelSpec.tailUrl]) {
+      if (!extraUrl) continue;
       try {
-        const hs = await this._loadHaloTexture(modelSpec.haloUrl);
+        const hs = await this._loadHaloTexture(extraUrl);
         if (!this.active && this.app.renderer?.texture?.bind) {
           this.app.renderer.texture.bind(hs.texture.baseTexture);
         }
@@ -344,6 +493,7 @@ export class Live2DController {
     this.framingMode = useFull ? "full" : "bust";
     this.currentFraming = useFull ? modelSpec.fullFraming : (modelSpec.framing || {});
     this.activeHideParts = Array.isArray(modelSpec.hideParts) ? modelSpec.hideParts : [];
+    this.activeDefaultParams = modelSpec.defaultParams || null;
     this._ensureApp(this.styleMode, viewH);
 
     const url = modelSpec.model3;
@@ -366,8 +516,12 @@ export class Live2DController {
     this.clipTime = 0;
 
     this._applyFraming(model, this.currentFraming, viewH);
+    await this._ensureBodyExt(modelSpec, useFull);
     if (!model.parent) {
       this.app.stage.addChild(model);
+    } else if (this.activeLowerBody) {
+      const targetIdx = this.activeTail ? 2 : 1;
+      this.app.stage.setChildIndex(model, Math.min(targetIdx, this.app.stage.children.length - 1));
     }
     model.visible = true;
 
@@ -443,6 +597,7 @@ export class Live2DController {
     }
 
     model.update(16);
+    this._updateBodyExt(model.internalModel?.coreModel);
     this._updateHalo(model.internalModel?.coreModel);
     this.app.renderer.render(this.app.stage);
   }
@@ -498,6 +653,24 @@ export class Live2DController {
   stop() {
     this.active = false;
     this.talking = false;
+    if (this.activeLowerBody && this.app) {
+      this.activeLowerBody.visible = false;
+      this.app.stage.removeChild(this.activeLowerBody);
+      this.activeLowerBody = null;
+      this.activeLowerBase = null;
+    }
+    if (this.activeWaist && this.app) {
+      this.activeWaist.visible = false;
+      this.app.stage.removeChild(this.activeWaist);
+      this.activeWaist = null;
+      this.activeWaistBase = null;
+    }
+    if (this.activeTail && this.app) {
+      this.activeTail.visible = false;
+      this.app.stage.removeChild(this.activeTail);
+      this.activeTail = null;
+      this.activeTailBase = null;
+    }
     if (this.activeHalo && this.app) {
       this.activeHalo.visible = false;
       this.app.stage.removeChild(this.activeHalo);

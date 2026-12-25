@@ -53,5 +53,65 @@
       0.36
     ],
     "haloOffsetY": -138
+  },
+  "full": {
+    "normal": {
+      "faceCenter": [
+        0.5,
+        0.22
+      ],
+      "eyeL": [
+        0.46,
+        0.22
+      ],
+      "eyeR": [
+        0.54,
+        0.22
+      ],
+      "mouth": [
+        0.5,
+        0.25
+      ],
+      "hairL": [
+        0.38,
+        0.22
+      ],
+      "hairR": [
+        0.62,
+        0.22
+      ],
+      "haloOffsetY": -224,
+      "haloWidth": 116,
+      "haloHeight": 32
+    },
+    "panic": {
+      "faceCenter": [
+        0.5,
+        0.22
+      ],
+      "eyeL": [
+        0.46,
+        0.22
+      ],
+      "eyeR": [
+        0.54,
+        0.22
+      ],
+      "mouth": [
+        0.5,
+        0.25
+      ],
+      "hairL": [
+        0.38,
+        0.22
+      ],
+      "hairR": [
+        0.62,
+        0.22
+      ],
+      "haloOffsetY": -224,
+      "haloWidth": 116,
+      "haloHeight": 32
+    }
   }
 }

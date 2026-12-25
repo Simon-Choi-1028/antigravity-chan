@@ -49,6 +49,7 @@ export class VRM3DController {
     this.activeUrl = null;
     this.active = false;
     this.rafId = null;
+    this.lastTs = 0;
 
     this.styleMode = "anime";
     this.mood = "happy";
@@ -230,10 +231,14 @@ export class VRM3DController {
 
   _startLoop() {
     if (this.rafId !== null) return;
-    const tick = () => {
+    this.lastTs = performance.now();
+    const tick = (now) => {
       this.rafId = requestAnimationFrame(tick);
       if (!this.active || !this.currentVrm) return;
-      const dt = Math.min(this.clock.getDelta(), 0.033);
+      const elapsed = now - this.lastTs;
+      if (elapsed < 7.9) return; // Cap cleanly at 120 FPS
+      this.lastTs = now;
+      const dt = Math.min(elapsed / 1000, 0.033);
       this.totalTime += dt;
       this.clipTime += dt;
       this._applyPose(dt);

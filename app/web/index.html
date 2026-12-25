@@ -130,19 +130,19 @@
   .pre-slide-right  { transform: translateX(105%); }
   .pre-slide-top    { transform: translateY(-105%); }
 
-  .slide-in-bottom { animation: slide-in-bottom 0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-  .slide-in-bl     { animation: slide-in-bl     0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-  .slide-in-br     { animation: slide-in-br     0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-  .slide-in-left   { animation: slide-in-left   0.54s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-  .slide-in-right  { animation: slide-in-right  0.54s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-  .slide-in-top    { animation: slide-in-top    0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  .slide-in-bottom { animation: slide-in-bottom 0.36s cubic-bezier(0.18, 1, 0.32, 1) forwards; }
+  .slide-in-bl     { animation: slide-in-bl     0.36s cubic-bezier(0.18, 1, 0.32, 1) forwards; }
+  .slide-in-br     { animation: slide-in-br     0.36s cubic-bezier(0.18, 1, 0.32, 1) forwards; }
+  .slide-in-left   { animation: slide-in-left   0.34s cubic-bezier(0.18, 1, 0.32, 1) forwards; }
+  .slide-in-right  { animation: slide-in-right  0.34s cubic-bezier(0.18, 1, 0.32, 1) forwards; }
+  .slide-in-top    { animation: slide-in-top    0.36s cubic-bezier(0.18, 1, 0.32, 1) forwards; }
 
-  .slide-out-bottom { animation: slide-out-bottom 0.38s ease-in forwards !important; }
-  .slide-out-bl     { animation: slide-out-bl     0.38s ease-in forwards !important; }
-  .slide-out-br     { animation: slide-out-br     0.38s ease-in forwards !important; }
-  .slide-out-left   { animation: slide-out-left   0.38s ease-in forwards !important; }
-  .slide-out-right  { animation: slide-out-right  0.38s ease-in forwards !important; }
-  .slide-out-top    { animation: slide-out-top    0.38s ease-in forwards !important; }
+  .slide-out-bottom { animation: slide-out-bottom 0.25s ease-in forwards !important; }
+  .slide-out-bl     { animation: slide-out-bl     0.25s ease-in forwards !important; }
+  .slide-out-br     { animation: slide-out-br     0.25s ease-in forwards !important; }
+  .slide-out-left   { animation: slide-out-left   0.25s ease-in forwards !important; }
+  .slide-out-right  { animation: slide-out-right  0.25s ease-in forwards !important; }
+  .slide-out-top    { animation: slide-out-top    0.25s ease-in forwards !important; }
 
   /* Square 360x360 Character Viewport — rotating around 50% 50% maps the bottom cut-line
      dead-flush onto bottom/left/right/top bezel edges with zero layout box drift! */
@@ -162,6 +162,7 @@
   #char-slot.full-body #vrm-canvas,
   #char-slot.full-body #mmd-canvas,
   #char-slot.full-body #live2d-canvas,
+  #char-slot.full-body #pixel-canvas,
   #char-slot.full-body #gekkiga-canvas,
   #char-slot.full-body #sd-canvas {
     width: 360px;
@@ -170,6 +171,10 @@
   #mascot-bundle.full-body #bubble {
     margin-bottom: 350px;
   }
+  #stage.anchor-left #mascot-bundle.full-body #bubble,
+  #stage.anchor-right #mascot-bundle.full-body #bubble {
+    margin-bottom: 0;
+  }
   #stage.anchor-bl #mascot-bundle.full-body #char-slot { margin-left: -24px; }
   #stage.anchor-br #mascot-bundle.full-body #char-slot { margin-right: -24px; }
 
@@ -177,6 +182,9 @@
   #char-slot.orient-left   { transform: rotate(90deg); }
   #char-slot.orient-right  { transform: rotate(-90deg); }
   #char-slot.orient-top    { transform: rotate(180deg); }
+  /* Full-body side peeks stay upright head-to-toe inside 640x560 — ZERO cropping! */
+  #char-slot.full-body.orient-left,
+  #char-slot.full-body.orient-right { transform: rotate(0deg); }
 
   #vrm-canvas, #mmd-canvas, #live2d-canvas, #gekkiga-canvas, #sd-canvas {
     position: absolute;
@@ -259,7 +267,7 @@
   #bubble:active { cursor: grabbing; }
 
   #bubble.pop-in {
-    animation: bubble-pop 0.30s cubic-bezier(0.22, 1.35, 0.36, 1) 0.42s forwards;
+    animation: bubble-pop 0.24s cubic-bezier(0.22, 1.35, 0.36, 1) 0.22s forwards;
   }
   @keyframes bubble-pop {
     0%   { opacity: 0; transform: scale(0.72) translateY(8px); }
@@ -303,6 +311,9 @@
   }
   #bubble[data-persona="hisui"]:not(.theme-pixel):not(.theme-gekkiga) {
     border-color: #2dd4bf;
+  }
+  #bubble[data-persona="fubuki"]:not(.theme-pixel):not(.theme-gekkiga) {
+    border-color: #38bdf8;
   }
 
   /* Authentic stepped pixel-art speech balloon (inspired by dotpict!) */
@@ -509,8 +520,9 @@ function reportHitmap(includeBubble = true) {
       hitCtx.clearRect(0, 0, HIT_GRID, HIT_GRID);
       hitCtx.save();
       hitCtx.translate(HIT_GRID / 2, HIT_GRID / 2);
-      if (currentAnchor === "left") hitCtx.rotate(Math.PI / 2);
-      else if (currentAnchor === "right") hitCtx.rotate(-Math.PI / 2);
+      const isFullAnchor = currentPayload?.framing_mode === "full";
+      if (currentAnchor === "left" && !isFullAnchor) hitCtx.rotate(Math.PI / 2);
+      else if (currentAnchor === "right" && !isFullAnchor) hitCtx.rotate(-Math.PI / 2);
       else if (currentAnchor === "top") hitCtx.rotate(Math.PI);
       hitCtx.drawImage(c, -HIT_GRID / 2, -HIT_GRID / 2, HIT_GRID, HIT_GRID);
       hitCtx.restore();
@@ -638,11 +650,11 @@ window.updateGlobalPointer = function(lx, ly, trackEnabled, patEnabled) {
   const dx = lx - (r.left + r.width / 2);
   const dy = ly - (r.top + r.height / 2);
   let rx = dx, ry = dy;
-  if (currentAnchor === "top") { rx = -dx; ry = -dy; }
-  else if (currentAnchor === "left") { rx = dy; ry = -dx; }
-  else if (currentAnchor === "right") { rx = -dy; ry = dx; }
-
   const isFull = currentPayload.framing_mode === "full";
+  if (currentAnchor === "top") { rx = -dx; ry = -dy; }
+  else if (currentAnchor === "left" && !isFull) { rx = dy; ry = -dx; }
+  else if (currentAnchor === "right" && !isFull) { rx = -dy; ry = dx; }
+
   const nx = clampVal(rx / 180, -1.5, 1.5);
   const ny = clampVal((ry + (isFull ? 95 : 35)) / 180, -1.5, 1.5);
   if (trackEnabled) {
@@ -862,7 +874,7 @@ window.showMascot = async function(payload) {
   } else if (model.kind === "pixel") {
     pixelCanvas.style.display = "block";
     try {
-      await pixelCtrl.loadAndPlay(model, mood, motion, side, anchor);
+      await pixelCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
     } catch (err) {
       console.error("Pixel rig error:", err);
       pixelCanvas.style.display = "none";
@@ -870,7 +882,7 @@ window.showMascot = async function(payload) {
   } else if (model.kind === "gekkiga") {
     gekkigaCanvas.style.display = "block";
     try {
-      await gekkigaCtrl.loadAndPlay(model, mood, motion, side, anchor);
+      await gekkigaCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
     } catch (err) {
       console.error("Gekkiga rig error:", err);
       gekkigaCanvas.style.display = "none";
@@ -901,10 +913,10 @@ window.showMascot = async function(payload) {
 
   // Report character-only hitmap now, then full bubble+char hitmap once settled
   reportHitmap(false);
-  hitmapTimer = setTimeout(() => reportHitmap(true), 640);
+  hitmapTimer = setTimeout(() => reportHitmap(true), 420);
 
   // Type concise 1-sentence speech synced to lip-sync!
-  setTimeout(() => typeText(text), 420);
+  setTimeout(() => typeText(text), 220);
   scheduleDismiss(payload.duration_ms ?? 11000);
 };
 
@@ -981,6 +993,32 @@ window.addEventListener("keydown", (e) => {
 window.__MASCOT_READY__ = true;
 window.__PRELOAD_DONE__ = false;
 window.__LAST_SHOW_MS__ = 0;
+window.__FPS_STATS__ = { fps: 0, maxFPS: 120, samples: 0, activeMaxFPS: 120 };
+{
+  const _frameTimes = [];
+  let _lastFpsTs = performance.now();
+  const _fpsLoop = (now) => {
+    const dt = now - _lastFpsTs;
+    _lastFpsTs = now;
+    if (dt > 0 && dt < 500) {
+      _frameTimes.push(dt);
+      if (_frameTimes.length > 60) _frameTimes.shift();
+      const avg = _frameTimes.reduce((a, b) => a + b, 0) / _frameTimes.length;
+      window.__FPS_STATS__.fps = Math.round((1000 / Math.max(avg, 0.1)) * 10) / 10;
+      window.__FPS_STATS__.samples = _frameTimes.length;
+      const activeTicker =
+        (currentPayload?.model?.kind === "live2d" && live2dCtrl.app?.ticker) ||
+        (currentPayload?.model?.kind === "sd" && sdCtrl.app?.ticker) ||
+        (currentPayload?.model?.kind === "gekkiga" && gekkigaCtrl.app?.ticker) ||
+        null;
+      window.__FPS_STATS__.activeMaxFPS = activeTicker ? activeTicker.maxFPS : 120;
+    }
+    requestAnimationFrame(_fpsLoop);
+  };
+  requestAnimationFrame(_fpsLoop);
+}
+// Debug hook to force Hisui blink / gaze / pose cleanly in off-screen tests
+window.__DEBUG_CTRLS__ = { live2dCtrl, sdCtrl, pixelCtrl, gekkigaCtrl, mmdCtrl };
 fetch("/api/ready", { method: "POST" }).catch(() => {});
 setTimeout(preloadAllModels, 250);
 </script>

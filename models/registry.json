@@ -22,15 +22,15 @@
         "haloHeight": 30
       },
       "fullFraming": {
-        "scaleMul": 0.99,
+        "scaleMul": 0.88,
         "focusX": 0.5,
         "focusY": 0.50,
         "posX": 0,
-        "posY": 28,
+        "posY": 16,
         "haloOffsetX": 0,
         "haloOffsetY": 24,
-        "haloWidth": 78,
-        "haloHeight": 20
+        "haloWidth": 72,
+        "haloHeight": 18
       },
       "greetings": {
         "happy": ["다 끝났어요! ✨", "안티그래비티-쨩이에요!"],
@@ -41,11 +41,11 @@
     {
       "id": "antigravity-sd",
       "persona": "antigravity",
-      "name": "안티그래비티-쨩 (SD 파츠 리깅)",
+      "name": "안티그래비티-쨩 (SD 전신/상반신 파츠 리깅)",
       "kind": "sd",
       "style": "anime",
       "theme": "anime",
-      "supportsFullBody": false,
+      "supportsFullBody": true,
       "assetsDir": "/models/antigravity-sd",
       "haloUrl": "/halo.png",
       "greetings": {
@@ -77,15 +77,15 @@
         "haloRigidScaleY": true
       },
       "fullFraming": {
-        "scaleMul": 1.74,
+        "scaleMul": 1.60,
         "focusX": 0.5,
         "focusY": 0.50,
-        "posX": -98,
-        "posY": 48,
-        "haloOffsetX": -32,
-        "haloOffsetY": 144,
-        "haloWidth": 66,
-        "haloHeight": 32,
+        "posX": -90,
+        "posY": 32,
+        "haloOffsetX": -28,
+        "haloOffsetY": 138,
+        "haloWidth": 62,
+        "haloHeight": 30,
         "haloRigidScaleY": true
       },
       "greetings": {
@@ -97,11 +97,11 @@
     {
       "id": "codex-sd",
       "persona": "codex",
-      "name": "코덱스-쨩 (SD 파츠 리깅 · 백룡)",
+      "name": "코덱스-쨩 (SD 전신/상반신 파츠 리깅 · 백룡)",
       "kind": "sd",
       "style": "anime",
       "theme": "anime",
-      "supportsFullBody": false,
+      "supportsFullBody": true,
       "assetsDir": "/models/codex-sd",
       "haloUrl": null,
       "greetings": {
@@ -132,15 +132,15 @@
         "haloRigidScaleY": true
       },
       "fullFraming": {
-        "scaleMul": 1.02,
+        "scaleMul": 0.94,
         "focusX": 0.5,
         "focusY": 0.50,
         "posX": 0,
-        "posY": 20,
-        "haloOffsetX": -22,
-        "haloOffsetY": 34,
-        "haloWidth": 28,
-        "haloHeight": 28,
+        "posY": 10,
+        "haloOffsetX": -20,
+        "haloOffsetY": 30,
+        "haloWidth": 26,
+        "haloHeight": 26,
         "haloRigidScaleY": true
       },
       "greetings": {
@@ -152,11 +152,11 @@
     {
       "id": "claude-sd",
       "persona": "claude",
-      "name": "클로드코드-쨩 (SD 파츠 리깅 · 문학소녀)",
+      "name": "클로드코드-쨩 (SD 전신/상반신 파츠 리깅 · 문학소녀)",
       "kind": "sd",
       "style": "anime",
       "theme": "anime",
-      "supportsFullBody": false,
+      "supportsFullBody": true,
       "assetsDir": "/models/claude-sd",
       "haloUrl": null,
       "greetings": {
@@ -168,17 +168,30 @@
     {
       "id": "fubuki-live2d",
       "persona": "fubuki",
-      "name": "시라카미 후부키 (홀로라이브 Live2D)",
+      "name": "시라카미 후부키 (Live2D · 기본 백여우)",
       "kind": "live2d",
       "style": "anime",
       "theme": "anime",
-      "supportsFullBody": false,
+      "supportsFullBody": true,
       "model3": "/models/fubuki-live2d/Live 2D.model3.json",
+      "lowerBodyUrl": "/models/fubuki-live2d/lower_fubuki.png",
+      "waistUrl": "/models/fubuki-live2d/waist_fubuki.png",
+      "tailUrl": "/models/fubuki-live2d/tail_fubuki.png",
       "framing": {
         "scaleMul": 1.15,
         "focusY": 0.34,
         "posX": 0,
         "posY": 26
+      },
+      "fullFraming": {
+        "scaleMul": 0.72,
+        "focusX": 0.5,
+        "focusY": 0.42,
+        "posX": 0,
+        "posY": -96,
+        "lowerBody": { "width": 152, "height": 236, "offsetX": 0, "offsetY": 286 },
+        "waist": { "width": 208, "height": 48, "offsetX": 0, "offsetY": 324 },
+        "tail": { "width": 144, "offsetX": 28, "offsetY": 356 }
       },
       "greetings": {
         "happy": ["콘콘키츠네~! 끝났어요! 🌽"],
@@ -187,9 +200,137 @@
       }
     },
     {
+      "id": "fubuki-glasses-live2d",
+      "persona": "fubuki",
+      "name": "시라카미 후부키 (Live2D · 만능 안경 & 치비 👓)",
+      "kind": "live2d",
+      "style": "anime",
+      "theme": "anime",
+      "supportsFullBody": true,
+      "model3": "/models/fubuki-live2d/Live 2D.model3.json",
+      "haloUrl": "/models/fubuki-glasses-live2d/glasses_fubuki.png",
+      "lowerBodyUrl": "/models/fubuki-live2d/lower_fubuki.png",
+      "waistUrl": "/models/fubuki-live2d/waist_fubuki.png",
+      "tailUrl": "/models/fubuki-live2d/tail_fubuki.png",
+      "defaultParams": { "ParamProportion": 0.72, "ParamHairpinVisible": 1.0 },
+      "framing": {
+        "scaleMul": 1.18,
+        "focusY": 0.34,
+        "posX": 0,
+        "posY": 28,
+        "haloOffsetX": 0,
+        "haloOffsetY": 82,
+        "haloWidth": 148,
+        "haloHeight": 52,
+        "haloTrackEyes": true
+      },
+      "fullFraming": {
+        "scaleMul": 0.72,
+        "focusX": 0.5,
+        "focusY": 0.42,
+        "posX": 0,
+        "posY": -96,
+        "haloOffsetX": 0,
+        "haloOffsetY": 84,
+        "haloWidth": 90,
+        "haloHeight": 32,
+        "haloTrackEyes": true,
+        "lowerBody": { "width": 152, "height": 236, "offsetX": 0, "offsetY": 286 },
+        "waist": { "width": 208, "height": 48, "offsetX": 0, "offsetY": 324 },
+        "tail": { "width": 144, "offsetX": 28, "offsetY": 356 }
+      },
+      "greetings": {
+        "happy": ["안경은 정말 만능이랍니다! 👓✨"],
+        "explain": ["안경 후부키가 정리해드릴게요! 🦊"],
+        "panic": ["안경이 김 서렸어요! 에러! 💦"]
+      }
+    },
+    {
+      "id": "fubuki-kurokami-live2d",
+      "persona": "fubuki",
+      "name": "쿠로카미 후부키 (Live2D · 흑여우 얼터 🖤)",
+      "kind": "live2d",
+      "style": "anime",
+      "theme": "anime",
+      "supportsFullBody": true,
+      "model3": "/models/fubuki-kurokami-live2d/Live 2D.model3.json",
+      "lowerBodyUrl": "/models/fubuki-kurokami-live2d/lower_kurokami.png",
+      "waistUrl": "/models/fubuki-kurokami-live2d/waist_kurokami.png",
+      "tailUrl": "/models/fubuki-kurokami-live2d/tail_kurokami.png",
+      "defaultParams": { "ParamHairpinVisible": 0.0 },
+      "framing": {
+        "scaleMul": 1.15,
+        "focusY": 0.34,
+        "posX": 0,
+        "posY": 26
+      },
+      "fullFraming": {
+        "scaleMul": 0.72,
+        "focusX": 0.5,
+        "focusY": 0.42,
+        "posX": 0,
+        "posY": -96,
+        "lowerBody": { "width": 152, "height": 236, "offsetX": 0, "offsetY": 286 },
+        "waist": { "width": 208, "height": 48, "offsetX": 0, "offsetY": 324 },
+        "tail": { "width": 144, "offsetX": 28, "offsetY": 356 }
+      },
+      "greetings": {
+        "happy": ["흥, 끝내놨다. 감사하라고. 🖤"],
+        "explain": ["쿠로카미가 깔끔하게 마쳤다."],
+        "panic": ["칫… 에러가 났잖아! ⚡"]
+      }
+    },
+    {
+      "id": "fubuki-sd",
+      "persona": "fubuki",
+      "name": "시라카미 후부키 (SD 전신/상반신 파츠 리깅)",
+      "kind": "sd",
+      "style": "anime",
+      "theme": "anime",
+      "supportsFullBody": true,
+      "assetsDir": "/models/fubuki-sd",
+      "haloUrl": null,
+      "greetings": {
+        "happy": ["콘콘~! SD 후부키 도착! 🦊"],
+        "explain": ["작업 완료했답니다~! 🌽"],
+        "panic": ["호에에?! 에러예요! 💦"]
+      }
+    },
+    {
+      "id": "fubuki-pixel",
+      "persona": "fubuki",
+      "name": "시라카미 후부키 (16비트 도트 픽셀 · 콘콘)",
+      "kind": "pixel",
+      "style": "pixel",
+      "theme": "pixel",
+      "supportsFullBody": true,
+      "spriteUrl": "/models/fubuki-pixel/normal.png",
+      "fullSpriteUrl": "/models/fubuki-pixel/full.png",
+      "greetings": {
+        "happy": ["▶ 콘콘! 클리어! ★"],
+        "explain": ["▶ 후부키 보고 완료!"],
+        "panic": ["▶ 야바이! 에러!"]
+      }
+    },
+    {
+      "id": "fubuki-gekkiga",
+      "persona": "fubuki",
+      "name": "시라카미 후부키 (정통 극화체 잉크 리깅)",
+      "kind": "gekkiga",
+      "style": "gekkiga",
+      "theme": "gekkiga",
+      "supportsFullBody": true,
+      "assetsDir": "/models/fubuki-gekkiga",
+      "greetings": {
+        "happy": ["…콘콘키츠네다."],
+        "explain": ["이 임무, 완수했다."],
+        "panic": ["바카나! 에러라고…?!"]
+      }
+    },
+    {
       "id": "hisui-tenya",
       "persona": "hisui",
-      "name": "히스이 텐야 (전신/상반신 파츠 리깅)",
+      "name": "히스이 텐야 (전신/상반신 2관절·아이 리깅)",
       "kind": "sd",
       "style": "anime",
       "theme": "anime",
@@ -205,12 +346,13 @@
     {
       "id": "antigravity-pixel",
       "persona": "antigravity",
-      "name": "안티그래비티-쨩 (도트 A · 16비트 아케이드 128×128)",
+      "name": "안티그래비티-쨩 (도트 A · 16비트 아케이드)",
       "kind": "pixel",
       "style": "pixel",
       "theme": "pixel",
-      "supportsFullBody": false,
+      "supportsFullBody": true,
       "spriteUrl": "/models/antigravity-pixel/concept_a.png",
+      "fullSpriteUrl": "/models/antigravity-pixel/full_a.png",
       "greetings": {
         "happy": ["▶ 클리어! ★", "▶ 16비트 도트 등장! ★"],
         "explain": ["▶ 작업 완료!"],
@@ -220,14 +362,15 @@
     {
       "id": "antigravity-pixel-b",
       "persona": "antigravity",
-      "name": "안티그래비티-쨩 (도트 B · dotpict 레트로 64×64)",
+      "name": "안티그래비티-쨩 (도트 B · dotpict 레트로)",
       "kind": "pixel",
       "style": "pixel",
       "theme": "pixel",
-      "supportsFullBody": false,
+      "supportsFullBody": true,
       "spriteUrl": "/models/antigravity-pixel/concept_b.png",
+      "fullSpriteUrl": "/models/antigravity-pixel/full_b.png",
       "greetings": {
-        "happy": ["▶ 뾰롱! 완료! ★", "▶ 64×64 도트 등장! ★"],
+        "happy": ["▶ 뾰롱! 완료! ★", "▶ 레트로 도트 등장! ★"],
         "explain": ["▶ 작업 완료!"],
         "panic": ["▶ 앗! 에러!"]
       }
@@ -239,7 +382,7 @@
       "kind": "gekkiga",
       "style": "gekkiga",
       "theme": "gekkiga",
-      "supportsFullBody": false,
+      "supportsFullBody": true,
       "assetsDir": "/models/antigravity-gekkiga",
       "greetings": {
         "happy": ["…끝났다."],

@@ -15,12 +15,14 @@ export class PixelDeformeController {
   constructor() {
     this.canvas = null;
     this.ctx = null;
-    this.grid = 90;
+    this.gridW = 90;
+    this.gridH = 90;
     this.img = null;
     this.imgUrl = null;
     this.spriteCache = new Map();
     this.active = false;
     this.rafId = null;
+    this.framingMode = "bust";
 
     this.mood = "happy";
     this.anchor = "bottom";
@@ -60,25 +62,30 @@ export class PixelDeformeController {
   }
 
   async preload(modelSpec) {
-    const url = modelSpec.spriteUrl || "/models/antigravity-pixel/concept_a.png";
-    await this._loadSprite(url);
+    const urls = [modelSpec.spriteUrl, modelSpec.fullSpriteUrl].filter(Boolean);
+    if (!urls.length) urls.push("/models/antigravity-pixel/concept_a.png");
+    await Promise.all(urls.map((u) => this._loadSprite(u).catch(() => null)));
   }
 
-  async loadAndPlay(modelSpec, mood, motion, bubbleSide, anchor = "bottom") {
+  async loadAndPlay(modelSpec, mood, motion, bubbleSide, anchor = "bottom", framingMode = "bust") {
     this.mood = mood || "happy";
     this.anchor = anchor || "bottom";
     this.bubbleSide = bubbleSide || "left";
+    this.framingMode = framingMode === "full" && modelSpec.fullSpriteUrl ? "full" : "bust";
     this.clipTime = 0;
     this.poseOverride = null;
 
-    const url = modelSpec.spriteUrl || "/models/antigravity-pixel/concept_a.png";
+    const url = (this.framingMode === "full" && modelSpec.fullSpriteUrl)
+      ? modelSpec.fullSpriteUrl
+      : (modelSpec.spriteUrl || "/models/antigravity-pixel/concept_a.png");
     if (!this.img || this.imgUrl !== url) {
       const loaded = await this._loadSprite(url);
       this.img = loaded;
       this.imgUrl = url;
-      this.grid = loaded.naturalWidth || 90;
-      this.canvas.width = this.grid;
-      this.canvas.height = this.grid;
+      this.gridW = loaded.naturalWidth || 90;
+      this.gridH = loaded.naturalHeight || (this.framingMode === "full" ? 135 : 90);
+      this.canvas.width = this.gridW;
+      this.canvas.height = this.gridH;
       this.ctx.imageSmoothingEnabled = false;
     }
 
@@ -123,7 +130,9 @@ export class PixelDeformeController {
     const tick = (now) => {
       this.rafId = requestAnimationFrame(tick);
       if (!this.active) return;
-      const dt = Math.min((now - this.lastTs) / 1000, 0.05);
+      const elapsed = now - this.lastTs;
+      if (elapsed < 7.9) return; // Cap cleanly at 120 FPS
+      const dt = Math.min(elapsed / 1000, 0.05);
       this.lastTs = now;
       this.totalTime += dt;
       this.clipTime += dt;
@@ -134,9 +143,11 @@ export class PixelDeformeController {
 
   _renderFrame() {
     if (!this.ctx || !this.img) return;
-    const G = this.grid;
+    const GW = this.gridW;
+    const GH = this.gridH;
+    const isFull = this.framingMode === "full";
     const ctx = this.ctx;
-    ctx.clearRect(0, 0, G, G);
+    ctx.clearRect(0, 0, GW, GH);
     ctx.imageSmoothingEnabled = false;
 
     const t = this.totalTime;
@@ -145,16 +156,16 @@ export class PixelDeformeController {
     let dx = 0;
     let dy = 0;
     if (pose === "shake") {
-      dx = Math.floor(t * 20) % 2 === 0 ? -1 : 1;
+      dx = Math.floor(t * 22) % 2 === 0 ? -1 : 1;
     } else if (pose === "hop") {
-      dy = Math.sin(t * 9.0) > 0.25 ? -2 : 0;
+      dy = Math.sin(t * 10.5) > 0.25 ? -2 : 0;
     } else if (pose === "tilt") {
-      dx = Math.round(Math.sin(t * 4.5));
+      dx = Math.round(Math.sin(t * 5.2));
     } else {
       // Gentle integer-dot breathing + talking hop + happy petting bounce
-      if (this.petLevel > 0.20) dy = Math.sin(t * 16.0) > 0.2 ? -2 : 0;
-      else if (this.talking) dy = Math.sin(t * 14.0) > 0.45 ? -1 : 0;
-      else dy = Math.sin(t * 2.5) > 0.80 ? -1 : 0;
+      if (this.petLevel > 0.20) dy = Math.sin(t * 18.0) > 0.2 ? -2 : 0;
+      else if (this.talking) dy = Math.sin(t * 15.0) > 0.45 ? -1 : 0;
+      else dy = Math.sin(t * 3.0) > 0.78 ? -1 : 0;
       dx = Math.round(this.ptrX * 1.0);
     }
 
@@ -162,25 +173,26 @@ export class PixelDeformeController {
     const gravX = this.anchor === "left" ? 1 : this.anchor === "right" ? -1 : 0;
     const gravY = this.anchor === "top" ? -1 : 0;
 
-    if (gravX !== 0) {
+    if (gravX !== 0 && !isFull) {
       // Upper rows lean subtly toward screen DOWN while keeping waist rows flush!
-      for (let y = 0; y < G; y++) {
-        const w = clamp((G - 14 - y) / G, 0, 1);
-        const shear = Math.round(gravX * 2.5 * w * w + (Math.sin(t * 2.2) > 0.7 ? gravX : 0) * w);
-        ctx.drawImage(this.img, 0, y, G, 1, shear + dx, y, G, 1);
+      for (let y = 0; y < GH; y++) {
+        const w = clamp((GH - 14 - y) / GH, 0, 1);
+        const shear = Math.round(gravX * 2.5 * w * w + (Math.sin(t * 2.6) > 0.7 ? gravX : 0) * w);
+        ctx.drawImage(this.img, 0, y, GW, 1, shear + dx, y, GW, 1);
       }
     } else {
-      // Vertical draw keeping bottom row pinned dead-flush on y = G - 1
-      ctx.drawImage(this.img, dx, dy + gravY * (Math.sin(t * 2.4) > 0.7 ? 1 : 0));
-      if (dy < 0) {
-        // Repeat solid bottom waist strip so there is never a gap at the bezel during a hop!
-        ctx.drawImage(this.img, 0, G - 2, G, 2, dx, G - 2, G, 2);
+      // In full-body mode shift up by 1 dot only (no strip-repeat artifact on shoes!)
+      const drawY = isFull ? dy : dy + gravY * (Math.sin(t * 2.6) > 0.7 ? 1 : 0);
+      ctx.drawImage(this.img, dx, drawY);
+      if (!isFull && dy < 0) {
+        // Repeat solid bottom waist strip so there is never a gap at the bezel during a bust hop!
+        ctx.drawImage(this.img, 0, GH - 2, GW, 2, dx, GH - 2, GW, 2);
       }
     }
 
     // Crisp twinkling 1-dot cyan/white pixel star beside shoulder
-    const tw = Math.sin(t * 5.2) > 0;
-    const sx = this.bubbleSide === "left" ? G - 10 : 9;
+    const tw = Math.sin(t * 6.0) > 0;
+    const sx = this.bubbleSide === "left" ? GW - 10 : 9;
     const sy = 16;
     ctx.fillStyle = "#161a36";
     ctx.fillRect(sx - 1, sy - 2, 3, 5);
@@ -195,7 +207,7 @@ export class PixelDeformeController {
 
     // Retro pixel heart when being petted!
     if (this.petLevel > 0.22) {
-      const hx = this.bubbleSide === "left" ? G - 13 : 12;
+      const hx = this.bubbleSide === "left" ? GW - 13 : 12;
       const hy = Math.round(24 - ((t * 14) % 8));
       const pat = [
         "0110110",

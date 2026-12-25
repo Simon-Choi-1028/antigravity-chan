@@ -1,0 +1,221 @@
+{
+  "Version": 3,
+  "Parameters": [
+    {
+      "Id": "ParamEarSpringR",
+      "GroupId": "",
+      "Name": "EarR"
+    },
+    {
+      "Id": "ParamEarSpringL",
+      "GroupId": "",
+      "Name": "EarL"
+    },
+    {
+      "Id": "ParamAngleX",
+      "GroupId": "ParamGroupFace",
+      "Name": "Angle X"
+    },
+    {
+      "Id": "ParamAngleY",
+      "GroupId": "ParamGroupFace",
+      "Name": "Angle Y"
+    },
+    {
+      "Id": "ParamAngleZ",
+      "GroupId": "ParamGroupFace",
+      "Name": "Angle Z"
+    },
+    {
+      "Id": "ParamEyeLOpen",
+      "GroupId": "ParamGroupEyes",
+      "Name": "Left Eye Open"
+    },
+    {
+      "Id": "ParamEyeROpen",
+      "GroupId": "ParamGroupEyes",
+      "Name": "Right Eye Open"
+    },
+    {
+      "Id": "ParamEyeBallX",
+      "GroupId": "ParamGroupEyes",
+      "Name": "EyeBall X"
+    },
+    {
+      "Id": "ParamEyeBallY",
+      "GroupId": "ParamGroupEyes",
+      "Name": "EyeBall Y"
+    },
+    {
+      "Id": "ParamEyeBallForm",
+      "GroupId": "ParamGroupEyes",
+      "Name": "Eye Jelly"
+    },
+    {
+      "Id": "ParamBrowLY",
+      "GroupId": "ParamGroupBrows",
+      "Name": "Left Brow Y"
+    },
+    {
+      "Id": "ParamBrowRY",
+      "GroupId": "ParamGroupBrows",
+      "Name": "Right Brow Y"
+    },
+    {
+      "Id": "ParamMouthForm",
+      "GroupId": "ParamGroupMouth",
+      "Name": "Mouth Form"
+    },
+    {
+      "Id": "ParamMouthOpenY",
+      "GroupId": "ParamGroupMouth",
+      "Name": "Mouth Open"
+    },
+    {
+      "Id": "ParamBodyAngleX",
+      "GroupId": "ParamGroupBody",
+      "Name": "Body Angle X"
+    },
+    {
+      "Id": "ParamBodyAngleY",
+      "GroupId": "ParamGroupBody",
+      "Name": "Body Angle Y"
+    },
+    {
+      "Id": "ParamBodyAngleZ",
+      "GroupId": "ParamGroupBody",
+      "Name": "Body Angle Z"
+    },
+    {
+      "Id": "ParamBodyLean",
+      "GroupId": "ParamGroupBody",
+      "Name": "Body Lean"
+    },
+    {
+      "Id": "ParamProportion",
+      "GroupId": "ParamGroupBody",
+      "Name": "Proportion (Chibi)"
+    },
+    {
+      "Id": "ParamBreath",
+      "GroupId": "ParamGroupBody",
+      "Name": "Breath"
+    },
+    {
+      "Id": "ParamHairFront",
+      "GroupId": "ParamGroupPhysics",
+      "Name": "Front Hair Sway"
+    },
+    {
+      "Id": "ParamHairBack",
+      "GroupId": "ParamGroupPhysics",
+      "Name": "Back Hair Sway"
+    },
+    {
+      "Id": "ParamHairpinVisible",
+      "GroupId": "",
+      "Name": "머리핀"
+    },
+    {
+      "Id": "ParamScarfPullL",
+      "GroupId": "ParamGroupBody",
+      "Name": "스카프 당기기 (화면 왼쪽)"
+    },
+    {
+      "Id": "ParamScarfPullR",
+      "GroupId": "ParamGroupBody",
+      "Name": "스카프 당기기 (화면 오른쪽)"
+    },
+    {
+      "Id": "ParamFright",
+      "GroupId": "ParamGroupFace",
+      "Name": "겁먹음"
+    },
+    {
+      "Id": "ParamBrowAngle",
+      "GroupId": "ParamGroupFace",
+      "Name": "눈썹 기울기"
+    },
+    {
+      "Id": "ParamPout",
+      "GroupId": "ParamGroupFace",
+      "Name": "볼 부풀리기"
+    }
+  ],
+  "ParameterGroups": [
+    {
+      "Id": "ParamGroupFace",
+      "GroupId": "",
+      "Name": "Face"
+    },
+    {
+      "Id": "ParamGroupEyes",
+      "GroupId": "",
+      "Name": "Eyes"
+    },
+    {
+      "Id": "ParamGroupBrows",
+      "GroupId": "",
+      "Name": "Brows"
+    },
+    {
+      "Id": "ParamGroupMouth",
+      "GroupId": "",
+      "Name": "Mouth"
+    },
+    {
+      "Id": "ParamGroupBody",
+      "GroupId": "",
+      "Name": "Body"
+    },
+    {
+      "Id": "ParamGroupPhysics",
+      "GroupId": "",
+      "Name": "Physics"
+    }
+  ],
+  "Parts": [
+    {
+      "Id": "PartHead",
+      "Name": "Head"
+    },
+    {
+      "Id": "PartExtra",
+      "Name": "Extra"
+    },
+    {
+      "Id": "PartBody",
+      "Name": "Body"
+    },
+    {
+      "Id": "PartHairBack",
+      "Name": "Back Hair"
+    },
+    {
+      "Id": "PartFace",
+      "Name": "Face"
+    },
+    {
+      "Id": "PartHairFront",
+      "Name": "Front Hair"
+    },
+    {
+      "Id": "PartHeadAccessories",
+      "Name": "Head Accessories"
+    }
+  ],
+  "CombinedParameters": [
+    [
+      "ParamAngleX",
+      "ParamAngleY"
+    ],
+    [
+      "ParamEyeBallX",
+      "ParamEyeBallY"
+    ],
+    [
+      "ParamBodyAngleX",
+      "ParamBodyAngleY"
+    ]
+  ]
+}

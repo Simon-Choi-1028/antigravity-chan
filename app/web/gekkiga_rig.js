@@ -38,6 +38,7 @@ export class GekkigaMeshController {
   constructor() {
     this.canvas = null;
     this.app = null;
+    this.assetCache = new Map();
     this.textures = {};
     this.meta = null;
     this.mesh = null;
@@ -45,6 +46,8 @@ export class GekkigaMeshController {
     this.uvs = null;
     this.haloSprite = null;
     this.auraText = null;
+    this.viewH = SIZE;
+    this.framingMode = "bust";
 
     this.active = false;
     this.assetsDir = "/models/antigravity-gekkiga";
@@ -75,28 +78,35 @@ export class GekkigaMeshController {
     this.canvas = canvasEl;
   }
 
-  _ensureApp() {
+  _ensureApp(viewH = SIZE) {
     const PIXI = window.PIXI;
-    if (this.app) return;
-    this.app = new PIXI.Application({
-      view: this.canvas,
-      width: SIZE,
-      height: SIZE,
-      backgroundAlpha: 0,
-      antialias: true,
-      autoDensity: true,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
-      preserveDrawingBuffer: true,
-    });
-    this.app.ticker.maxFPS = 60;
-    this.app.ticker.add((delta) => {
-      if (!this.active || !this.mesh) return;
-      const dt = Math.min((this.app.ticker.elapsedMS || 16.67) / 1000, 0.05);
-      this._step(dt);
-    });
+    const targetRes = Math.min(window.devicePixelRatio || 1, 2);
+    if (!this.app) {
+      this.app = new PIXI.Application({
+        view: this.canvas,
+        width: SIZE,
+        height: viewH,
+        backgroundAlpha: 0,
+        antialias: true,
+        autoDensity: true,
+        resolution: targetRes,
+        preserveDrawingBuffer: true,
+      });
+      this.app.ticker.maxFPS = 120;
+      this.viewH = viewH;
+      this.app.ticker.add(() => {
+        if (!this.active || !this.mesh) return;
+        const dt = Math.min((this.app.ticker.elapsedMS || 8.33) / 1000, 0.05);
+        this._step(dt);
+      });
+    } else if (this.viewH !== viewH || Math.abs((this.app.renderer.resolution || 1) - targetRes) > 0.01) {
+      this.viewH = viewH;
+      this.app.renderer.resolution = targetRes;
+      this.app.renderer.resize(SIZE, viewH);
+    }
   }
 
-  _buildGridMesh(texture) {
+  _buildGridMesh(texture, w = SIZE, h = SIZE) {
     const PIXI = window.PIXI;
     const cols = SEG + 1;
     const rows = SEG + 1;
@@ -109,8 +119,8 @@ export class GekkigaMeshController {
       for (let c = 0; c < cols; c++) {
         const u = c / SEG;
         const i = (r * cols + c) * 2;
-        verts[i] = u * SIZE;
-        verts[i + 1] = v * SIZE;
+        verts[i] = u * w;
+        verts[i + 1] = v * h;
         uvs[i] = u;
         uvs[i + 1] = v;
       }
@@ -128,37 +138,54 @@ export class GekkigaMeshController {
     const geom = new PIXI.MeshGeometry(verts, uvs, new Uint16Array(indices));
     const mesh = new PIXI.SimpleMesh(texture, verts, uvs, new Uint16Array(indices));
     mesh.geometry = geom;
+    mesh._meshH = h;
     this.baseVerts = new Float32Array(verts);
     this.uvs = uvs;
     return mesh;
   }
 
-  async _ensureAssets(dir) {
-    if (this.textures.normal && this.assetsDir === dir) return;
+  async _ensureAssets(dir, mode = "bust") {
+    const key = `${dir}|${mode}`;
+    if (this.assetCache.has(key)) {
+      const cached = this.assetCache.get(key);
+      this.assetsDir = dir;
+      this.textures = cached.textures;
+      this.meta = cached.meta;
+      return;
+    }
     this.assetsDir = dir;
+    const nName = mode === "full" ? "full_normal.png" : "normal.png";
+    const pName = mode === "full" ? "full_panic.png" : "panic.png";
     const [normal, panic, halo, metaRes] = await Promise.all([
-      loadTex(`${dir}/normal.png`),
-      loadTex(`${dir}/panic.png`),
-      loadTex(`${dir}/halo.png`),
+      loadTex(`${dir}/${nName}`).catch(() => loadTex(`${dir}/normal.png`)),
+      loadTex(`${dir}/${pName}`).catch(() => loadTex(`${dir}/panic.png`)),
+      loadTex(`${dir}/halo.png`).catch(() => null),
       fetch(`${dir}/meta.json`).then((r) => r.json()).catch(() => ({})),
     ]);
-    this.textures = { normal, panic, halo };
-    this.meta = metaRes;
+    const bundle = { textures: { normal, panic, halo }, meta: metaRes };
+    this.assetCache.set(key, bundle);
+    this.textures = bundle.textures;
+    this.meta = bundle.meta;
   }
 
   async preload(modelSpec) {
-    this._ensureApp();
-    await this._ensureAssets(modelSpec.assetsDir || "/models/antigravity-gekkiga");
+    const dir = modelSpec.assetsDir || "/models/antigravity-gekkiga";
+    this._ensureApp(this.active ? this.viewH : SIZE);
+    await this._ensureAssets(dir, "bust");
+    if (modelSpec.supportsFullBody) {
+      await this._ensureAssets(dir, "full").catch(() => null);
+    }
     if (this.active) return;
     try {
+      const cachedBust = this.assetCache.get(`${dir}|bust`);
       const texBind = this.app.renderer?.texture;
-      if (texBind && typeof texBind.bind === "function") {
+      if (texBind && typeof texBind.bind === "function" && cachedBust) {
         for (const key of ["normal", "panic", "halo"]) {
-          if (this.textures[key]) texBind.bind(this.textures[key].baseTexture);
+          if (cachedBust.textures[key]) texBind.bind(cachedBust.textures[key].baseTexture);
         }
       }
-      if (!this.mesh) {
-        this.mesh = this._buildGridMesh(this.textures.normal);
+      if (!this.mesh && cachedBust?.textures?.normal) {
+        this.mesh = this._buildGridMesh(cachedBust.textures.normal, SIZE, SIZE);
         this.mesh.alpha = 0;
         this.app.stage.addChild(this.mesh);
         this.app.renderer.render(this.app.stage);
@@ -186,12 +213,17 @@ export class GekkigaMeshController {
 
   _ensureAuraSprites() {
     const PIXI = window.PIXI;
-    if (!this.haloSprite) {
+    if (!this.haloSprite && this.textures.halo) {
       this.haloSprite = new PIXI.Sprite(this.textures.halo);
       this.haloSprite.anchor.set(0.5, 0.5);
       this.haloSprite.width = 160;
       this.haloSprite.height = 48;
       this.app.stage.addChild(this.haloSprite);
+    } else if (this.haloSprite && this.textures.halo) {
+      this.haloSprite.texture = this.textures.halo;
+      this.haloSprite.visible = true;
+    } else if (this.haloSprite) {
+      this.haloSprite.visible = false;
     }
     if (!this.auraText) {
       const style = new PIXI.TextStyle({
@@ -209,9 +241,12 @@ export class GekkigaMeshController {
     }
   }
 
-  async loadAndPlay(modelSpec, mood, motion, bubbleSide, anchor = "bottom") {
-    this._ensureApp();
-    await this._ensureAssets(modelSpec.assetsDir || "/models/antigravity-gekkiga");
+  async loadAndPlay(modelSpec, mood, motion, bubbleSide, anchor = "bottom", framingMode = "bust") {
+    const useFull = framingMode === "full";
+    const viewH = useFull ? 540 : SIZE;
+    this.framingMode = useFull ? "full" : "bust";
+    this._ensureApp(viewH);
+    await this._ensureAssets(modelSpec.assetsDir || "/models/antigravity-gekkiga", this.framingMode);
 
     this.mood = mood || "explain";
     this.bubbleSide = bubbleSide || "left";
@@ -224,8 +259,9 @@ export class GekkigaMeshController {
     this.springHair = { x: g.x * 16, y: g.y * 5, vx: 0, vy: -12 };
 
     const key = this._currentKey();
-    if (!this.mesh) {
-      this.mesh = this._buildGridMesh(this.textures[key]);
+    if (!this.mesh || this.mesh._meshH !== viewH) {
+      if (this.mesh && this.mesh.parent) this.app.stage.removeChild(this.mesh);
+      this.mesh = this._buildGridMesh(this.textures[key], SIZE, viewH);
     } else {
       this.mesh.texture = this.textures[key];
     }
@@ -235,12 +271,17 @@ export class GekkigaMeshController {
       this.app.stage.addChild(this.mesh);
     }
     this._ensureAuraSprites();
-    if (!this.haloSprite.parent) this.app.stage.addChild(this.haloSprite);
-    if (!this.auraText.parent) this.app.stage.addChild(this.auraText);
-    // Keep halo behind or cleanly above head; aura glyph floating beside shoulder
-    this.app.stage.setChildIndex(this.haloSprite, 0);
-    this.app.stage.setChildIndex(this.mesh, 1);
-    this.app.stage.setChildIndex(this.auraText, 2);
+    if (this.haloSprite) {
+      if (!this.haloSprite.parent) this.app.stage.addChild(this.haloSprite);
+      this.app.stage.setChildIndex(this.haloSprite, 0);
+      this.app.stage.setChildIndex(this.mesh, 1);
+      if (!this.auraText.parent) this.app.stage.addChild(this.auraText);
+      this.app.stage.setChildIndex(this.auraText, 2);
+    } else {
+      this.app.stage.setChildIndex(this.mesh, 0);
+      if (!this.auraText.parent) this.app.stage.addChild(this.auraText);
+      this.app.stage.setChildIndex(this.auraText, 1);
+    }
 
     this.active = true;
     this.app.ticker.start();
@@ -285,8 +326,8 @@ export class GekkigaMeshController {
     this.clipTime += dt;
     const t = this.totalTime;
 
-    this.smoothPX += (this.ptrX - this.smoothPX) * Math.min(1, dt * 7);
-    this.smoothPY += (this.ptrY - this.smoothPY) * Math.min(1, dt * 7);
+    this.smoothPX += (this.ptrX - this.smoothPX) * Math.min(1, dt * 16);
+    this.smoothPY += (this.ptrY - this.smoothPY) * Math.min(1, dt * 16);
 
     // Directional spring physics for outer hair strands & collar
     const g = this._gravityVec();
@@ -312,7 +353,19 @@ export class GekkigaMeshController {
     const mouthOpen = this.talking ? Math.max(0, Math.sin(this.talkPhase)) * 5.5 : 0;
 
     const key = this._currentKey();
-    const m = (this.meta && this.meta[key]) || {
+    const isFull = this.framingMode === "full";
+    const metaRoot = isFull && this.meta && this.meta.full ? this.meta.full : this.meta;
+    const m = (metaRoot && metaRoot[key]) || (isFull ? {
+      faceCenter: [0.5, 0.24],
+      eyeL: [0.46, 0.23],
+      eyeR: [0.54, 0.23],
+      mouth: [0.50, 0.28],
+      hairL: [0.34, 0.25],
+      hairR: [0.66, 0.25],
+      haloOffsetY: -220,
+      haloWidth: 112,
+      haloHeight: 32,
+    } : {
       faceCenter: [0.5, 0.34],
       eyeL: [0.46, 0.33],
       eyeR: [0.55, 0.33],
@@ -320,7 +373,9 @@ export class GekkigaMeshController {
       hairL: [0.30, 0.36],
       hairR: [0.68, 0.36],
       haloOffsetY: -132,
-    };
+      haloWidth: 160,
+      haloHeight: 48,
+    });
 
     const buf = this.mesh.geometry.getBuffer("aVertexPosition");
     const out = buf.data;
@@ -374,9 +429,9 @@ export class GekkigaMeshController {
       }
 
       // Directional gravity physics on outer hair locks
-      const wHair = gauss(u, v, hLU, hLV, 0.16) + gauss(u, v, hRU, hRV, 0.16);
-      dx += this.springHair.x * wHair * pin;
-      dy += this.springHair.y * wHair * pin;
+      const wHair = gauss(u, v, hLU, hLV, isFull ? 0.12 : 0.16) + gauss(u, v, hRU, hRV, isFull ? 0.12 : 0.16);
+      dx += this.springHair.x * wHair * pin * (isFull ? 0.72 : 1.0);
+      dy += this.springHair.y * wHair * pin * (isFull ? 0.72 : 1.0);
 
       out[i] = base[i] + dx;
       out[i + 1] = base[i + 1] + dy;
@@ -384,12 +439,16 @@ export class GekkigaMeshController {
     buf.update();
 
     // Update sumi-brush halo above crown tracking head parallax & gravity
-    const bob = Math.sin(t * 2.4) * 3.5;
-    this.haloSprite.position.set(
-      SIZE * 0.50 + swayX + this.smoothPX * 4.0 + this.springHair.x * 0.18,
-      SIZE * 0.50 + (m.haloOffsetY ?? -132) + breathY + bob + this.smoothPY * 2.5
-    );
-    this.haloSprite.rotation = -0.05 + this.smoothPX * 0.06 + Math.sin(t * 1.5) * 0.025;
+    if (this.haloSprite && this.haloSprite.visible) {
+      const bob = Math.sin(t * 2.8) * (isFull ? 2.8 : 3.5);
+      this.haloSprite.width = m.haloWidth ?? (isFull ? 112 : 160);
+      this.haloSprite.height = m.haloHeight ?? (isFull ? 32 : 48);
+      this.haloSprite.position.set(
+        SIZE * 0.50 + swayX + this.smoothPX * (isFull ? 2.8 : 4.0) + this.springHair.x * 0.15,
+        this.viewH * 0.50 + (m.haloOffsetY ?? (isFull ? -220 : -132)) + breathY + bob + this.smoothPY * 2.0
+      );
+      this.haloSprite.rotation = -0.05 + this.smoothPX * 0.06 + Math.sin(t * 1.8) * 0.025;
+    }
 
     // Dramatic menacing `ゴ` katakana glyph pulsing beside shoulder (tsundere `ッ…!` when petted!)
     const showAura = isPet || isShock || this.poseOverride === "menacing" || this.mood === "explain";

@@ -7,59 +7,79 @@
   "hasTail": true,
   "hasHagoromo": true,
   "hasCrownAcc": true,
+  "hasLayeredEyes": true,
+  "hasForearms": true,
+  "headBox": [
+    210,
+    36,
+    466,
+    290
+  ],
+  "eyeLayer": {
+    "maxDX": 5.8,
+    "maxDY": 3.4
+  },
   "pivots": {
     "neck": [
-      331,
-      267
+      338,
+      258
     ],
     "shoulderL": [
-      249,
-      314
+      254,
+      304
+    ],
+    "elbowL": [
+      206,
+      424
     ],
     "shoulderR": [
-      413,
-      314
+      424,
+      304
+    ],
+    "elbowR": [
+      476,
+      424
     ],
     "templeL": [
-      269,
-      210
+      274,
+      206
     ],
     "templeR": [
-      399,
-      189
+      404,
+      188
     ],
     "crown": [
-      331,
-      109
+      338,
+      108
     ],
     "tail": [
       367,
       673
     ],
     "hagoromo": [
-      331,
+      338,
       350
     ]
   },
   "face": {
     "eyeL": [
-      0.4153,
-      0.1913
+      0.4389,
+      0.1622
     ],
     "eyeR": [
-      0.5042,
-      0.1913
+      0.5097,
+      0.1619
     ],
     "mouth": [
-      0.4597,
-      0.2231
+      0.4742,
+      0.1894
     ],
     "center": [
-      0.4597,
-      0.1942
+      0.4742,
+      0.163
     ],
-    "eyeRadius": 0.022,
-    "mouthRadius": 0.02,
-    "faceRadius": 0.075
+    "eyeRadius": 0.02,
+    "mouthRadius": 0.018,
+    "faceRadius": 0.072
   }
 }

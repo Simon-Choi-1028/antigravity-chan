@@ -38,22 +38,28 @@ function loadTex(url) {
   });
 }
 
-function makeGridMesh(texture, w = SIZE, h = SIZE, seg = SEG) {
+function makeGridMesh(texture, w = SIZE, h = SIZE, seg = SEG, subBox = null) {
   const PIXI = window.PIXI;
   const cols = seg + 1;
   const rows = seg + 1;
   const verts = new Float32Array(cols * rows * 2);
   const uvs = new Float32Array(cols * rows * 2);
   const indices = [];
+  const x0 = subBox ? subBox[0] : 0;
+  const y0 = subBox ? subBox[1] : 0;
+  const x1 = subBox ? subBox[2] : w;
+  const y1 = subBox ? subBox[3] : h;
+  const bw = x1 - x0;
+  const bh = y1 - y0;
   for (let r = 0; r < rows; r++) {
     const v = r / seg;
     for (let c = 0; c < cols; c++) {
       const u = c / seg;
       const i = (r * cols + c) * 2;
-      verts[i] = u * w;
-      verts[i + 1] = v * h;
-      uvs[i] = u;
-      uvs[i + 1] = v;
+      verts[i] = x0 + u * bw;
+      verts[i + 1] = y0 + v * bh;
+      uvs[i] = (x0 + u * bw) / w;
+      uvs[i + 1] = (y0 + v * bh) / h;
     }
   }
   for (let r = 0; r < seg; r++) {
@@ -126,7 +132,7 @@ export class SDChibiController {
         resolution: targetRes,
         preserveDrawingBuffer: true,
       });
-      this.app.ticker.maxFPS = 60;
+      this.app.ticker.maxFPS = 120;
       this.viewH = viewH;
       this.app.ticker.add(() => {
         if (!this.active || !this.activeRig) return;
@@ -157,12 +163,16 @@ export class SDChibiController {
     };
 
     const [
-      tBack, tTorso, tArmL, tArmR, tSideL, tSideR, tHead, tHeadPanic, tCrown, tHalo, tTail, tHagoromo
+      tBack, tTorso, tArmL, tArmR, tForeL, tForeR, tSideL, tSideR,
+      tHead, tHeadPanic, tCrown, tHalo, tTail, tHagoromo,
+      tEyeWhites, tIrisL, tIrisR, tHeadBlink, tHeadSmile, tMouthClosed,
     ] = await Promise.all([
       loadTex(`${dir}/parts/back_hair.png`),
       loadTex(`${dir}/parts/torso.png`),
       loadTex(`${dir}/parts/arm_l.png`),
       loadTex(`${dir}/parts/arm_r.png`),
+      rigMeta.hasForearms ? loadTex(`${dir}/parts/forearm_l.png`).catch(() => null) : Promise.resolve(null),
+      rigMeta.hasForearms ? loadTex(`${dir}/parts/forearm_r.png`).catch(() => null) : Promise.resolve(null),
       loadTex(`${dir}/parts/side_hair_l.png`),
       loadTex(`${dir}/parts/side_hair_r.png`),
       loadTex(`${dir}/parts/head_face.png`),
@@ -171,6 +181,12 @@ export class SDChibiController {
       haloUrl ? loadTex(haloUrl).catch(() => null) : Promise.resolve(null),
       rigMeta.hasTail ? loadTex(`${dir}/parts/tail.png`).catch(() => null) : Promise.resolve(null),
       rigMeta.hasHagoromo ? loadTex(`${dir}/parts/hagoromo.png`).catch(() => null) : Promise.resolve(null),
+      rigMeta.hasLayeredEyes ? loadTex(`${dir}/parts/eye_whites.png`).catch(() => null) : Promise.resolve(null),
+      rigMeta.hasLayeredEyes ? loadTex(`${dir}/parts/iris_l.png`).catch(() => null) : Promise.resolve(null),
+      rigMeta.hasLayeredEyes ? loadTex(`${dir}/parts/iris_r.png`).catch(() => null) : Promise.resolve(null),
+      rigMeta.hasLayeredEyes ? loadTex(`${dir}/parts/head_blink.png`).catch(() => null) : Promise.resolve(null),
+      rigMeta.hasLayeredEyes ? loadTex(`${dir}/parts/head_smile.png`).catch(() => null) : Promise.resolve(null),
+      rigMeta.hasLayeredEyes ? loadTex(`${dir}/parts/mouth_closed.png`).catch(() => null) : Promise.resolve(null),
     ]);
 
     const root = new PIXI.Container();
@@ -220,7 +236,7 @@ export class SDChibiController {
     torso.position.set(-renderW / 2, -renderH);
     root.addChild(torso);
 
-    // 3. Separated Arm R (viewer's right, behind/beside head)
+    // 3. Separated Arm R (upper arm -> optional elbow forearm+hand)
     const shR = pv("shoulderR", metaW * 0.68, metaH * 0.81);
     const armRBone = new PIXI.Container();
     armRBone.position.set(shR.x - renderW / 2, shR.y - renderH);
@@ -228,9 +244,20 @@ export class SDChibiController {
     armR.width = renderW; armR.height = renderH;
     armR.position.set(-shR.x, -shR.y);
     armRBone.addChild(armR);
+    let forearmRBone = null;
+    if (tForeR) {
+      const elR = pv("elbowR", metaW * 0.72, metaH * 0.42);
+      forearmRBone = new PIXI.Container();
+      forearmRBone.position.set(elR.x - shR.x, elR.y - shR.y);
+      const foreR = new PIXI.Sprite(tForeR);
+      foreR.width = renderW; foreR.height = renderH;
+      foreR.position.set(-elR.x, -elR.y);
+      forearmRBone.addChild(foreR);
+      armRBone.addChild(forearmRBone);
+    }
     root.addChild(armRBone);
 
-    // 4. Hierarchical Neck/Head Bone -> sideHairL (braid), sideHairR, headMesh, crownBone (horns)
+    // 4. Hierarchical Neck/Head Bone -> sideHairL (braid), sideHairR, layered face stack, crownBone (horns)
     const neckBone = new PIXI.Container();
     neckBone.position.set(neckP.x - renderW / 2, neckP.y - renderH);
 
@@ -250,8 +277,52 @@ export class SDChibiController {
     sideR.position.set(-tR.x, -tR.y);
     sideRBone.addChild(sideR);
 
-    const headMesh = makeGridMesh(tHead, renderW, renderH, SEG);
+    const subBox = Array.isArray(rigMeta.headBox) && rigMeta.headBox.length === 4
+      ? rigMeta.headBox.map((v) => v * scale)
+      : null;
+    const headMesh = makeGridMesh(tHead, renderW, renderH, SEG, subBox);
     headMesh.position.set(-neckP.x, -neckP.y);
+
+    let eyeWhitesSpr = null, irisLSpr = null, irisRSpr = null, headBlinkSpr = null, headSmileSpr = null, mouthClosedSpr = null;
+    const headStack = new PIXI.Container();
+    if (rigMeta.hasLayeredEyes && tEyeWhites && tIrisL && tIrisR) {
+      eyeWhitesSpr = new PIXI.Sprite(tEyeWhites);
+      eyeWhitesSpr.width = renderW; eyeWhitesSpr.height = renderH;
+      eyeWhitesSpr.position.set(-neckP.x, -neckP.y);
+
+      irisLSpr = new PIXI.Sprite(tIrisL);
+      irisLSpr.width = renderW; irisLSpr.height = renderH;
+      irisLSpr.position.set(-neckP.x, -neckP.y);
+
+      irisRSpr = new PIXI.Sprite(tIrisR);
+      irisRSpr.width = renderW; irisRSpr.height = renderH;
+      irisRSpr.position.set(-neckP.x, -neckP.y);
+
+      headStack.addChild(eyeWhitesSpr, irisLSpr, irisRSpr, headMesh);
+
+      if (tMouthClosed) {
+        mouthClosedSpr = new PIXI.Sprite(tMouthClosed);
+        mouthClosedSpr.width = renderW; mouthClosedSpr.height = renderH;
+        mouthClosedSpr.position.set(-neckP.x, -neckP.y);
+        headStack.addChild(mouthClosedSpr);
+      }
+      if (tHeadBlink) {
+        headBlinkSpr = new PIXI.Sprite(tHeadBlink);
+        headBlinkSpr.width = renderW; headBlinkSpr.height = renderH;
+        headBlinkSpr.position.set(-neckP.x, -neckP.y);
+        headBlinkSpr.alpha = 0;
+        headStack.addChild(headBlinkSpr);
+      }
+      if (tHeadSmile) {
+        headSmileSpr = new PIXI.Sprite(tHeadSmile);
+        headSmileSpr.width = renderW; headSmileSpr.height = renderH;
+        headSmileSpr.position.set(-neckP.x, -neckP.y);
+        headSmileSpr.alpha = 0;
+        headStack.addChild(headSmileSpr);
+      }
+    } else {
+      headStack.addChild(headMesh);
+    }
 
     const crP = pv("crown", metaW * 0.50, metaH * 0.27);
     const crownBone = new PIXI.Container();
@@ -261,10 +332,10 @@ export class SDChibiController {
     crownSpr.position.set(-crP.x, -crP.y);
     crownBone.addChild(crownSpr);
 
-    neckBone.addChild(headMesh, sideLBone, sideRBone, crownBone);
+    neckBone.addChild(headStack, sideLBone, sideRBone, crownBone);
     root.addChild(neckBone);
 
-    // 5. Separated Arm L (viewer's left — primary waving arm drawn in front!)
+    // 5. Separated Arm L (upper arm -> optional elbow forearm+hand, primary waving arm!)
     const shL = pv("shoulderL", metaW * 0.32, metaH * 0.81);
     const armLBone = new PIXI.Container();
     armLBone.position.set(shL.x - renderW / 2, shL.y - renderH);
@@ -272,6 +343,17 @@ export class SDChibiController {
     armL.width = renderW; armL.height = renderH;
     armL.position.set(-shL.x, -shL.y);
     armLBone.addChild(armL);
+    let forearmLBone = null;
+    if (tForeL) {
+      const elL = pv("elbowL", metaW * 0.28, metaH * 0.42);
+      forearmLBone = new PIXI.Container();
+      forearmLBone.position.set(elL.x - shL.x, elL.y - shL.y);
+      const foreL = new PIXI.Sprite(tForeL);
+      foreL.width = renderW; foreL.height = renderH;
+      foreL.position.set(-elL.x, -elL.y);
+      forearmLBone.addChild(foreL);
+      armLBone.addChild(forearmLBone);
+    }
     root.addChild(armLBone);
 
     // 6. Optional floating halo (ONLY when modelSpec.haloUrl is provided!)
@@ -287,10 +369,15 @@ export class SDChibiController {
 
     const bundle = {
       root, tailBone, hagoromoBone, hagoromoBaseY,
-      backBone, torso, armLBone, armRBone, neckBone,
-      sideLBone, sideRBone, headMesh, crownBone, haloSpr,
-      tHead, tHeadPanic, rigMeta, renderW, renderH,
+      backBone, torso, armLBone, armRBone, forearmLBone, forearmRBone, neckBone,
+      sideLBone, sideRBone, headMesh, headStack,
+      eyeWhitesSpr, irisLSpr, irisRSpr, headBlinkSpr, headSmileSpr, mouthClosedSpr,
+      crownBone, haloSpr,
+      tHead, tHeadPanic, rigMeta, renderW, renderH, scale,
+      neckBaseX: -neckP.x,
       neckBaseY: neckP.y - renderH,
+      neckPx: neckP.x,
+      neckPy: neckP.y,
       baseScale: 1.0,
       rootBaseY: renderH,
     };
@@ -329,8 +416,9 @@ export class SDChibiController {
 
     if (rig.rigMeta.fullBody) {
       if (useFull) {
-        rig.baseScale = 1.0;
-        rig.rootBaseY = viewH;
+        // Leave 6px breathing margin above/below so bounce & squash NEVER clip boots or horns!
+        rig.baseScale = 0.96;
+        rig.rootBaseY = viewH - 6;
       } else {
         const bz = rig.rigMeta.bustZoom || 1.68;
         const bfy = rig.rigMeta.bustFocusY ?? 0.44;
@@ -338,8 +426,8 @@ export class SDChibiController {
         rig.rootBaseY = Math.round(SIZE + (rig.renderH * (1 - bfy)) * bz);
       }
     } else {
-      rig.baseScale = 1.0;
-      rig.rootBaseY = SIZE;
+      rig.baseScale = useFull ? 0.96 : 1.0;
+      rig.rootBaseY = useFull ? (viewH - 6) : SIZE;
     }
 
     if (this.activeRig && this.activeRig !== rig) {
@@ -398,11 +486,11 @@ export class SDChibiController {
     if (!r) return;
     this.totalTime += dt;
     this.clipTime += dt;
-    this.bounceImpulse = Math.max(0, this.bounceImpulse - dt * 1.7);
+    this.bounceImpulse = Math.max(0, this.bounceImpulse - dt * 2.1);
     const t = this.totalTime;
 
-    this.smoothPX += (this.ptrX - this.smoothPX) * Math.min(1, dt * 8);
-    this.smoothPY += (this.ptrY - this.smoothPY) * Math.min(1, dt * 8);
+    this.smoothPX += (this.ptrX - this.smoothPX) * Math.min(1, dt * 18);
+    this.smoothPY += (this.ptrY - this.smoothPY) * Math.min(1, dt * 18);
 
     const pose = this.poseOverride || (this.mood === "panic" ? "panic" : "wave");
     const isPanic = pose === "panic";
@@ -426,44 +514,87 @@ export class SDChibiController {
     r.root.position.y = r.rootBaseY;
 
     // 2. Neck/Head rotation & bobbing (REAL visible skeletal head articulation!)
-    let targetHeadRot = Math.sin(t * 1.9) * (isFullRig ? 0.055 : 0.09) + this.smoothPX * (isFullRig ? 0.09 : 0.14);
-    let targetNeckY = r.neckBaseY + Math.sin(t * 2.6 - 0.3) * (isFullRig ? 1.8 : 3.5);
+    let targetHeadRot = Math.sin(t * 2.4) * (isFullRig ? 0.055 : 0.09) + this.smoothPX * (isFullRig ? 0.09 : 0.14);
+    let targetNeckY = r.neckBaseY + Math.sin(t * 3.1 - 0.3) * (isFullRig ? 1.8 : 3.5);
     if (pet > 0.04) {
-      targetHeadRot += (this.petDir || Math.sin(t * 6.5)) * 0.14 * pet;
+      targetHeadRot += (this.petDir || Math.sin(t * 7.5)) * 0.14 * pet;
       targetNeckY += 3.2 * pet;
     }
     if (pose === "curious_tilt") {
-      targetHeadRot = Math.sin(t * 3.2) * (isFullRig ? 0.09 : 0.16) + (isFullRig ? 0.11 : 0.18);
+      targetHeadRot = Math.sin(t * 3.8) * (isFullRig ? 0.09 : 0.16) + (isFullRig ? 0.12 : 0.18);
     } else if (pose === "cheer") {
-      targetHeadRot = Math.sin(t * 5.2) * (isFullRig ? 0.07 : 0.12);
-      targetNeckY -= Math.abs(Math.sin(t * 5.2)) * (isFullRig ? 3.2 : 6.0);
+      targetHeadRot = Math.sin(t * 6.2) * (isFullRig ? 0.07 : 0.12);
+      targetNeckY -= Math.abs(Math.sin(t * 6.2)) * (isFullRig ? 3.2 : 6.0);
     } else if (isPanic) {
-      targetHeadRot = Math.sin(t * 24.0) * 0.06;
-      r.root.position.x = SIZE / 2 + Math.sin(t * 30.0) * 2.4;
+      targetHeadRot = Math.sin(t * 26.0) * 0.06;
+      r.root.position.x = SIZE / 2 + Math.sin(t * 32.0) * 2.4;
     } else {
       r.root.position.x = SIZE / 2;
     }
-    if (this.talking) targetNeckY += Math.sin(t * 11.0) * (isFullRig ? 1.4 : 2.8);
+    if (this.talking) targetNeckY += Math.sin(t * 13.0) * (isFullRig ? 1.4 : 2.8);
     r.neckBone.rotation = targetHeadRot;
     r.neckBone.position.y = targetNeckY;
 
-    // 3. Separated Arm L & Arm R shoulder articulation!
-    const armAmp = isFullRig ? 0.45 : 1.0;
-    if (pose === "cheer") {
-      const p = Math.sin(t * 6.8);
-      r.armLBone.rotation = (0.28 + p * 0.24) * armAmp;
-      r.armRBone.rotation = (-0.32 - p * 0.24) * armAmp;
-    } else if (isPanic) {
-      const sh = Math.sin(t * 26.0);
-      r.armLBone.rotation = (0.18 + sh * 0.12) * armAmp;
-      r.armRBone.rotation = (-0.18 + sh * 0.12) * armAmp;
-    } else if (pose === "curious_tilt") {
-      r.armLBone.rotation = (-0.12 + Math.sin(t * 2.2) * 0.10) * armAmp;
-      r.armRBone.rotation = (0.08 + Math.sin(t * 2.2 - 0.4) * 0.08) * armAmp;
+    // 3. Separated Arm L & Arm R shoulder + optional 2-joint elbow articulation!
+    const restArmL = r.rigMeta.restArmL ?? 0;
+    const restArmR = r.rigMeta.restArmR ?? 0;
+    if (r.forearmLBone && r.forearmRBone) {
+      const waveFreq = this.talking ? 6.4 : 4.4;
+      if (pose === "cheer") {
+        const p = Math.sin(t * 7.6);
+        r.armLBone.rotation = restArmL + 0.48 + p * 0.18;
+        r.forearmLBone.rotation = 0.42 + p * 0.28;
+        r.armRBone.rotation = restArmR - 0.48 - p * 0.18;
+        r.forearmRBone.rotation = -0.42 - p * 0.28;
+      } else if (isPanic) {
+        const sh = Math.sin(t * 24.0);
+        r.armLBone.rotation = restArmL + 0.30 + sh * 0.18;
+        r.forearmLBone.rotation = 0.34 - sh * 0.24;
+        r.armRBone.rotation = restArmR - 0.30 + sh * 0.18;
+        r.forearmRBone.rotation = -0.34 - sh * 0.24;
+      } else if (pose === "curious_tilt") {
+        r.armLBone.rotation = restArmL + 0.26 + Math.sin(t * 2.8) * 0.08;
+        r.forearmLBone.rotation = 0.44 + Math.sin(t * 2.8 - 0.5) * 0.12;
+        r.armRBone.rotation = restArmR - 0.08 + Math.sin(t * 2.6 - 0.4) * 0.08;
+        r.forearmRBone.rotation = -0.10 + Math.sin(t * 2.6 - 0.9) * 0.10;
+      } else {
+        // Default lively greeting wave + conversational talking right-arm gesture!
+        const patFlut = pet > 0.08 ? Math.sin(t * 9.5) * 0.24 * pet : 0;
+        r.armLBone.rotation = restArmL + 0.34 + Math.sin(t * waveFreq) * 0.14 + patFlut * 0.5;
+        r.forearmLBone.rotation = 0.36 + Math.sin(t * waveFreq - 0.45) * 0.34 + patFlut;
+        if (this.talking) {
+          r.armRBone.rotation = restArmR - 0.22 + Math.sin(t * 5.6) * 0.10;
+          r.forearmRBone.rotation = -0.28 + Math.sin(t * 5.6 - 0.5) * 0.22;
+        } else {
+          r.armRBone.rotation = restArmR - 0.10 + Math.sin(t * 3.0 - 0.6) * 0.08 - patFlut * 0.4;
+          r.forearmRBone.rotation = -0.12 + Math.sin(t * 3.0 - 1.1) * 0.10 - patFlut * 0.8;
+        }
+      }
+      if (typeof this._debugArmPose === "number") {
+        const dp = this._debugArmPose;
+        r.armLBone.rotation = restArmL + (dp > 0 ? 0.48 : 0.14);
+        r.forearmLBone.rotation = dp > 0 ? 0.66 : -0.10;
+        r.armRBone.rotation = restArmR + (dp > 0 ? -0.44 : -0.10);
+        r.forearmRBone.rotation = dp > 0 ? -0.58 : 0.06;
+      }
     } else {
-      const waveFreq = this.talking ? 5.2 : 3.4;
-      r.armLBone.rotation = (Math.sin(t * waveFreq) * 0.26 - 0.06) * armAmp;
-      r.armRBone.rotation = (Math.sin(t * 2.6 - 0.6) * 0.12) * armAmp;
+      const armAmp = isFullRig ? 0.45 : 1.0;
+      if (pose === "cheer") {
+        const p = Math.sin(t * 7.6);
+        r.armLBone.rotation = restArmL + (0.28 + p * 0.24) * armAmp;
+        r.armRBone.rotation = restArmR + (-0.32 - p * 0.24) * armAmp;
+      } else if (isPanic) {
+        const sh = Math.sin(t * 26.0);
+        r.armLBone.rotation = restArmL + (0.18 + sh * 0.12) * armAmp;
+        r.armRBone.rotation = restArmR + (-0.18 + sh * 0.12) * armAmp;
+      } else if (pose === "curious_tilt") {
+        r.armLBone.rotation = restArmL + (-0.12 + Math.sin(t * 2.8) * 0.10) * armAmp;
+        r.armRBone.rotation = restArmR + (0.08 + Math.sin(t * 2.8 - 0.4) * 0.08) * armAmp;
+      } else {
+        const waveFreq = this.talking ? 6.4 : 4.4;
+        r.armLBone.rotation = restArmL + (Math.sin(t * waveFreq) * 0.26 - 0.06) * armAmp;
+        r.armRBone.rotation = restArmR + (Math.sin(t * 3.1 - 0.6) * 0.12) * armAmp;
+      }
     }
 
     // 4. Secondary pendulum physics on hair locks, back hair, braid, tail, hagoromo & crown!
@@ -500,19 +631,46 @@ export class SDChibiController {
     this.crownLag.rot = clamp(this.crownLag.rot + this.crownLag.vrot * dt, -0.35, 0.35);
     r.crownBone.rotation = this.crownLag.rot;
 
-    // 5. Head mesh interior facial micro-animation (eye blink pinch + lip-sync mouth + 2.5D gaze parallax)
+    // 5. Head mesh interior facial micro-animation + Layered Live2D-style Eyes & Mouth!
     this.blinkTimer -= dt;
     if (this.blinkTimer <= 0) {
       this.blinkPhase = 0.14;
-      this.blinkTimer = 2.5 + Math.random() * 2.5;
+      this.blinkTimer = 2.5 + Math.random() * 2.2;
     } else if (this.blinkPhase > 0) {
       this.blinkPhase = Math.max(0, this.blinkPhase - dt);
     }
-    const blinkAmt = pet > 0.18
-      ? clamp(pet * 1.05, 0, 1)
-      : (this.blinkPhase > 0 ? Math.sin((this.blinkPhase / 0.14) * Math.PI) : 0);
-    if (this.talking) this.talkPhase += dt * 15.0;
-    const mouthOpen = this.talking ? Math.max(0, Math.sin(this.talkPhase)) * (isFullRig ? 3.8 : 5.0) : 0;
+    const rawBlink = this.blinkPhase > 0 ? Math.sin((this.blinkPhase / 0.14) * Math.PI) : 0;
+    const blinkAmt = typeof this._debugBlink === "number" ? this._debugBlink : rawBlink;
+    const smileAmt = (pet > 0.18 ? clamp(pet * 1.15, 0, 1) : (pose === "cheer" && !isPanic ? 0.85 : 0));
+    if (this.talking) this.talkPhase += dt * 16.5;
+    const mouthOpenNorm = this.talking ? Math.max(0, Math.sin(this.talkPhase)) : 0;
+    const mouthOpen = mouthOpenNorm * (isFullRig ? 3.8 : 5.0);
+
+    if (r.rigMeta.hasLayeredEyes && r.irisLSpr && r.irisRSpr) {
+      const el = r.rigMeta.eyeLayer || { maxDX: 6.2, maxDY: 3.8 };
+      const sc = r.scale || (r.renderW / (r.rigMeta.width || 720));
+      const saccX = Math.sin(t * 1.7) * 0.35 + Math.sin(t * 4.3) * 0.15;
+      const saccY = Math.cos(t * 2.1) * 0.25;
+      const ix = clamp(this.smoothPX * el.maxDX + saccX, -el.maxDX, el.maxDX) * sc;
+      const iy = clamp(this.smoothPY * el.maxDY + saccY, -el.maxDY, el.maxDY) * sc;
+      r.irisLSpr.position.set(-r.neckPx + ix, -r.neckPy + iy);
+      r.irisRSpr.position.set(-r.neckPx + ix, -r.neckPy + iy);
+      r.eyeWhitesSpr.visible = !isPanic;
+      r.irisLSpr.visible = !isPanic;
+      r.irisRSpr.visible = !isPanic;
+      if (r.mouthClosedSpr) {
+        r.mouthClosedSpr.visible = !isPanic;
+        r.mouthClosedSpr.alpha = clamp(1.0 - (mouthOpenNorm - 0.14) / 0.28, 0, 1);
+      }
+      if (r.headSmileSpr) {
+        r.headSmileSpr.visible = !isPanic && smileAmt > 0.02;
+        r.headSmileSpr.alpha = clamp(smileAmt, 0, 1);
+      }
+      if (r.headBlinkSpr) {
+        r.headBlinkSpr.visible = !isPanic && smileAmt <= 0.18 && blinkAmt > 0.05;
+        r.headBlinkSpr.alpha = clamp((blinkAmt - 0.12) / 0.55, 0, 1);
+      }
+    }
 
     const fm = r.rigMeta.face || { eyeL: [0.40, 0.50], eyeR: [0.60, 0.50], mouth: [0.50, 0.61], center: [0.50, 0.50] };
     const eyeR = fm.eyeRadius || 0.045;
@@ -522,14 +680,15 @@ export class SDChibiController {
     const out = buf.data;
     const base = r.headMesh._baseVerts;
     const uvs = r.headMesh._uvs;
+    const effBlink = (r.rigMeta.hasLayeredEyes && r.headBlinkSpr) ? 0 : (pet > 0.18 ? clamp(pet * 1.05, 0, 1) : blinkAmt);
     for (let i = 0; i < uvs.length; i += 2) {
       const u = uvs[i], v = uvs[i + 1];
-      let dx = this.smoothPX * (isFullRig ? 3.8 : 6.0) * gauss(u, v, fm.center[0], fm.center[1], faceR);
-      let dy = this.smoothPY * (isFullRig ? 2.4 : 3.8) * gauss(u, v, fm.center[0], fm.center[1], faceR);
-      if (blinkAmt > 0.01 && !isPanic) {
-        dy += (gauss(u, v, fm.eyeL[0], fm.eyeL[1] - eyeR * 0.3, eyeR) + gauss(u, v, fm.eyeR[0], fm.eyeR[1] - eyeR * 0.3, eyeR)) * blinkAmt * (isFullRig ? 6.5 : 11.0);
+      let dx = this.smoothPX * (isFullRig ? 3.2 : 6.0) * gauss(u, v, fm.center[0], fm.center[1], faceR);
+      let dy = this.smoothPY * (isFullRig ? 2.0 : 3.8) * gauss(u, v, fm.center[0], fm.center[1], faceR);
+      if (effBlink > 0.01 && !isPanic) {
+        dy += (gauss(u, v, fm.eyeL[0], fm.eyeL[1] - eyeR * 0.3, eyeR) + gauss(u, v, fm.eyeR[0], fm.eyeR[1] - eyeR * 0.3, eyeR)) * effBlink * (isFullRig ? 6.5 : 11.0);
       }
-      if (mouthOpen > 0.1) {
+      if (mouthOpen > 0.1 && !(r.rigMeta.hasLayeredEyes && r.mouthClosedSpr)) {
         dy += gauss(u, v, fm.mouth[0], fm.mouth[1] + mouthR * 0.35, mouthR) * mouthOpen;
       }
       out[i] = base[i] + dx;

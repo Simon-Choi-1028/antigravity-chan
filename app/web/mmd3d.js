@@ -219,7 +219,7 @@ export class MMD3DController {
   _applyCamera(framingMode) {
     if (framingMode === "full") {
       this.camera.fov = 26;
-      this.camera.position.set(0, 0.90, 4.15);
+      this.camera.position.set(0, 0.88, 4.35);
       this.camera.lookAt(0, 0.85, 0);
     } else {
       this.camera.fov = 26;
@@ -301,7 +301,9 @@ export class MMD3DController {
     const tick = (now) => {
       this.rafId = requestAnimationFrame(tick);
       if (!this.active || !this.current) return;
-      const dt = Math.min((now - this.lastTs) / 1000, 0.05);
+      const elapsed = now - this.lastTs;
+      if (elapsed < 7.9) return; // Cap cleanly at 120 FPS
+      const dt = Math.min(elapsed / 1000, 0.05);
       this.lastTs = now;
       this._step(dt);
       this.renderer.render(this.scene, this.camera);
@@ -315,8 +317,8 @@ export class MMD3DController {
     this.totalTime += dt;
     const t = this.totalTime;
 
-    this.smoothPX += (this.ptrX - this.smoothPX) * Math.min(1, dt * 7);
-    this.smoothPY += (this.ptrY - this.smoothPY) * Math.min(1, dt * 7);
+    this.smoothPX += (this.ptrX - this.smoothPX) * Math.min(1, dt * 16);
+    this.smoothPY += (this.ptrY - this.smoothPY) * Math.min(1, dt * 16);
 
     if (e.hasVmd) {
       try { this.helper.update(dt); } catch {}
