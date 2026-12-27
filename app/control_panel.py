@@ -269,18 +269,36 @@ def _find_thumb_path(model: dict[str, Any], root_dir: Path, custom_dir: Path | N
         p = root_dir / r
         return p if p.exists() else None
 
-    # Always prefer curated bust showcase thumbnail first (`models/<id>/thumb.png`)!
+    # Always prefer curated bust showcase thumbnail first (`models/<id>/thumb.png` or `custom_dir/<id>/thumb.png`)!
     mid = str(model.get("id", "")).strip()
     if mid:
         id_thumb = root_dir / "models" / mid / "thumb.png"
         if id_thumb.exists():
             return id_thumb
+        if custom_dir is not None:
+            custom_thumb = custom_dir / mid / "thumb.png"
+            if custom_thumb.exists():
+                return custom_thumb
     if model.get("assetsDir"):
         d = resolve_rel(model["assetsDir"])
         if d:
             for cand in ("thumb.png", "normal.png", "happy.png", "parts/head_face.png"):
                 if (d / cand).exists():
                     return d / cand
+    if isinstance(model.get("sprites"), dict) and model["sprites"]:
+        first_url = model["sprites"].get("happy") or next(iter(model["sprites"].values()), None)
+        if isinstance(first_url, str):
+            sp = resolve_rel(first_url)
+            if sp:
+                if (sp.parent / "thumb.png").exists():
+                    return sp.parent / "thumb.png"
+                return sp
+    for asset_key in ("vrm", "glb", "walkGlb"):
+        val = model.get(asset_key)
+        if isinstance(val, str) and val:
+            ap = resolve_rel(val)
+            if ap and (ap.parent / "thumb.png").exists():
+                return ap.parent / "thumb.png"
     if model.get("spriteUrl"):
         p = resolve_rel(model["spriteUrl"])
         if p:
@@ -297,6 +315,8 @@ def _find_thumb_path(model: dict[str, Any], root_dir: Path, custom_dir: Path | N
     if model.get("pmx") or model.get("pmd"):
         pm = resolve_rel(model.get("pmx") or model.get("pmd"))
         if pm:
+            if (pm.parent / "thumb.png").exists():
+                return pm.parent / "thumb.png"
             for p in sorted(pm.parent.rglob("*.png")):
                 return p
             for p in sorted(pm.parent.rglob("*.jpg")):
@@ -312,16 +332,31 @@ def _make_card_pixmap(model: dict[str, Any], root_dir: Path, custom_dir: Path | 
         img = QPixmap(str(src))
         if not img.isNull():
             kind = model.get("kind", "")
+            is_curated = (src.name.lower() == "thumb.png")
             painter = QPainter(pix)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, kind != "pixel")
-            if kind == "live2d" and img.width() >= 1024 and img.height() >= 1024:
+            if kind == "live2d" and not is_curated and img.width() >= 1024 and img.height() >= 1024:
                 painter.drawPixmap(
                     (w - h) // 2, 4, h - 8, h - 8, img.scaled(h - 8, h - 8, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
                 )
             else:
                 src_crop = img
-                if img.height() > img.width() * 1.25:
-                    src_crop = img.copy(0, 0, img.width(), int(img.height() * 0.52))
+                if (not is_curated) and img.height() > img.width() * 1.25:
+                    qimg = img.toImage()
+                    y_top = 0
+                    found = False
+                    step_x = max(1, qimg.width() // 48)
+                    for y in range(0, qimg.height(), 4):
+                        for x in range(0, qimg.width(), step_x):
+                            if qimg.pixelColor(x, y).alpha() > 24:
+                                y_top = y
+                                found = True
+                                break
+                        if found:
+                            break
+                    y0 = max(0, y_top - 6)
+                    crop_h = max(1, int((qimg.height() - y0) * 0.56))
+                    src_crop = img.copy(0, y0, img.width(), min(qimg.height() - y0, crop_h))
                 mode = Qt.TransformationMode.FastTransformation if kind == "pixel" else Qt.TransformationMode.SmoothTransformation
                 scaled = src_crop.scaled(w - 6, h - 2, Qt.AspectRatioMode.KeepAspectRatio, mode)
                 painter.drawPixmap((w - scaled.width()) // 2, h - scaled.height(), scaled)
@@ -502,6 +537,7 @@ class ControlPanelWindow(QMainWindow):
             ("🟠 클로드코드", {"persona": "claude", "mood": "explain"}),
             ("👀 창 위 빼꼼", {"motion": "window_top_peek", "mood": "happy"}),
             ("🚶 3D 산책", {"motion": "taskbar_walk", "mood": "happy"}),
+            ("💃 3D 춤 테스트", {"motion": "taskbar_walk", "pose": "dance", "mood": "happy", "summary": "3D 관절·춤 동작 테스트 중이에요! 💃✨"}),
             ("🐉 히스이", {"model_id": "hisui-tenya", "motion": "taskbar_bust_lean", "mood": "happy"}),
             ("🦊 후부키", {"model_id": "fubuki-live2d", "mood": "happy"}),
         ]
@@ -509,6 +545,9 @@ class ControlPanelWindow(QMainWindow):
             b = QPushButton(label)
             b.clicked.connect(lambda _=False, ex=dict(extra): self._emit_quick(ex))
             btn_row.addWidget(b)
+        btn_qtest = QPushButton("❓ 질문 테스트")
+        btn_qtest.clicked.connect(self._emit_question_test)
+        btn_row.addWidget(btn_qtest)
         f_lay.addLayout(btn_row)
         main_lay.addWidget(footer)
 
@@ -606,6 +645,10 @@ class ControlPanelWindow(QMainWindow):
         self.chk_patting.toggled.connect(lambda c: self._patch_if_ready({"head_patting": bool(c)}))
         i_lay.addWidget(self.chk_patting)
 
+        self.chk_bubble_reply = QCheckBox("💬 말풍선에서 에이전트 질문 · 권한 직접 응답 (Enter: 전송 / Esc: 창에서 입력)")
+        self.chk_bubble_reply.toggled.connect(lambda c: self._patch_if_ready({"bubble_reply": bool(c)}))
+        i_lay.addWidget(self.chk_bubble_reply)
+
         self.chk_click_through = QCheckBox("🖱️ 완전 클릭 통과 모드 (캐릭터·말풍선 포함 모든 클릭 투과)")
         self.chk_click_through.toggled.connect(lambda c: self._patch_if_ready({"click_through": bool(c)}))
         i_lay.addWidget(self.chk_click_through)
@@ -696,6 +739,7 @@ class ControlPanelWindow(QMainWindow):
 
             self.chk_tracking.setChecked(bool(s.get("mouse_tracking", True)))
             self.chk_patting.setChecked(bool(s.get("head_patting", True)))
+            self.chk_bubble_reply.setChecked(bool(s.get("bubble_reply", True)))
             self.chk_click_through.setChecked(bool(s.get("click_through", False)))
             self.chk_autostart.setChecked(_is_autostart_enabled())
 
@@ -789,6 +833,43 @@ class ControlPanelWindow(QMainWindow):
         }
         payload.update(extra)
         self._on_trigger(payload)
+
+    def _emit_question_test(self) -> None:
+        prompt = (self.msg_input.text() or "테스트 작업을 어떤 방식으로 진행할까요?").strip()
+        if prompt == "요청하신 작업이 완료되었어요! ✨":
+            prompt = "테스트 작업을 어떤 방식으로 진행할까요?"
+        self._on_trigger(
+            {
+                "source": "antigravity",
+                "persona": "antigravity",
+                "via": "demo",
+                "mood": "explain",
+                "force": True,
+                "is_demo": True,
+                "summary": prompt,
+                "question": {
+                    "kind": "choice",
+                    "agent": "Antigravity",
+                    "persona": "antigravity",
+                    "badge": "질문 테스트",
+                    "is_demo": True,
+                    "questions": [
+                        {
+                            "question": prompt,
+                            "header": "방식",
+                            "options": [
+                                {"label": "자동 실행", "description": "변경 사항 적용 후 테스트"},
+                                {"label": "미리보기", "description": "수정 계획 먼저 확인"},
+                                {"label": "건너뛰기", "description": "지금은 보류"},
+                            ],
+                            "multi_select": False,
+                            "allow_text": True,
+                            "placeholder": "직접 답변 입력…",
+                        }
+                    ],
+                },
+            }
+        )
 
     def closeEvent(self, event) -> None:
         # Keep daemon running cleanly in tray!

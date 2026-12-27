@@ -20,7 +20,19 @@ if "--hook" in sys.argv:
     antigravity_stop_hook.main()
     sys.exit(0)
 
+# Fast graceful `--quit` entry point (used by installer/uninstaller before replacing binaries)
+if "--quit" in sys.argv:
+    try:
+        import urllib.request
+        _req = urllib.request.Request("http://127.0.0.1:47821/api/quit", data=b"{}", method="POST")
+        with urllib.request.urlopen(_req, timeout=1.5) as _resp:
+            _resp.read()
+    except Exception:
+        pass
+    sys.exit(0)
+
 import ctypes
+from ctypes import wintypes
 import functools
 import http.server
 import json
@@ -32,6 +44,7 @@ import subprocess
 import threading
 import time
 import urllib.parse
+import uuid
 from typing import Any, Callable
 
 # Ensure sibling modules in app/ are importable regardless of cwd
@@ -76,10 +89,11 @@ WINDOW_H_BUST = 380
 WINDOW_H_FULL = 560
 WINDOW_H = WINDOW_H_BUST
 
-# Win32 click-through constants
+# Win32 click-through & activation constants
 GWL_EXSTYLE = -20
 WS_EX_LAYERED = 0x00080000
 WS_EX_TRANSPARENT = 0x00000020
+WS_EX_NOACTIVATE = 0x08000000
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
 SWP_NOZORDER = 0x0004
@@ -176,11 +190,131 @@ MOTION_LABELS = dict(MOTIONS)
 def _is_3d_walking_model(m: dict[str, Any] | None) -> bool:
     if not m:
         return False
-    return str(m.get("kind", "")).lower() in ("toon3d", "3d", "vrm", "mmd") and bool(m.get("canWalk", True))
+    kind = str(m.get("kind", "")).lower()
+    if kind == "toon3d":
+        return bool(m.get("canWalk", True))
+    if kind in ("3d", "vrm", "mmd"):
+        return bool(m.get("canWalk", False))
+    return False
+
+
 LEDGE_MARGIN = 10
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
 DWMWA_CLOAKED = 14
 WS_EX_TOOLWINDOW = 0x00000080
+
+_WIN32_APIS_CACHE: dict[str, Any] | None = None
+
+
+def _norm_hwnd(h: Any) -> int:
+    return (int(h) & 0xFFFFFFFFFFFFFFFF) if h else 0
+
+
+class _WIN32_POINT(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+class _WIN32_RECT(ctypes.Structure):
+    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long), ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+
+def _win32_apis() -> dict[str, Any]:
+    global _WIN32_APIS_CACHE
+    if _WIN32_APIS_CACHE is not None:
+        return _WIN32_APIS_CACHE
+    user32 = ctypes.windll.user32
+    dwmapi = ctypes.windll.dwmapi
+
+    get_wlp = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
+    get_wlp.argtypes = [wintypes.HWND, ctypes.c_int]
+    get_wlp.restype = ctypes.c_ssize_t
+
+    set_wlp = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
+    set_wlp.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+    set_wlp.restype = ctypes.c_ssize_t
+
+    set_wpos = user32.SetWindowPos
+    set_wpos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    set_wpos.restype = wintypes.BOOL
+
+    get_async_key = user32.GetAsyncKeyState
+    get_async_key.argtypes = [ctypes.c_int]
+    get_async_key.restype = ctypes.c_short
+
+    is_window = user32.IsWindow
+    is_window.argtypes = [wintypes.HWND]
+    is_window.restype = wintypes.BOOL
+
+    is_visible = user32.IsWindowVisible
+    is_visible.argtypes = [wintypes.HWND]
+    is_visible.restype = wintypes.BOOL
+
+    is_iconic = user32.IsIconic
+    is_iconic.argtypes = [wintypes.HWND]
+    is_iconic.restype = wintypes.BOOL
+
+    is_zoomed = user32.IsZoomed
+    is_zoomed.argtypes = [wintypes.HWND]
+    is_zoomed.restype = wintypes.BOOL
+
+    get_pid = user32.GetWindowThreadProcessId
+    get_pid.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    get_pid.restype = wintypes.DWORD
+
+    get_cls = user32.GetClassNameW
+    get_cls.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    get_cls.restype = ctypes.c_int
+
+    get_rect = user32.GetWindowRect
+    get_rect.argtypes = [wintypes.HWND, ctypes.POINTER(_WIN32_RECT)]
+    get_rect.restype = wintypes.BOOL
+
+    win_from_pt = user32.WindowFromPoint
+    win_from_pt.argtypes = [_WIN32_POINT]
+    win_from_pt.restype = wintypes.HWND
+
+    get_ancestor = user32.GetAncestor
+    get_ancestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    get_ancestor.restype = wintypes.HWND
+
+    wnd_enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    enum_windows = user32.EnumWindows
+    enum_windows.argtypes = [wnd_enum_proc, wintypes.LPARAM]
+    enum_windows.restype = wintypes.BOOL
+
+    dwm_get = dwmapi.DwmGetWindowAttribute
+    dwm_get.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+    dwm_get.restype = ctypes.c_long
+
+    set_fg = user32.SetForegroundWindow
+    set_fg.argtypes = [wintypes.HWND]
+    set_fg.restype = wintypes.BOOL
+
+    get_fg = user32.GetForegroundWindow
+    get_fg.argtypes = []
+    get_fg.restype = wintypes.HWND
+
+    _WIN32_APIS_CACHE = {
+        "GetWindowLongPtrW": get_wlp,
+        "SetWindowLongPtrW": set_wlp,
+        "SetWindowPos": set_wpos,
+        "GetAsyncKeyState": get_async_key,
+        "IsWindow": is_window,
+        "IsWindowVisible": is_visible,
+        "IsIconic": is_iconic,
+        "IsZoomed": is_zoomed,
+        "GetWindowThreadProcessId": get_pid,
+        "GetClassNameW": get_cls,
+        "GetWindowRect": get_rect,
+        "WindowFromPoint": win_from_pt,
+        "GetAncestor": get_ancestor,
+        "WNDENUMPROC": wnd_enum_proc,
+        "EnumWindows": enum_windows,
+        "DwmGetWindowAttribute": dwm_get,
+        "SetForegroundWindow": set_fg,
+        "GetForegroundWindow": get_fg,
+    }
+    return _WIN32_APIS_CACHE
 
 
 class ReusableThreadingHTTPServer(http.server.ThreadingHTTPServer):
@@ -294,11 +428,14 @@ def load_models() -> list[dict[str, Any]]:
             if glbs:
                 f = glbs[0]
                 is_vrm = f.suffix.lower() == ".vrm"
+                rel_f = f.relative_to(base_dir).as_posix()
                 entry: dict[str, Any] = {
                     "id": sub.name,
                     "name": f"커스텀 3D ({sub.name})",
                     "kind": "vrm" if is_vrm else "3d",
                     "style": "anime",
+                    "supportsFullBody": False if is_vrm else True,
+                    "canWalk": False,
                     "greetings": {
                         "happy": ["다 끝났어요! ✨"],
                         "explain": ["작업 완료했어요!"],
@@ -306,18 +443,18 @@ def load_models() -> list[dict[str, Any]]:
                     },
                 }
                 if is_vrm:
-                    entry["vrm"] = f"/models/{sub.name}/{f.name}"
+                    entry["vrm"] = f"{url_prefix}/{rel_f}"
                 else:
-                    entry["glb"] = f"/models/{sub.name}/{f.name}"
+                    entry["glb"] = f"{url_prefix}/{rel_f}"
                 models.append(entry)
                 continue
             pngs = sorted(sub.glob("*.png"))
             if pngs:
-                sprites = {"happy": f"/models/{sub.name}/{pngs[0].name}"}
+                sprites = {"happy": f"{url_prefix}/{sub.name}/{pngs[0].name}"}
                 for p in pngs:
                     stem = p.stem.lower()
                     if stem in ("happy", "explain", "panic"):
-                        sprites[stem] = f"/models/{sub.name}/{p.name}"
+                        sprites[stem] = f"{url_prefix}/{sub.name}/{p.name}"
                 models.append(
                     {
                         "id": sub.name,
@@ -325,6 +462,8 @@ def load_models() -> list[dict[str, Any]]:
                         "badge": "CUSTOM 2D",
                         "kind": "2d",
                         "theme": "anime",
+                        "supportsFullBody": False,
+                        "canWalk": False,
                         "sprites": sprites,
                         "greetings": {
                             "happy": ["커스텀 안티그래비티-쨩! 작업 완료! ✨"],
@@ -356,6 +495,365 @@ class BridgeSignals(QObject):
     dismiss_requested = Signal()
     next_style_requested = Signal()
     move_requested = Signal(int, int)
+    sync_state_received = Signal(dict)
+    quit_requested = Signal()
+    question_received = Signal(dict)
+    question_answered = Signal(dict)
+    question_expired = Signal(str)
+    focus_input_requested = Signal(bool)
+
+
+def _normalize_question_options(raw_opts: Any) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    if not isinstance(raw_opts, list):
+        return out
+    for opt in raw_opts:
+        if isinstance(opt, str):
+            lbl = opt.strip()
+            if lbl:
+                out.append({"label": lbl, "description": ""})
+        elif isinstance(opt, dict):
+            lbl = str(opt.get("label") or opt.get("value") or opt.get("text") or "").strip()
+            desc = str(opt.get("description") or "").strip()
+            if lbl:
+                out.append({"label": lbl, "description": desc})
+    return out
+
+
+def normalize_question_spec(raw: dict[str, Any], wait: bool, question_id: str) -> dict[str, Any]:
+    raw_q = raw.get("question") if isinstance(raw.get("question"), dict) else raw
+    agent = str(raw_q.get("agent") or raw.get("app_id") or "AI Agent").strip() or "AI Agent"
+    raw_persona = str(raw_q.get("persona") or raw.get("persona") or raw.get("source") or "").strip().lower()
+    persona = SOURCE_ALIASES.get(raw_persona, raw_persona) if raw_persona else None
+    if persona not in AI_PERSONA_KEYS:
+        low_ag = agent.lower()
+        if "claude" in low_ag or "anthropic" in low_ag:
+            persona = "claude"
+        elif "codex" in low_ag or "openai" in low_ag or "chatgpt" in low_ag:
+            persona = "codex"
+        elif "antigravity" in low_ag or "gemini" in low_ag:
+            persona = "antigravity"
+
+    norm_questions: list[dict[str, Any]] = []
+    raw_items = raw_q.get("questions")
+    if isinstance(raw_items, list):
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            q_text = str(item.get("question") or item.get("prompt") or "").strip()
+            header = str(item.get("header") or "").strip()
+            opts = _normalize_question_options(item.get("options"))
+            multi = bool(item.get("multi_select") or item.get("is_multi_select") or item.get("multiSelect") or item.get("isMultiSelect"))
+            allow_text = True if item.get("allow_text") is None else bool(item.get("allow_text"))
+            placeholder = str(item.get("placeholder") or "직접 입력…").strip() or "직접 입력…"
+            if q_text or opts:
+                norm_questions.append(
+                    {
+                        "question": q_text or header or str(raw.get("summary") or "답변을 선택해주세요"),
+                        "header": header,
+                        "options": opts,
+                        "multi_select": multi,
+                        "allow_text": allow_text,
+                        "placeholder": placeholder,
+                    }
+                )
+
+    if not norm_questions:
+        fallback_prompt = str(raw_q.get("prompt") or raw.get("summary") or "답변을 입력해주세요.").strip()
+        opts = _normalize_question_options(raw_q.get("options"))
+        multi = bool(raw_q.get("multi_select") or raw_q.get("is_multi_select") or raw_q.get("multiSelect") or raw_q.get("isMultiSelect"))
+        allow_text = True if raw_q.get("allow_text") is None else bool(raw_q.get("allow_text"))
+        norm_questions.append(
+            {
+                "question": fallback_prompt,
+                "header": str(raw_q.get("header") or "").strip(),
+                "options": opts,
+                "multi_select": multi,
+                "allow_text": allow_text,
+                "placeholder": str(raw_q.get("placeholder") or "직접 입력…").strip() or "직접 입력…",
+            }
+        )
+
+    kind = str(raw_q.get("kind") or "").strip().lower()
+    if kind not in ("choice", "permission", "plan", "text"):
+        kind = "choice" if any(q["options"] for q in norm_questions) else "text"
+
+    is_demo = bool(raw_q.get("is_demo") or raw.get("is_demo", False))
+    default_badge = {
+        "permission": f"권한 요청 · {agent}",
+        "plan": f"계획 승인 · {agent}",
+        "choice": f"질문 · {agent}",
+        "text": f"입력 요청 · {agent}",
+    }.get(kind, f"질문 · {agent}")
+    if is_demo and not raw_q.get("badge"):
+        default_badge = "질문 테스트"
+    badge = str(raw_q.get("badge") or default_badge).strip()
+
+    approve_label = str(raw_q.get("approve_label") or ("승인 · 실행" if kind == "plan" else "허용")).strip()
+    deny_label = str(raw_q.get("deny_label") or ("수정 요청" if kind == "plan" else "거부")).strip()
+    skip_label = str(raw_q.get("skip_label") or ("창에서 입력 ↗" if wait else "닫기")).strip()
+
+    try:
+        origin_hwnd = int(raw_q.get("origin_hwnd") or raw.get("origin_hwnd") or 0)
+    except Exception:
+        origin_hwnd = 0
+
+    return {
+        "question_id": question_id,
+        "kind": kind,
+        "agent": agent,
+        "persona": persona,
+        "badge": badge,
+        "blocking": bool(wait),
+        "is_demo": is_demo,
+        "origin_hwnd": origin_hwnd,
+        "questions": norm_questions,
+        "approve_label": approve_label,
+        "deny_label": deny_label,
+        "skip_label": skip_label,
+    }
+
+
+def _summarize_answer(spec: dict[str, Any], action: str, answers: dict[str, str], selected: list[str], text: str) -> str:
+    if action == "approve":
+        return text or spec.get("approve_label") or "허용"
+    if action == "deny":
+        return text or spec.get("deny_label") or "거부"
+    if action == "answer":
+        if len(answers) == 1:
+            return next(iter(answers.values()))
+        if len(answers) > 1:
+            return "\n".join(f"{k}: {v}" for k, v in answers.items())
+        if text:
+            return text
+        if selected:
+            return ", ".join(selected)
+    return ""
+
+
+class QuestionBroker:
+    """Thread-safe queue and blocking rendezvous broker for interactive speech-bubble questions."""
+
+    def __init__(
+        self,
+        on_present: Callable[[dict[str, Any]], None],
+        on_expired: Callable[[str], None] | None = None,
+        can_accept: Callable[[str | None, bool, str], bool] | None = None,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._on_present = on_present
+        self._on_expired = on_expired
+        self._can_accept = can_accept
+        self._pending: dict[str, dict[str, Any]] = {}
+        self._queue: list[str] = []
+        self._active_id: str | None = None
+
+    def _build_notify_payload(self, raw: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
+        persona = spec.get("persona")
+        first_q = spec["questions"][0]["question"] if spec.get("questions") else ""
+        summary = str(raw.get("summary") or first_q or "답변이 필요해요!").strip()
+        payload = dict(raw)
+        payload["source"] = str(raw.get("source") or persona or "antigravity")
+        if persona:
+            payload["persona"] = persona
+        payload["mood"] = str(raw.get("mood") or "explain")
+        payload["summary"] = summary
+        payload["duration_ms"] = 0
+        payload["question"] = spec
+        return payload
+
+    def _advance_locked(self) -> dict[str, Any] | None:
+        while self._queue:
+            nxt_id = self._queue.pop(0)
+            nxt = self._pending.get(nxt_id)
+            if nxt is not None and nxt["result"] is None:
+                self._active_id = nxt_id
+                return nxt["notify_payload"]
+        self._active_id = None
+        return None
+
+    def submit(self, raw: dict[str, Any], wait: bool = False, timeout_s: float = 120.0) -> dict[str, Any]:
+        raw_q = raw.get("question") if isinstance(raw.get("question"), dict) else raw
+        question_id = str(raw_q.get("question_id") or raw.get("question_id") or f"q_{uuid.uuid4().hex[:10]}")
+        force = bool(raw.get("force", False))
+        via = str(raw.get("via") or "hook").strip().lower()
+        spec = normalize_question_spec(raw, wait=wait, question_id=question_id)
+
+        if self._can_accept is not None and not self._can_accept(spec.get("persona"), force, via):
+            return {
+                "ok": True,
+                "question_id": question_id,
+                "action": "skip",
+                "reason": "disabled",
+                "answers": {},
+                "selected": [],
+                "text": "",
+            }
+
+        notify_payload = self._build_notify_payload(raw, spec)
+        ev = threading.Event()
+        entry: dict[str, Any] = {
+            "spec": spec,
+            "notify_payload": notify_payload,
+            "event": ev,
+            "result": None,
+        }
+        present_now = False
+        with self._lock:
+            self._pending[question_id] = entry
+            if self._active_id is None:
+                self._active_id = question_id
+                present_now = True
+            else:
+                self._queue.append(question_id)
+
+        if present_now:
+            self._on_present(notify_payload)
+
+        if not wait:
+            return {"ok": True, "question_id": question_id, "status": "displayed"}
+
+        clamped_timeout = min(max(float(timeout_s or 120.0), 0.5), 300.0)
+        signaled = ev.wait(timeout=clamped_timeout)
+        if not signaled:
+            expired_active = False
+            next_payload: dict[str, Any] | None = None
+            with self._lock:
+                cur = self._pending.get(question_id)
+                if cur is not None and cur["result"] is None:
+                    cur["result"] = {
+                        "ok": True,
+                        "question_id": question_id,
+                        "action": "timeout",
+                        "answers": {},
+                        "selected": [],
+                        "text": "",
+                    }
+                    self._pending.pop(question_id, None)
+                    if self._active_id == question_id:
+                        expired_active = True
+                        next_payload = self._advance_locked()
+                    elif question_id in self._queue:
+                        self._queue.remove(question_id)
+            if expired_active and self._on_expired is not None:
+                self._on_expired(question_id)
+            if next_payload is not None:
+                self._on_present(next_payload)
+
+        with self._lock:
+            res = entry["result"]
+        if res is None:
+            return {
+                "ok": True,
+                "question_id": question_id,
+                "action": "timeout",
+                "answers": {},
+                "selected": [],
+                "text": "",
+            }
+        return dict(res)
+
+    def resolve(
+        self,
+        question_id: str | None,
+        payload: dict[str, Any],
+        *,
+        advance: bool = True,
+        dismissing: bool = False,
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            qid = str(question_id or self._active_id or "")
+            entry = self._pending.get(qid)
+            if entry is None or entry["result"] is not None:
+                return None
+
+            spec = entry["spec"]
+            raw_answers = payload.get("answers")
+            answers: dict[str, str] = {}
+            if isinstance(raw_answers, dict):
+                for k, v in raw_answers.items():
+                    sk = str(k).strip()
+                    if sk:
+                        answers[sk] = str(v)
+            raw_sel = payload.get("selected")
+            selected = [str(x).strip() for x in raw_sel if str(x).strip()] if isinstance(raw_sel, list) else []
+            text = str(payload.get("text") or "").strip()
+
+            raw_action = str(payload.get("action") or "").strip().lower()
+            if raw_action not in ("answer", "approve", "deny", "skip", "timeout"):
+                raw_action = "answer" if (answers or selected or text) else "skip"
+
+            if raw_action == "answer" and not answers and spec.get("questions"):
+                first_q = spec["questions"][0]["question"]
+                if text:
+                    answers[first_q] = text
+                elif selected:
+                    answers[first_q] = ", ".join(selected)
+
+            result: dict[str, Any] = {
+                "ok": True,
+                "question_id": qid,
+                "action": raw_action,
+                "answers": answers,
+                "selected": selected,
+                "text": text,
+            }
+            if payload.get("reason"):
+                result["reason"] = str(payload["reason"])
+
+            entry["result"] = result
+            self._pending.pop(qid, None)
+            if qid in self._queue:
+                self._queue.remove(qid)
+
+            next_payload: dict[str, Any] | None = None
+            if self._active_id == qid:
+                next_payload = self._advance_locked() if advance else None
+                if not advance:
+                    self._active_id = None
+
+            entry["event"].set()
+
+        summary_answer = _summarize_answer(spec, raw_action, answers, selected, text)
+        return {
+            "question_id": qid,
+            "action": raw_action,
+            "blocking": bool(spec.get("blocking")),
+            "is_demo": bool(spec.get("is_demo")),
+            "origin_hwnd": int(spec.get("origin_hwnd") or 0),
+            "summary_answer": summary_answer,
+            "next_payload": next_payload,
+            "dismissing": dismissing,
+            "result": result,
+        }
+
+    def active_question(self) -> dict[str, Any] | None:
+        with self._lock:
+            if not self._active_id:
+                return None
+            entry = self._pending.get(self._active_id)
+            if entry is None or entry["result"] is not None:
+                return None
+            return dict(entry["spec"])
+
+    def clear_all_skip(self) -> None:
+        with self._lock:
+            entries = list(self._pending.items())
+            self._pending.clear()
+            self._queue.clear()
+            self._active_id = None
+        for qid, entry in entries:
+            if entry["result"] is None:
+                entry["result"] = {
+                    "ok": True,
+                    "question_id": qid,
+                    "action": "skip",
+                    "reason": "shutdown",
+                    "answers": {},
+                    "selected": [],
+                    "text": "",
+                }
+                entry["event"].set()
 
 
 def _resolve_case_insensitive(base_dir: Path, rel_path: str) -> Path | None:
@@ -363,7 +861,7 @@ def _resolve_case_insensitive(base_dir: Path, rel_path: str) -> Path | None:
     clean = rel_path.replace("\\", "/").lstrip("/")
     cand = (base_dir / clean).resolve()
     base_res = base_dir.resolve()
-    if str(cand).startswith(str(base_res)) and cand.is_file():
+    if cand.is_relative_to(base_res) and cand.is_file():
         return cand
     # Segment-by-segment case-insensitive walk
     cur = base_res
@@ -384,23 +882,48 @@ def _resolve_case_insensitive(base_dir: Path, rel_path: str) -> Path | None:
         if found is None:
             return None
         cur = found
-    return cur if cur.is_file() else None
+    return cur if (cur.resolve().is_relative_to(base_res) and cur.is_file()) else None
 
 
 class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
     signals: BridgeSignals | None = None
     get_settings: Callable[[], dict[str, Any]] | None = None
     get_models: Callable[[], list[dict[str, Any]]] | None = None
+    broker: QuestionBroker | None = None
 
     def log_message(self, format: str, *args: Any) -> None:
         return  # Keep console clean
+
+    def _allowed_origin(self) -> str | None:
+        origin = (self.headers.get("Origin") or "").strip().rstrip("/").lower()
+        if not origin:
+            return ""
+        port = self.server.server_address[1] if getattr(self, "server", None) else PORT
+        if origin in (f"http://{HOST}:{port}", f"http://localhost:{port}", f"http://{HOST}:{PORT}", f"http://localhost:{PORT}"):
+            return origin
+        return None
+
+    def _check_origin(self) -> bool:
+        allowed = self._allowed_origin()
+        if allowed is None:
+            raw = json.dumps({"error": "Forbidden origin"}, ensure_ascii=False).encode("utf-8")
+            self.send_response(403)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return False
+        return True
 
     def _send_json(self, code: int, obj: dict[str, Any]) -> None:
         raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Access-Control-Allow-Origin", "*")
+        allowed = self._allowed_origin()
+        if allowed:
+            self.send_header("Access-Control-Allow-Origin", allowed)
+            self.send_header("Vary", "Origin")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -461,6 +984,8 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         req_path = urllib.parse.unquote(parsed.path)
 
+        if req_path.startswith("/api/") and not self._check_origin():
+            return
         if req_path == "/health":
             self._send_json(200, {"status": "ok", "app": "antigravity-chan"})
             return
@@ -472,10 +997,14 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
             ms = LocalMascotHTTPHandler.get_models() if LocalMascotHTTPHandler.get_models else []
             self._send_json(200, {"models": ms})
             return
+        if req_path == "/api/question/active":
+            active = LocalMascotHTTPHandler.broker.active_question() if LocalMascotHTTPHandler.broker else None
+            self._send_json(200, {"active": active})
+            return
         if req_path == "/" or req_path == "/index.html":
             self._serve_file(WEB_DIR / "index.html", cacheable=False)
             return
-        if req_path in ("/live2d_ctrl.js", "/toon3d.js", "/vrm3d.js", "/mmd3d.js", "/pixel_rig.js", "/sd_rig.js"):
+        if req_path in ("/live2d_ctrl.js", "/toon3d.js", "/vrm3d.js", "/mmd3d.js", "/pixel_rig.js", "/sd_rig.js", "/facial_filter.js"):
             self._serve_file(WEB_DIR / req_path.lstrip("/"), cacheable=False)
             return
         if req_path in ("/halo.png", "/halo_codex.png", "/halo_claude.png", "/horns_codex.png", "/flower_claude.png"):
@@ -499,6 +1028,8 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         self.send_error(404, "Not Found")
 
     def do_POST(self) -> None:
+        if not self._check_origin():
+            return
         parsed = urllib.parse.urlparse(self.path)
         req_path = parsed.path
 
@@ -555,6 +1086,21 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True})
             return
 
+        if req_path == "/api/sync_state":
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                payload = json.loads(body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("JSON body must be an object")
+                if self.signals:
+                    self.signals.sync_state_received.emit(payload)
+            except Exception as exc:
+                self._send_json(400, {"error": f"Invalid JSON: {exc}"})
+                return
+            self._send_json(200, {"ok": True})
+            return
+
         if req_path == "/api/petting":
             if self.signals:
                 self.signals.petting_heartbeat.emit()
@@ -564,6 +1110,12 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         if req_path == "/api/open_panel":
             if self.signals:
                 self.signals.open_panel_requested.emit()
+            self._send_json(200, {"ok": True})
+            return
+
+        if req_path == "/api/quit":
+            if self.signals:
+                self.signals.quit_requested.emit()
             self._send_json(200, {"ok": True})
             return
 
@@ -594,6 +1146,66 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True})
             return
 
+        if req_path == "/api/question":
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            body = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                payload = json.loads(body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("JSON body must be an object")
+            except Exception as exc:
+                self._send_json(400, {"error": f"Invalid JSON: {exc}"})
+                return
+            if LocalMascotHTTPHandler.broker is None:
+                self._send_json(503, {"error": "Question broker unavailable"})
+                return
+            qs = urllib.parse.parse_qs(parsed.query)
+            q_wait = qs.get("wait", [None])[0]
+            wait = (q_wait in ("1", "true", "yes")) if q_wait is not None else bool(payload.get("wait", False))
+            q_to = qs.get("timeout", [None])[0]
+            try:
+                timeout_s = float(q_to) if q_to is not None else float(payload.get("timeout_s", 120.0))
+            except Exception:
+                timeout_s = 120.0
+            res = LocalMascotHTTPHandler.broker.submit(payload, wait=wait, timeout_s=timeout_s)
+            self._send_json(200, res)
+            return
+
+        if req_path == "/api/question/answer":
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            body = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                payload = json.loads(body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("JSON body must be an object")
+            except Exception as exc:
+                self._send_json(400, {"error": f"Invalid JSON: {exc}"})
+                return
+            if LocalMascotHTTPHandler.broker is None:
+                self._send_json(200, {"ok": True, "resolved": False})
+                return
+            qid = payload.get("question_id")
+            info = LocalMascotHTTPHandler.broker.resolve(str(qid) if qid else None, payload)
+            if info is not None and self.signals:
+                self.signals.question_answered.emit(info)
+            self._send_json(200, {"ok": True, "resolved": info is not None})
+            return
+
+        if req_path == "/api/focus_input":
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            body = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                payload = json.loads(body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("JSON body must be an object")
+            except Exception as exc:
+                self._send_json(400, {"error": f"Invalid JSON: {exc}"})
+                return
+            if self.signals:
+                self.signals.focus_input_requested.emit(bool(payload.get("focused", False)))
+            self._send_json(200, {"ok": True})
+            return
+
         self.send_error(404, "Not Found")
 
 
@@ -607,7 +1219,7 @@ class MascotOverlayWindow(QMainWindow):
         self.pending_payload: dict[str, Any] | None = None
         self.last_notification: dict[str, Any] | None = None
         self.last_model_id: str | None = None
-        self.last_direct_agent_ts: float = 0.0
+        self.last_direct_agent_ts: dict[str, float] = {}
         self._is_click_through: bool | None = None
         self._is_exiting: bool = False
         self._hitmap: dict[str, Any] = {}
@@ -631,6 +1243,7 @@ class MascotOverlayWindow(QMainWindow):
         self._tracked_ledge_hwnd: int = 0
         self._tracked_ledge_rel_x: int = 0
         self._walking_active: bool = False
+        self._js_pose_paused_walk: bool = False
         self._walk_fx: float = 0.0
         self._walk_dir: int = 1
         self._walk_paused_js: bool = False
@@ -638,6 +1251,10 @@ class MascotOverlayWindow(QMainWindow):
         self._walk_min_x: int = 20
         self._walk_max_x: int = 1000
         self._win_h: int = WINDOW_H_FULL
+        self._notif_seq: int = 0
+        self._input_focused: bool = False
+        self._active_question_id: str | None = None
+        self.broker: QuestionBroker | None = None
 
         self.setWindowTitle("Antigravity-chan")
         self.setFixedSize(WINDOW_W, WINDOW_H_BUST)
@@ -645,7 +1262,6 @@ class MascotOverlayWindow(QMainWindow):
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.Tool
-            | Qt.WindowType.WindowTransparentForInput
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
@@ -684,6 +1300,11 @@ class MascotOverlayWindow(QMainWindow):
         self.signals.dismiss_requested.connect(self._on_dismissed)
         self.signals.next_style_requested.connect(self.cycle_next_style)
         self.signals.move_requested.connect(self._on_drag_move)
+        self.signals.sync_state_received.connect(self._on_sync_state)
+        self.signals.question_received.connect(self._on_question_received)
+        self.signals.question_answered.connect(self._on_question_answered)
+        self.signals.question_expired.connect(self._on_question_expired)
+        self.signals.focus_input_requested.connect(self._set_input_focus)
 
     def _set_click_through(self, enabled: bool, force: bool = False) -> None:
         if sys.platform != "win32":
@@ -692,22 +1313,47 @@ class MascotOverlayWindow(QMainWindow):
         if not force and self._is_click_through is enabled:
             return
         try:
-            hwnd = int(self.winId())
+            hwnd = _norm_hwnd(self.winId())
             if not hwnd:
                 return
-            user32 = ctypes.windll.user32
-            ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            w32 = _win32_apis()
+            ex = int(w32["GetWindowLongPtrW"](hwnd, GWL_EXSTYLE))
             new_ex = ex | WS_EX_LAYERED
             if enabled:
-                new_ex |= WS_EX_TRANSPARENT
+                new_ex |= WS_EX_TRANSPARENT | WS_EX_NOACTIVATE
             else:
                 new_ex &= ~WS_EX_TRANSPARENT
+                if self._input_focused:
+                    new_ex &= ~WS_EX_NOACTIVATE
+                else:
+                    new_ex |= WS_EX_NOACTIVATE
             if new_ex != ex or force:
-                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex)
-                user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_CLICK_FLAGS)
+                w32["SetWindowLongPtrW"](hwnd, GWL_EXSTYLE, new_ex)
+                w32["SetWindowPos"](hwnd, 0, 0, 0, 0, 0, SWP_CLICK_FLAGS)
             self._is_click_through = enabled
         except Exception:
             pass
+
+    def _set_input_focus(self, focused: bool) -> None:
+        self._input_focused = bool(focused)
+        if self._input_focused:
+            self._set_click_through(False, force=True)
+            if sys.platform == "win32":
+                try:
+                    hwnd = _norm_hwnd(self.winId())
+                    if hwnd:
+                        _win32_apis()["SetForegroundWindow"](hwnd)
+                except Exception:
+                    pass
+            try:
+                self.raise_()
+                self.activateWindow()
+                self.view.setFocus(Qt.FocusReason.MouseFocusReason)
+            except Exception:
+                pass
+        else:
+            cur_ct = True if self._is_click_through is None else bool(self._is_click_through)
+            self._set_click_through(cur_ct, force=True)
 
     def _on_hitmap(self, data: dict[str, Any]) -> None:
         if data.get("clear"):
@@ -717,6 +1363,17 @@ class MascotOverlayWindow(QMainWindow):
             self._set_click_through(True)
             return
         self._hitmap = data
+
+    def _point_in_no_drag(self, lx: int, ly: int) -> bool:
+        rects = self._hitmap.get("no_drag_rects")
+        if not isinstance(rects, list):
+            return False
+        for rc in rects:
+            if isinstance(rc, (list, tuple)) and len(rc) == 4:
+                rx, ry, rw, rh = rc
+                if (rx - 2) <= lx <= (rx + rw + 2) and (ry - 2) <= ly <= (ry + rh + 2):
+                    return True
+        return False
 
     def _point_hits_ui(self, lx: int, ly: int) -> tuple[bool, bool]:
         hm = self._hitmap
@@ -757,7 +1414,7 @@ class MascotOverlayWindow(QMainWindow):
         lbtn_down = False
         if sys.platform == "win32":
             try:
-                lbtn_down = bool(ctypes.windll.user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
+                lbtn_down = bool(_win32_apis()["GetAsyncKeyState"](VK_LBUTTON) & 0x8000)
             except Exception:
                 lbtn_down = False
         cur = QCursor.pos()
@@ -822,6 +1479,7 @@ class MascotOverlayWindow(QMainWindow):
                 if not self._current_is_full:
                     self._dock_bust_to_nearest_edge()
                 else:
+                    self._walk_fx = float(self.x())
                     # If dropped close to taskbar bottom, snap softly flush onto taskbar!
                     scr = QGuiApplication.screenAt(QPoint(self.x() + WINDOW_W // 2, self.y() + self._win_h // 2)) or QGuiApplication.primaryScreen()
                     if scr:
@@ -835,9 +1493,15 @@ class MascotOverlayWindow(QMainWindow):
                             if self._current_motion == "taskbar_walk" and self._current_model_can_walk:
                                 self._walking_active = True
                                 self._last_walk_ts = time.monotonic()
-                                self._set_js_walk_paused(False)
+                                self._set_js_walk_paused(self._js_pose_paused_walk)
                             else:
                                 self._walking_active = False
+                        else:
+                            self._walking_active = False
+                            self._set_js_walk_paused(True)
+                    else:
+                        self._walking_active = False
+                        self._set_js_walk_paused(True)
             return
         if lbtn_down and self._is_click_through is False:
             lx0 = cur.x() - self.x()
@@ -845,7 +1509,8 @@ class MascotOverlayWindow(QMainWindow):
             in_b0, in_c0 = self._point_hits_ui(lx0, ly0)
             b = self._hitmap.get("bubble")
             on_close = isinstance(b, (list, tuple)) and len(b) == 4 and lx0 >= (b[0] + b[2] - 24) and ly0 <= (b[1] + 22)
-            if (in_b0 and not on_close) or in_c0:
+            on_interactive = self._point_in_no_drag(lx0, ly0)
+            if (in_b0 and not on_close and not on_interactive) or in_c0:
                 self._press_global = (cur.x(), cur.y())
                 self._drag_origin_char = bool(in_c0 and not in_b0)
             return  # Keep interactive during click/drag!
@@ -854,7 +1519,7 @@ class MascotOverlayWindow(QMainWindow):
         if self._tracked_ledge_hwnd and sys.platform == "win32":
             self._sync_tracked_window_ledge()
 
-        # Taskbar full-body walking (smooth 125Hz movement, pauses cleanly while hovered/petted!)
+        # Taskbar full-body walking (smooth 125Hz movement, pauses cleanly while hovered/petted, JS pose, or question active!)
         lx = cur.x() - self.x()
         ly = cur.y() - self.y()
         in_bubble, in_char = self._point_hits_ui(lx, ly)
@@ -863,7 +1528,8 @@ class MascotOverlayWindow(QMainWindow):
             dt_w = min(0.05, max(0.0, now_w - (self._last_walk_ts or now_w)))
             self._last_walk_ts = now_w
             hovering_now = in_bubble or in_char
-            if hovering_now:
+            paused_now = hovering_now or self._js_pose_paused_walk or (self._active_question_id is not None)
+            if paused_now:
                 if not self._walk_paused_js:
                     self._set_js_walk_paused(True)
             else:
@@ -912,11 +1578,41 @@ class MascotOverlayWindow(QMainWindow):
             self._bubble_hover_since = None
         self._set_click_through(not (in_bubble or in_char))
 
+    def _on_sync_state(self, data: dict[str, Any]) -> None:
+        if "walk_pose" in data:
+            pose = str(data["walk_pose"] or "")
+            self._js_pose_paused_walk = (pose != "walk")
+            if not self._js_pose_paused_walk:
+                self._last_walk_ts = time.monotonic()
+                if self._walking_active:
+                    self._set_js_walk_paused(False)
+            elif self._walking_active:
+                self._set_js_walk_paused(True)
+        if data.get("release_peek") and self._is_peeking:
+            dx = data.get("dx")
+            dy = data.get("dy")
+            ox = int(round(dx)) if isinstance(dx, (int, float)) else self._peek_offset[0]
+            oy = int(round(dy)) if isinstance(dy, (int, float)) else self._peek_offset[1]
+            self._is_peeking = False
+            self._walking_active = False
+            self._tracked_ledge_hwnd = 0
+            self._current_anchor = "bottom"
+            nx = self.x() + ox
+            ny = self.y() + oy
+            scr_d = QGuiApplication.screenAt(QPoint(self.x() + WINDOW_W // 2, self.y() + self._win_h // 2)) or QGuiApplication.primaryScreen()
+            if scr_d:
+                av_d = scr_d.availableGeometry()
+                nx = max(av_d.left() - 40, min(nx, av_d.left() + av_d.width() - WINDOW_W + 40))
+                ny = max(av_d.top(), min(ny, av_d.top() + av_d.height() - self._win_h))
+            self.move(nx, ny)
+            self._walk_fx = float(nx)
+
     def _on_petting_heartbeat(self) -> None:
         if self._pet_since is None:
             self._pet_since = time.monotonic()
         if (time.monotonic() - self._pet_since) < 16.0 and self._failsafe_timer.isActive():
-            self._failsafe_timer.start(4500)
+            if self._failsafe_timer.remainingTime() < 5500:
+                self._failsafe_timer.start(5500)
 
     def _on_failsafe_timeout(self) -> None:
         if self._bubble_hover_since is not None and (time.monotonic() - self._bubble_hover_since) < 18.0:
@@ -942,19 +1638,19 @@ class MascotOverlayWindow(QMainWindow):
             pass
 
     def _get_dwm_rect_phys(self, hwnd: int) -> tuple[int, int, int, int] | None:
-        class RECT_W(ctypes.Structure):
-            _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long), ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
-        rc = RECT_W()
+        rc = _WIN32_RECT()
+        w32 = _win32_apis()
+        nh = _norm_hwnd(hwnd)
+        if not nh:
+            return None
         try:
-            hr = ctypes.windll.dwmapi.DwmGetWindowAttribute(
-                ctypes.c_void_p(hwnd), DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(rc), ctypes.sizeof(rc)
-            )
+            hr = w32["DwmGetWindowAttribute"](nh, DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(rc), ctypes.sizeof(rc))
             if hr == 0:
                 return int(rc.left), int(rc.top), int(rc.right), int(rc.bottom)
         except Exception:
             pass
         try:
-            if ctypes.windll.user32.GetWindowRect(ctypes.c_void_p(hwnd), ctypes.byref(rc)):
+            if w32["GetWindowRect"](nh, ctypes.byref(rc)):
                 return int(rc.left), int(rc.top), int(rc.right), int(rc.bottom)
         except Exception:
             pass
@@ -964,31 +1660,27 @@ class MascotOverlayWindow(QMainWindow):
         """Find a real visible non-minimized, non-maximized floating desktop window and return (hwnd, pos, side, rel_x)."""
         if sys.platform != "win32":
             return None
-        user32 = ctypes.windll.user32
-        dwmapi = ctypes.windll.dwmapi
+        w32 = _win32_apis()
         my_pid = os.getpid()
         skip_classes = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow"}
-        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_ssize_t)
-        candidates: list[tuple[int, int, int, int, int]] = []
+        front_occluders: list[tuple[int, int, int, int]] = []
+        candidates: list[tuple[int, int, int, int, int, list[tuple[int, int, int, int]]]] = []
 
         def cb(hwnd, _):
-            h = int(hwnd or 0)
-            if not h or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd) or user32.IsZoomed(hwnd):
+            h = _norm_hwnd(hwnd)
+            if not h or not w32["IsWindowVisible"](h) or w32["IsIconic"](h):
                 return True
-            ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-            if ex & WS_EX_TOOLWINDOW:
-                return True
-            pid = ctypes.c_ulong(0)
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            pid = wintypes.DWORD(0)
+            w32["GetWindowThreadProcessId"](h, ctypes.byref(pid))
             if pid.value == my_pid:
                 return True
             cls_buf = ctypes.create_unicode_buffer(128)
-            user32.GetClassNameW(hwnd, cls_buf, 128)
+            w32["GetClassNameW"](h, cls_buf, 128)
             if cls_buf.value in skip_classes:
                 return True
             cloaked = ctypes.c_int(0)
             try:
-                dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+                w32["DwmGetWindowAttribute"](h, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
                 if cloaked.value != 0:
                     return True
             except Exception:
@@ -997,51 +1689,82 @@ class MascotOverlayWindow(QMainWindow):
             if not rc:
                 return True
             l_p, t_p, r_p, b_p = rc
-            if (r_p - l_p) < 320 or (b_p - t_p) < 180:
+            if (r_p - l_p) < 40 or (b_p - t_p) < 24:
                 return True
-            candidates.append((h, l_p, t_p, r_p, b_p))
+            ex = int(w32["GetWindowLongPtrW"](h, GWL_EXSTYLE))
+            is_tool = bool(ex & WS_EX_TOOLWINDOW)
+            is_zoomed = bool(w32["IsZoomed"](h))
+            if (not is_tool) and (not is_zoomed) and (r_p - l_p) >= 320 and (b_p - t_p) >= 180:
+                candidates.append((h, l_p, t_p, r_p, b_p, list(front_occluders)))
+            if not is_tool:
+                front_occluders.append((l_p, t_p, r_p, b_p))
             return True
 
-        user32.EnumWindows(WNDENUMPROC(cb), 0)
+        w32["EnumWindows"](w32["WNDENUMPROC"](cb), 0)
         screens = QGuiApplication.screens()
         prim = QGuiApplication.primaryScreen() or (screens[0] if screens else None)
         if not prim:
             return None
 
-        class PT(ctypes.Structure):
-            _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+        def _point_in_any(px: int, py: int, rects: list[tuple[int, int, int, int]]) -> bool:
+            for ol, ot, or_, ob in rects:
+                if ol <= px <= or_ and ot <= py <= ob:
+                    return True
+            return False
 
-        for hwnd, l_p, t_p, r_p, b_p in candidates:
-            # Find matching Qt screen & DPI ratio
-            dpr = prim.devicePixelRatio() or 1.0
-            mid_l = QPoint(int(((l_p + r_p) / 2) / dpr), int(((t_p + b_p) / 2) / dpr))
-            scr = QGuiApplication.screenAt(mid_l) or prim
-            dpr = scr.devicePixelRatio() or 1.0
+        def _screen_for_phys(px: int, py: int):
+            prim_dpr = prim.devicePixelRatio() or 1.0
+            for s in screens:
+                sdpr = s.devicePixelRatio() or 1.0
+                g = s.geometry()
+                sl = int(round(g.left() * sdpr))
+                st = int(round(g.top() * sdpr))
+                sr = sl + int(round(g.width() * sdpr))
+                sb = st + int(round(g.height() * sdpr))
+                if sl <= px < sr and st <= py < sb:
+                    return s, sdpr, g.left(), g.top(), sl, st
+            mid_l = QPoint(int(round(px / prim_dpr)), int(round(py / prim_dpr)))
+            s = QGuiApplication.screenAt(mid_l) or prim
+            sdpr = s.devicePixelRatio() or 1.0
+            g = s.geometry()
+            return s, sdpr, g.left(), g.top(), int(round(g.left() * sdpr)), int(round(g.top() * sdpr))
+
+        for hwnd, l_p, t_p, r_p, b_p, occluders_before in candidates:
+            scr, dpr, g_left, g_top, s_phys_l, s_phys_t = _screen_for_phys((l_p + r_p) // 2, (t_p + b_p) // 2)
             avail = scr.availableGeometry()
-            wl, wt, wr = int(round(l_p / dpr)), int(round(t_p / dpr)), int(round(r_p / dpr))
+            wl = g_left + int(round((l_p - s_phys_l) / dpr))
+            wt = g_top + int(round((t_p - s_phys_t) / dpr))
             if not (avail.top() + 120 <= wt <= avail.top() + avail.height() - 100):
                 continue
-            # Sample candidate X across window top edge ensuring it's uncovered right above titlebar
-            lo_x = wl + 90
-            hi_x = wr - 90
-            if hi_x < lo_x:
-                lo_x = wl + 40
-                hi_x = wr - 40
-            if hi_x < lo_x:
+
+            pad_p = int(round(90 * dpr))
+            lo_x_p = l_p + pad_p
+            hi_x_p = r_p - pad_p
+            if hi_x_p < lo_x_p:
+                pad_p = int(round(40 * dpr))
+                lo_x_p = l_p + pad_p
+                hi_x_p = r_p - pad_p
+            if hi_x_p < lo_x_p:
                 continue
+
             chosen_lx = None
+            headroom_p = int(round(48 * dpr))
             for frac in (0.5, 0.32, 0.68, 0.22, 0.78):
-                cx_log = int(round(lo_x + (hi_x - lo_x) * frac))
-                pt_above = PT(int(round(cx_log * dpr)), int(t_p - 6))
-                hit_h = int(user32.WindowFromPoint(pt_above) or 0)
+                cx_p = int(round(lo_x_p + (hi_x_p - lo_x_p) * frac))
+                title_y_p = t_p + 8
+                head_y_p = t_p - headroom_p
+                if _point_in_any(cx_p, title_y_p, occluders_before) or _point_in_any(cx_p, head_y_p, occluders_before):
+                    continue
+                hit_h = _norm_hwnd(w32["WindowFromPoint"](_WIN32_POINT(cx_p, title_y_p)))
                 if hit_h:
-                    root_h = int(user32.GetAncestor(ctypes.c_void_p(hit_h), 2) or hit_h)  # GA_ROOT=2
-                    if root_h == hwnd:
+                    root_h = _norm_hwnd(w32["GetAncestor"](hit_h, 2) or hit_h)  # GA_ROOT=2
+                    if root_h != hwnd:
                         continue
-                chosen_lx = cx_log
+                chosen_lx = g_left + int(round((cx_p - s_phys_l) / dpr))
                 break
             if chosen_lx is None:
-                chosen_lx = int(round((wl + wr) / 2))
+                continue
+
             # Position mascot window so `ledgeY` (`self.y() + win_h - LEDGE_MARGIN`) aligns DEAD-FLUSH on `wt`!
             bubble_side = "left" if (chosen_lx > avail.center().x()) else "right"
             # With `#char-slot` (360px) anchored on right when bubble_side=="left", char center is at x+460; else x+180
@@ -1053,9 +1776,9 @@ class MascotOverlayWindow(QMainWindow):
         return None
 
     def _sync_tracked_window_ledge(self) -> None:
-        hwnd = self._tracked_ledge_hwnd
-        user32 = ctypes.windll.user32
-        if not hwnd or not user32.IsWindow(ctypes.c_void_p(hwnd)) or user32.IsIconic(ctypes.c_void_p(hwnd)) or not user32.IsWindowVisible(ctypes.c_void_p(hwnd)):
+        hwnd = _norm_hwnd(self._tracked_ledge_hwnd)
+        w32 = _win32_apis()
+        if not hwnd or not w32["IsWindow"](hwnd) or w32["IsIconic"](hwnd) or not w32["IsWindowVisible"](hwnd):
             self._tracked_ledge_hwnd = 0
             return
         rc = self._get_dwm_rect_phys(hwnd)
@@ -1064,8 +1787,12 @@ class MascotOverlayWindow(QMainWindow):
             return
         scr = QGuiApplication.screenAt(QPoint(self.x() + WINDOW_W // 2, self.y() + self._win_h // 2)) or QGuiApplication.primaryScreen()
         dpr = (scr.devicePixelRatio() if scr else 1.0) or 1.0
-        wl = int(round(rc[0] / dpr))
-        wt = int(round(rc[1] / dpr))
+        g_left = scr.geometry().left() if scr else 0
+        g_top = scr.geometry().top() if scr else 0
+        s_phys_l = int(round(g_left * dpr))
+        s_phys_t = int(round(g_top * dpr))
+        wl = g_left + int(round((rc[0] - s_phys_l) / dpr))
+        wt = g_top + int(round((rc[1] - s_phys_t) / dpr))
         nx = wl + self._tracked_ledge_rel_x
         ny = wt - self._win_h + LEDGE_MARGIN
         if nx != self.x() or ny != self.y():
@@ -1139,6 +1866,7 @@ class MascotOverlayWindow(QMainWindow):
             "click_through": False,  # True = always pass all clicks through
             "mouse_tracking": True,  # Global desktop gaze tracking
             "head_patting": True,  # Head-patting reaction + hearts
+            "bubble_reply": True,  # Interactive agent question/approval reply inside speech bubble
             "monitor_mode": "all",  # "primary" or "all"
             "duration_ms": 12000,  # 0 = manual close
             "sources": dict(DEFAULT_SOURCES),
@@ -1376,24 +2104,47 @@ class MascotOverlayWindow(QMainWindow):
             if not force and not self.is_source_enabled(src):
                 return
             if src in AI_PERSONA_KEYS or src == "ai_agents":
+                dedup_key = persona or src
                 if via == "hook":
-                    self.last_direct_agent_ts = time.monotonic()
-                elif via == "toast" and "antigravity" in str(raw.get("app_id", "")).lower():
-                    if time.monotonic() - self.last_direct_agent_ts < 6.0:
+                    self.last_direct_agent_ts[dedup_key] = time.monotonic()
+                elif via == "codex_notify":
+                    last_ts = self.last_direct_agent_ts.get("codex", 0.0)
+                    if not force and last_ts and (time.monotonic() - last_ts) < 4.0:
+                        return
+                    self.last_direct_agent_ts["codex"] = time.monotonic()
+                elif via == "toast":
+                    last_ts = self.last_direct_agent_ts.get(dedup_key, 0.0)
+                    if last_ts and (time.monotonic() - last_ts) < 6.0:
                         return
 
         if not self.page_ready:
             self.pending_payload = raw
             return
 
+        question_spec = raw.get("question") if isinstance(raw.get("question"), dict) else None
+        if question_spec is not None:
+            self._active_question_id = str(question_spec.get("question_id") or "") or None
+        else:
+            if self._active_question_id and self.broker is not None:
+                self.broker.resolve(
+                    self._active_question_id,
+                    {"action": "skip", "reason": "superseded"},
+                    advance=False,
+                    dismissing=True,
+                )
+            self._active_question_id = None
+            self._set_input_focus(False)
+
         self.last_notification = dict(raw)
+        self._notif_seq += 1
+        cur_seq = self._notif_seq
         req_framing = str(raw.get("framing_mode") or self.settings.get("framing_mode", "full")).lower()
         req_motion = raw.get("motion")
         model = self._pick_model(raw.get("model_id"), persona=persona, framing_mode=req_framing, requested_motion=req_motion)
         self.last_model_id = model["id"]
         self._current_model_can_walk = _is_3d_walking_model(model)
 
-        mood = raw.get("mood") or "happy"
+        mood = raw.get("mood") or ("explain" if question_spec else "happy")
         if mood not in ("happy", "explain", "panic"):
             mood = "happy"
 
@@ -1425,6 +2176,7 @@ class MascotOverlayWindow(QMainWindow):
         )
         self._peek_offset = self._estimate_peek_offset(motion) if (self._is_peeking and use_full) else (0, 0)
         self._walking_active = (motion == "taskbar_walk" and use_full and self._current_model_can_walk)
+        self._js_pose_paused_walk = False
         self._walk_paused_js = False
         self._walk_fx = float(pos.x())
         self._walk_dir = -1 if bubble_side == "left" else 1
@@ -1438,13 +2190,14 @@ class MascotOverlayWindow(QMainWindow):
         greetings = model.get("greetings", {}).get(mood) or model.get("greetings", {}).get("happy") or [
             "작업 완료됐어요! ✨"
         ]
-        greeting = raw.get("title") or random.choice(greetings)
-        summary = (raw.get("summary") or "요청하신 작업이 완료되었습니다.").strip()
-        duration_ms = raw.get("duration_ms")
+        greeting = str(raw.get("title") or random.choice(greetings)).strip()
+        raw_summary = str(raw.get("summary") or "").strip()
+        summary = raw_summary if raw_summary else greeting
+        duration_ms = 0 if question_spec is not None else raw.get("duration_ms")
         if duration_ms is None:
             duration_ms = self.settings.get("duration_ms", 12000)
 
-        js_payload = {
+        js_payload: dict[str, Any] = {
             "model": model,
             "mood": mood,
             "motion": motion,
@@ -1456,6 +2209,10 @@ class MascotOverlayWindow(QMainWindow):
             "summary": summary,
             "duration_ms": duration_ms,
         }
+        if raw.get("pose"):
+            js_payload["pose"] = str(raw["pose"])
+        if question_spec is not None:
+            js_payload["question"] = question_spec
 
         # Reset hitmap & force click-through BEFORE show() so transparent pixels never block!
         self._hitmap = {}
@@ -1491,8 +2248,93 @@ class MascotOverlayWindow(QMainWindow):
         if self._is_peeking and use_full:
             QTimer.singleShot(
                 900,
-                lambda: self.view.page().runJavaScript("window.__PEEK_OFFSET__", self._on_peek_offset_read),
+                lambda seq=cur_seq: (
+                    self.view.page().runJavaScript("window.__PEEK_OFFSET__", self._on_peek_offset_read)
+                    if seq == self._notif_seq and self._is_peeking
+                    else None
+                ),
             )
+
+    def _on_question_received(self, payload: dict[str, Any]) -> None:
+        self.handle_notification(payload)
+
+    def _on_question_answered(self, info: dict[str, Any]) -> None:
+        self._set_input_focus(False)
+        if (
+            not info.get("blocking")
+            and not info.get("is_demo")
+            and info.get("action") in ("answer", "approve", "deny")
+            and info.get("summary_answer")
+        ):
+            try:
+                cb = QGuiApplication.clipboard()
+                if cb is not None:
+                    cb.setText(str(info["summary_answer"]))
+            except Exception:
+                pass
+            origin_hwnd = int(info.get("origin_hwnd") or 0)
+            if sys.platform == "win32" and origin_hwnd:
+                try:
+                    _win32_apis()["SetForegroundWindow"](_norm_hwnd(origin_hwnd))
+                except Exception:
+                    pass
+
+        next_payload = info.get("next_payload")
+        if isinstance(next_payload, dict):
+            self.handle_notification(next_payload)
+            return
+
+        if self._active_question_id == info.get("question_id"):
+            self._active_question_id = None
+        if not info.get("dismissing"):
+            self._failsafe_timer.start(4500)
+
+    def _on_question_expired(self, question_id: str) -> None:
+        if self._active_question_id != question_id:
+            return
+        self._active_question_id = None
+        self._set_input_focus(False)
+        try:
+            self.view.page().runJavaScript("window.dismissExpiredQuestion && window.dismissExpiredQuestion();")
+        except Exception:
+            pass
+        self._failsafe_timer.start(1200)
+
+    def trigger_demo_question(self) -> None:
+        demo_payload = {
+            "source": "antigravity",
+            "persona": "antigravity",
+            "via": "demo",
+            "mood": "explain",
+            "force": True,
+            "is_demo": True,
+            "summary": "테스트 작업을 어떤 방식으로 진행할까요?",
+            "question": {
+                "kind": "choice",
+                "agent": "Antigravity",
+                "persona": "antigravity",
+                "badge": "질문 테스트",
+                "is_demo": True,
+                "questions": [
+                    {
+                        "question": "테스트 작업을 어떤 방식으로 진행할까요?",
+                        "header": "방식",
+                        "options": [
+                            {"label": "자동 실행", "description": "변경 사항 적용 후 테스트"},
+                            {"label": "미리보기", "description": "수정 계획 먼저 확인"},
+                            {"label": "건너뛰기", "description": "지금은 보류"},
+                        ],
+                        "multi_select": False,
+                        "allow_text": True,
+                        "placeholder": "직접 답변 입력…",
+                    }
+                ],
+            },
+        }
+        if self.broker is not None:
+            self.broker.submit(demo_payload, wait=False, timeout_s=0.0)
+        else:
+            self.handle_notification(demo_payload)
 
     def cycle_next_style(self) -> None:
         if not self.models:
@@ -1510,6 +2352,15 @@ class MascotOverlayWindow(QMainWindow):
         self.move(self.x() + dx, self.y() + dy)
 
     def _on_dismissed(self) -> None:
+        old_qid = self._active_question_id
+        self._active_question_id = None
+        self._set_input_focus(False)
+        next_payload: dict[str, Any] | None = None
+        if old_qid and self.broker is not None:
+            info = self.broker.resolve(old_qid, {"action": "skip", "reason": "dismissed"}, advance=True, dismissing=True)
+            if info and isinstance(info.get("next_payload"), dict):
+                next_payload = info["next_payload"]
+
         self._hit_timer.setInterval(40)
         self._hit_timer.stop()
         self._failsafe_timer.stop()
@@ -1528,9 +2379,12 @@ class MascotOverlayWindow(QMainWindow):
         self._drag_origin_char = False
         self._is_peeking = False
         self._walking_active = False
+        self._js_pose_paused_walk = False
         self._tracked_ledge_hwnd = 0
         self._set_click_through(True)
         self.hide()
+        if next_payload is not None:
+            QTimer.singleShot(50, lambda p=next_payload: self.handle_notification(p))
 
 
 def make_tray_icon() -> QIcon:
@@ -1556,6 +2410,13 @@ class AntigravityTrayApp:
         LocalMascotHTTPHandler.signals = self.signals
 
         self.window = MascotOverlayWindow(self.signals)
+        self.broker = QuestionBroker(
+            on_present=lambda payload: self.signals.question_received.emit(payload),
+            on_expired=lambda qid: self.signals.question_expired.emit(qid),
+            can_accept=self._can_accept_question,
+        )
+        self.window.broker = self.broker
+        LocalMascotHTTPHandler.broker = self.broker
         LocalMascotHTTPHandler.get_settings = lambda: dict(self.window.settings)
         LocalMascotHTTPHandler.get_models = lambda: list(self.window.models)
         self.signals.settings_changed.connect(self._apply_settings_patch)
@@ -1567,8 +2428,14 @@ class AntigravityTrayApp:
         self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.server_thread.start()
 
+        def _on_watcher_notify(payload: dict[str, Any]) -> None:
+            if isinstance(payload.get("question"), dict):
+                self.broker.submit(payload, wait=False, timeout_s=0.0)
+            else:
+                self.signals.notify_received.emit(payload)
+
         self.watcher = WindowsNotificationWatcher(
-            on_notify=lambda payload: self.signals.notify_received.emit(payload),
+            on_notify=_on_watcher_notify,
             is_source_enabled=self.window.is_source_enabled,
         )
         self.watcher.start()
@@ -1577,6 +2444,7 @@ class AntigravityTrayApp:
         self.tray.setToolTip("안티그래비티-쨩 (클릭: 제어판 열기)")
         self.panel = self._create_panel()
         self.signals.open_panel_requested.connect(self.open_panel)
+        self.signals.quit_requested.connect(self._quit)
         self._build_menu()
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
@@ -1595,6 +2463,25 @@ class AntigravityTrayApp:
                     }
                 ),
             )
+
+    def _can_accept_question(self, persona: str | None, force: bool, via: str) -> bool:
+        if force:
+            return True
+        if bool(self.window.settings.get("click_through", False)):
+            return False
+        if not bool(self.window.settings.get("bubble_reply", True)):
+            return False
+        if persona and not self.window.is_source_enabled(persona):
+            return False
+        if via == "codex_notify":
+            last_ts = self.window.last_direct_agent_ts.get("codex", 0.0)
+            if last_ts and (time.monotonic() - last_ts) < 4.0:
+                return False
+        elif via == "toast" and persona in AI_PERSONA_KEYS:
+            last_ts = self.window.last_direct_agent_ts.get(persona, 0.0)
+            if last_ts and (time.monotonic() - last_ts) < 6.0:
+                return False
+        return True
 
     def _install_hooks_from_panel(self) -> str:
         try:
@@ -1615,6 +2502,12 @@ class AntigravityTrayApp:
         except Exception as exc:
             return f"훅 설치 중 오류가 발생했습니다: {exc}"
 
+    def _handle_panel_trigger(self, payload: dict[str, Any]) -> None:
+        if isinstance(payload.get("question"), dict):
+            self.broker.submit(payload, wait=False, timeout_s=0.0)
+        else:
+            self.window.handle_notification(payload)
+
     def _create_panel(self):
         from control_panel import ControlPanelWindow
         autostart_cmd = f'"{sys.executable}"' if IS_FROZEN else f'"{sys.executable}" "{Path(__file__).resolve()}"'
@@ -1622,7 +2515,7 @@ class AntigravityTrayApp:
             get_models=lambda: list(self.window.models),
             get_settings=lambda: dict(self.window.settings),
             on_patch_settings=self._apply_settings_patch,
-            on_trigger=self.window.handle_notification,
+            on_trigger=self._handle_panel_trigger,
             on_reload_models=self._reload_models,
             root_dir=ROOT_DIR,
             models_dir=MODELS_DIR,
@@ -1672,6 +2565,10 @@ class AntigravityTrayApp:
         act_test = QAction("✨ 랜덤 스타일로 테스트 등장", menu)
         act_test.triggered.connect(lambda: self._trigger_demo())
         menu.addAction(act_test)
+
+        act_qtest = QAction("❓ 질문 말풍선 테스트", menu)
+        act_qtest.triggered.connect(self.window.trigger_demo_question)
+        menu.addAction(act_qtest)
 
         act_ag = QAction("✨ 안티그래비티-쨩 테스트", menu)
         act_ag.triggered.connect(lambda: self.window.handle_notification({"persona": "antigravity", "mood": "happy", "summary": "안티그래비티 작업이 완료되었어요! ✨"}))
@@ -1739,8 +2636,8 @@ class AntigravityTrayApp:
         frame_menu = QMenu("📏 표시 크기 (상반신 / 전신)", menu)
         frame_group = QActionGroup(frame_menu)
         frame_group.setExclusive(True)
-        cur_frame = self.window.settings.get("framing_mode", "bust")
-        for val, lbl in (("bust", "상반신 모드 (기본)"), ("full", "전신 모드 (전신 지원 모델)")):
+        cur_frame = self.window.settings.get("framing_mode", "full")
+        for val, lbl in (("bust", "상반신 모드"), ("full", "전신 모드 (기본)")):
             act = QAction(lbl, frame_menu, checkable=True)
             act.setChecked(cur_frame == val)
             act.triggered.connect(functools.partial(self._set_framing_and_preview, val))
@@ -1808,7 +2705,7 @@ class AntigravityTrayApp:
         menu.addAction(act_reload)
 
         act_open_dir = QAction("📂 models 폴더 열기", menu)
-        act_open_dir.triggered.connect(lambda: subprocess.Popen(["explorer", str(MODELS_DIR)]))
+        act_open_dir.triggered.connect(self._open_models_folder)
         menu.addAction(act_open_dir)
 
         menu.addSeparator()
@@ -1819,9 +2716,20 @@ class AntigravityTrayApp:
 
         self.tray.setContextMenu(menu)
 
+    def _open_models_folder(self) -> None:
+        target = CUSTOM_MODELS_DIR if CUSTOM_MODELS_DIR != MODELS_DIR else MODELS_DIR
+        target.mkdir(parents=True, exist_ok=True)
+        subprocess.Popen(["explorer", str(target)])
+
+    def _sync_ui_views(self) -> None:
+        self._build_menu()
+        if hasattr(self, "panel") and self.panel.isVisible():
+            self.panel.refresh_all()
+
     def _set_setting(self, key: str, val: Any) -> None:
         self.window.settings[key] = val
         self.window.save_settings()
+        self._sync_ui_views()
 
     def _apply_settings_patch(self, patch: dict[str, Any]) -> None:
         if not isinstance(patch, dict):
@@ -1839,13 +2747,11 @@ class AntigravityTrayApp:
                 elif nk in DEFAULT_SOURCES:
                     sources[nk] = bool(v)
             self.window.settings["sources"] = sources
-        for key in ("model_mode", "motion_mode", "framing_mode", "click_through", "mouse_tracking", "head_patting", "monitor_mode", "duration_ms"):
+        for key in ("model_mode", "motion_mode", "framing_mode", "click_through", "mouse_tracking", "head_patting", "bubble_reply", "monitor_mode", "duration_ms"):
             if key in patch:
-                self.window.settings[key] = bool(patch[key]) if key in ("click_through", "mouse_tracking", "head_patting") else patch[key]
+                self.window.settings[key] = bool(patch[key]) if key in ("click_through", "mouse_tracking", "head_patting", "bubble_reply") else patch[key]
         self.window.save_settings()
-        self._build_menu()
-        if hasattr(self, "panel") and self.panel.isVisible():
-            self.panel.refresh_all()
+        self._sync_ui_views()
 
     def _set_framing_and_preview(self, mode: str) -> None:
         self._set_setting("framing_mode", mode)
@@ -1881,7 +2787,7 @@ class AntigravityTrayApp:
         sources[key] = bool(checked)
         self.window.settings["sources"] = sources
         self.window.save_settings()
-        self._build_menu()
+        self._sync_ui_views()
         short_label = dict((k, s) for k, _, s in SOURCE_MENU_ITEMS).get(key, key)
         msg = f"{short_label} 알림을 켰어요! ✨" if checked else f"🔕 {short_label} 알림을 껐어요."
         self.window.handle_notification(
@@ -1899,7 +2805,7 @@ class AntigravityTrayApp:
 
     def _reload_models(self) -> None:
         self.window.reload_models()
-        self._build_menu()
+        self._sync_ui_views()
         self.window.handle_notification(
             {
                 "mood": "happy",
@@ -1908,6 +2814,10 @@ class AntigravityTrayApp:
         )
 
     def _quit(self) -> None:
+        try:
+            self.broker.clear_all_skip()
+        except Exception:
+            pass
         try:
             self.watcher.stop()
         except Exception:

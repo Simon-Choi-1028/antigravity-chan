@@ -43,7 +43,8 @@ MESSENGER_PID_MAP: list[tuple[str, str]] = [
     ("msteams", "Teams"),
     ("teams", "Teams"),
     ("naver.line", "LINE"),
-    (".line", "LINE"),
+    ("lineapp", "LINE"),
+    ("linedesktop", "LINE"),
     ("whatsapp", "WhatsApp"),
     ("signal", "Signal"),
     ("mattermost", "Mattermost"),
@@ -53,7 +54,7 @@ MESSENGER_PID_MAP: list[tuple[str, str]] = [
     ("nateon", "네이트온"),
 ]
 
-BROWSER_KEYS = ("chrome", "msedge", "microsoftedge", "brave", "firefox", "whale", "vivaldi")
+BROWSER_KEYS = ("chrome", "msedge", "microsoftedge", "microsoft.edge", "brave", "firefox", "whale", "vivaldi")
 WEB_MESSENGER_MAP: list[tuple[str, str]] = [
     ("discord.com", "Discord"),
     ("slack.com", "Slack"),
@@ -140,15 +141,61 @@ def classify_toast(
             if domain in haystack:
                 return ("messengers", f"💬 {label}", None)
 
-    # Rule 3: AI Agent Persona Routing (Claude Code -> claude, Codex/OpenAI -> codex, Antigravity/others -> antigravity)
-    if any(k in haystack for k in ("claude", "anthropic", "클로드")):
+    # Rule 3: AI Agent Persona Routing (match app identity or known browser AI domains — never unrelated body text!)
+    app_identity = f"{pid_low} {disp} {attrib}".lower()
+    is_browser = any(b in pid_low for b in BROWSER_KEYS)
+    if is_browser:
+        if any(d in haystack for d in ("claude.ai",)):
+            return ("claude", "🟠 Claude Code", "claude")
+        if any(d in haystack for d in ("chatgpt.com", "chat.openai.com", "platform.openai.com")):
+            return ("codex", "🟢 Codex", "codex")
+        if any(d in haystack for d in ("gemini.google.com", "aistudio.google.com")):
+            return ("antigravity", "✨ Antigravity", "antigravity")
+
+    if any(k in app_identity for k in ("claude", "anthropic", "클로드")):
         return ("claude", "🟠 Claude Code", "claude")
-    if any(k in haystack for k in ("codex", "openai", "chatgpt", "코덱스")):
+    if any(k in app_identity for k in ("codex", "openai", "chatgpt", "코덱스")):
         return ("codex", "🟢 Codex", "codex")
-    if any(k in haystack for k in ("antigravity", "gemini", "cursor", "windsurf", "copilot", "안티그래비티")):
+    is_ms_copilot_promo = ("microsoft.copilot" in pid_low or "windows.copilot" in pid_low)
+    has_cursor_token = bool(re.search(r"(?:^|[^a-z0-9])cursor(?:$|[^a-z0-9])", app_identity))
+    has_ag_token = any(k in app_identity for k in ("antigravity", "gemini", "windsurf", "안티그래비티"))
+    has_ide_copilot = ("github.copilot" in app_identity or "copilot" in app_identity) and not is_ms_copilot_promo
+    if has_ag_token or has_cursor_token or has_ide_copilot:
         return ("antigravity", "✨ Antigravity", "antigravity")
 
     return None
+
+
+def _detect_toast_question(prefix_label: str, persona: str, texts: list[str]) -> dict[str, Any] | None:
+    joined = " ".join(re.sub(r"\s+", " ", t).strip() for t in texts if t and t.strip()).strip()
+    if not joined:
+        return None
+    q_re = re.compile(
+        r"([?？]|할까요|드릴까요|좋을까요|원하시나요|진행할까요|계속할까요|선택해|알려\s*주세요|"
+        r"\b(?:would you like|should i|do you want|needs?\s+(?:your\s+)?(?:approval|input|permission)|waiting for input)\b|"
+        r"승인\s*필요|권한\s*요청|입력을\s*기다)",
+        re.IGNORECASE,
+    )
+    if not q_re.search(joined):
+        return None
+    agent = re.sub(r"^[^\w가-힣]+", "", prefix_label).strip() or persona
+    is_yesno = bool(re.search(r"(?:할까요|드릴까요|진행할까요|계속할까요|approval|permission|승인|권한)", joined, re.IGNORECASE))
+    opts = ["네, 진행해주세요", "아니요, 수정할게요"] if is_yesno else []
+    prompt = joined[:120].rstrip() + ("…" if len(joined) > 120 else "")
+    return {
+        "kind": "choice" if opts else "text",
+        "agent": agent,
+        "persona": persona,
+        "badge": f"질문 · {agent}",
+        "questions": [
+            {
+                "question": prompt,
+                "options": opts,
+                "multi_select": False,
+                "allow_text": True,
+            }
+        ],
+    }
 
 
 def format_bubble_summary(prefix_label: str, texts: list[str], max_chars: int = 62) -> str:
@@ -278,6 +325,7 @@ class WindowsNotificationWatcher:
             ).fetchall()
 
             self._last_sig = sig
+            matched: list[tuple[str, str, str | None, str, list[str]]] = []
             for order_val, primary_id, display_name, payload in rows:
                 try:
                     self.last_order = max(self.last_order, int(order_val))
@@ -301,18 +349,29 @@ class WindowsNotificationWatcher:
                 category, prefix_label, persona = classified
                 if not self.is_source_enabled(category):
                     continue
-                summary = format_bubble_summary(prefix_label, texts)
+                matched.append((category, prefix_label, persona, str(primary_id or ""), texts))
+
+            if matched:
+                category, prefix_label, persona, app_id, texts = matched[-1]
+                extra_cnt = len(matched) - 1
+                suffix = f" (외 {extra_cnt}건)" if extra_cnt > 0 else ""
+                summary = format_bubble_summary(prefix_label, texts, max_chars=max(24, 62 - len(suffix)))
+                if suffix:
+                    summary = f"{summary}{suffix}"
                 mood = "explain" if persona is not None else "happy"
-                self.on_notify(
-                    {
-                        "source": category,
-                        "persona": persona,
-                        "via": "toast",
-                        "app_id": str(primary_id or ""),
-                        "mood": mood,
-                        "summary": summary,
-                    }
-                )
+                notify_obj: dict[str, Any] = {
+                    "source": category,
+                    "persona": persona,
+                    "via": "toast",
+                    "app_id": app_id,
+                    "mood": mood,
+                    "summary": summary,
+                }
+                if persona is not None:
+                    q_spec = _detect_toast_question(prefix_label, persona, texts)
+                    if q_spec is not None:
+                        notify_obj["question"] = q_spec
+                self.on_notify(notify_obj)
         finally:
             if con is not None:
                 try:
@@ -325,19 +384,35 @@ class WindowsNotificationWatcher:
         if os.name != "nt":
             return
         user32 = ctypes.windll.user32
+        get_class_name = user32.GetClassNameW
+        get_class_name.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        get_class_name.restype = ctypes.c_int
+        get_window_rect = user32.GetWindowRect
+        get_window_rect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        get_window_rect.restype = wintypes.BOOL
+        get_window_text = user32.GetWindowTextW
+        get_window_text.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        get_window_text.restype = ctypes.c_int
+        is_window_visible = user32.IsWindowVisible
+        is_window_visible.argtypes = [wintypes.HWND]
+        is_window_visible.restype = wintypes.BOOL
+        get_ex_style = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
+        get_ex_style.argtypes = [wintypes.HWND, ctypes.c_int]
+        get_ex_style.restype = ctypes.c_ssize_t
+
         main_rects: list[tuple[int, int, int, int]] = []
         candidates: list[tuple[int, int, int, int, int]] = []
 
-        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+        WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
         def enum_cb(hwnd: int, _lparam: int) -> bool:
             cls_buf = ctypes.create_unicode_buffer(128)
-            user32.GetClassNameW(hwnd, cls_buf, 128)
+            get_class_name(hwnd, cls_buf, 128)
             cname = cls_buf.value
             if cname not in ("EVA_Window_Dblclk", "EVA_Window"):
                 return True
             rc = wintypes.RECT()
-            if not user32.GetWindowRect(hwnd, ctypes.byref(rc)):
+            if not get_window_rect(hwnd, ctypes.byref(rc)):
                 return True
             w = rc.right - rc.left
             h = rc.bottom - rc.top
@@ -345,21 +420,24 @@ class WindowsNotificationWatcher:
                 return True
 
             title_buf = ctypes.create_unicode_buffer(128)
-            user32.GetWindowTextW(hwnd, title_buf, 128)
+            get_window_text(hwnd, title_buf, 128)
             title = title_buf.value
-            ex_style = user32.GetWindowLongW(hwnd, -20) & 0xFFFFFFFF
+            ex_style = int(get_ex_style(hwnd, -20)) & 0xFFFFFFFF
 
             if title == "카카오톡" or (ex_style & 0x00040000) != 0:
                 main_rects.append((rc.left, rc.top, rc.right, rc.bottom))
                 return True
 
-            is_vis = bool(user32.IsWindowVisible(hwnd))
+            is_vis = bool(is_window_visible(hwnd))
             is_topmost = (ex_style & 0x00000008) != 0
             if is_vis and is_topmost and (180 <= w <= 460) and (55 <= h <= 220):
-                candidates.append((int(hwnd), rc.left, rc.top, rc.right, rc.bottom))
+                candidates.append((int(hwnd) & 0xFFFFFFFFFFFFFFFF, rc.left, rc.top, rc.right, rc.bottom))
             return True
 
-        user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
+        enum_windows = user32.EnumWindows
+        enum_windows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
+        enum_windows.restype = wintypes.BOOL
+        enum_windows(WNDENUMPROC(enum_cb), 0)
 
         active_hwnds: set[int] = set()
         for hwnd, l, t, r, b in candidates:

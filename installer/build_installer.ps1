@@ -1,6 +1,11 @@
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $PyInstaller = Join-Path $Root ".venv\Scripts\pyinstaller.exe"
+if (-not (Test-Path $PyInstaller)) {
+    $Cmd = Get-Command pyinstaller -ErrorAction SilentlyContinue
+    if ($Cmd) { $PyInstaller = $Cmd.Source }
+    else { throw "PyInstaller not found. Run: pip install -r requirements.txt" }
+}
 
 Write-Host "[1/2] Building PyInstaller bundle..."
 & $PyInstaller --noconfirm --clean (Join-Path $PSScriptRoot "antigravity_chan.spec") --distpath (Join-Path $Root "dist") --workpath (Join-Path $Root "build")

@@ -163,7 +163,8 @@
   #char-slot.full-body #mmd-canvas,
   #char-slot.full-body #live2d-canvas,
   #char-slot.full-body #pixel-canvas,
-  #char-slot.full-body #sd-canvas {
+  #char-slot.full-body #sd-canvas,
+  #char-slot.full-body #sprite2d-canvas {
     width: 360px;
     height: 540px;
   }
@@ -221,12 +222,12 @@
   #char-slot.orient-left   { transform: rotate(90deg); }
   #char-slot.orient-right  { transform: rotate(-90deg); }
   #char-slot.orient-top    { transform: rotate(180deg); }
-  /* Full-body rigs rotate cleanly INSIDE PixiJS WebGL — zero CSS box clipping! */
-  #char-slot.full-body.orient-left,
-  #char-slot.full-body.orient-right,
-  #char-slot.full-body.orient-top { transform: rotate(0deg); }
+  /* Only SD full-body rigs rotate cleanly INSIDE PixiJS WebGL — zero CSS box clipping! */
+  #mascot-bundle[data-kind="sd"] #char-slot.full-body.orient-left,
+  #mascot-bundle[data-kind="sd"] #char-slot.full-body.orient-right,
+  #mascot-bundle[data-kind="sd"] #char-slot.full-body.orient-top { transform: rotate(0deg); }
 
-  #vrm-canvas, #toon3d-canvas, #mmd-canvas, #live2d-canvas, #sd-canvas {
+  #vrm-canvas, #toon3d-canvas, #mmd-canvas, #live2d-canvas, #sd-canvas, #sprite2d-canvas {
     position: absolute;
     left: 0;
     bottom: 0;
@@ -444,9 +445,323 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    z-index: 3;
   }
-  #bubble:hover #btn-close { opacity: 0.9; }
+  #bubble:hover #btn-close,
+  #bubble:focus-within #btn-close,
+  #bubble.has-question #btn-close { opacity: 0.92; }
   #btn-close:hover { transform: scale(1.12); background: #f1f5f9; }
+
+  /* =========================================================
+     INTERACTIVE AGENT QUESTION / PERMISSION PANEL
+     ========================================================= */
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  #bubble {
+    --q-accent: #0284c7;
+    --q-accent-soft: #e0f2fe;
+    --q-accent-text: #0369a1;
+  }
+  #bubble[data-persona="codex"]  { --q-accent: #059669; --q-accent-soft: #d1fae5; --q-accent-text: #047857; }
+  #bubble[data-persona="claude"] { --q-accent: #ea580c; --q-accent-soft: #ffedd5; --q-accent-text: #c2410c; }
+  #bubble[data-persona="hisui"]  { --q-accent: #0d9488; --q-accent-soft: #ccfbf1; --q-accent-text: #0f766e; }
+  #bubble[data-persona="fubuki"] { --q-accent: #0284c7; --q-accent-soft: #e0f2fe; --q-accent-text: #0369a1; }
+
+  #bubble.has-question {
+    width: 268px;
+    max-width: 268px;
+    padding: 11px 13px;
+    cursor: default;
+    z-index: 30;
+  }
+  #mascot-bundle.bubble-left #bubble.has-question {
+    margin-right: -42px;
+    margin-bottom: 24px;
+  }
+  #mascot-bundle.bubble-right #bubble.has-question {
+    margin-left: -42px;
+    margin-bottom: 24px;
+  }
+  #mascot-bundle.bubble-left[data-peek="eye"] #bubble.has-question {
+    margin-right: -68px;
+    margin-bottom: 24px;
+  }
+  #mascot-bundle.bubble-right[data-peek="eye"] #bubble.has-question {
+    margin-left: -68px;
+    margin-bottom: 24px;
+  }
+  #mascot-bundle.bubble-left[data-peek="bust"] #bubble.has-question {
+    margin-right: -42px;
+    margin-bottom: 24px;
+  }
+  #mascot-bundle.bubble-right[data-peek="bust"] #bubble.has-question {
+    margin-left: -42px;
+    margin-bottom: 24px;
+  }
+  #mascot-bundle.bubble-left[data-peek="side"] #bubble.has-question {
+    margin-right: -190px;
+    margin-bottom: 0;
+    margin-top: 0;
+  }
+  #mascot-bundle.bubble-right[data-peek="side"] #bubble.has-question {
+    margin-left: -190px;
+    margin-bottom: 0;
+    margin-top: 0;
+  }
+  #mascot-bundle.bubble-left[data-peek="top"] #bubble.has-question {
+    margin-right: -68px;
+    margin-bottom: 0;
+    margin-top: 22px;
+  }
+  #mascot-bundle.bubble-right[data-peek="top"] #bubble.has-question {
+    margin-left: -68px;
+    margin-bottom: 0;
+    margin-top: 22px;
+  }
+  #mascot-bundle.bubble-left.full-body[data-peek="full"] #bubble.has-question {
+    margin-right: -54px;
+    margin-bottom: 196px;
+  }
+  #mascot-bundle.bubble-right.full-body[data-peek="full"] #bubble.has-question {
+    margin-left: -54px;
+    margin-bottom: 196px;
+  }
+  #stage.anchor-top #bubble.has-question {
+    margin-bottom: 0;
+    margin-top: 22px;
+  }
+  #stage.anchor-left #bubble.has-question,
+  #stage.anchor-right #bubble.has-question,
+  #stage.anchor-left #mascot-bundle.full-body #bubble.has-question,
+  #stage.anchor-right #mascot-bundle.full-body #bubble.has-question {
+    margin-bottom: 0;
+    margin-top: 0;
+  }
+
+  #bubble.has-question #summary-text {
+    cursor: grab;
+    font-size: 12.5px;
+    line-height: 1.42;
+    max-height: 76px;
+    overflow-y: auto;
+  }
+  #bubble.has-question #summary-text:active { cursor: grabbing; }
+
+  #question-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 800;
+    color: var(--q-accent-text);
+    background: var(--q-accent-soft);
+    padding: 2px 7px;
+    border-radius: 999px;
+    margin-bottom: 6px;
+    cursor: grab;
+    max-width: calc(100% - 14px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #question-badge[hidden],
+  #question-panel[hidden],
+  #question-multi-submit[hidden],
+  #question-form[hidden] {
+    display: none !important;
+  }
+  #bubble.theme-pixel #question-badge {
+    border-radius: 0;
+    border: 1.5px solid #161a36;
+  }
+
+  #question-panel {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    cursor: default;
+  }
+
+  #question-options {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    max-height: 132px;
+    overflow-y: auto;
+    padding: 1px;
+  }
+  #question-options.row-actions {
+    flex-direction: row;
+    gap: 6px;
+  }
+
+  .q-opt-btn {
+    width: 100%;
+    text-align: left;
+    padding: 6px 9px;
+    border-radius: 10px;
+    border: 1.5px solid #cbd5e1;
+    background: #f8fafc;
+    color: #0f172a;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.3;
+    cursor: pointer;
+    transition: background-color 140ms ease-out, border-color 140ms ease-out, box-shadow 140ms ease-out, scale 120ms ease-out;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+  .q-opt-btn:hover {
+    background: var(--q-accent-soft);
+    border-color: var(--q-accent);
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+  }
+  .q-opt-btn:active { scale: 0.98; }
+  .q-opt-btn:focus-visible,
+  #question-multi-submit:focus-visible,
+  #question-send:focus-visible,
+  #question-skip:focus-visible,
+  #question-input:focus-visible,
+  #btn-close:focus-visible {
+    outline: 2px solid var(--q-accent);
+    outline-offset: 2px;
+  }
+  .q-opt-btn[aria-pressed="true"] {
+    background: var(--q-accent-soft);
+    border-color: var(--q-accent);
+    color: var(--q-accent-text);
+  }
+  .q-opt-desc {
+    display: block;
+    font-size: 10.5px;
+    font-weight: 500;
+    color: #475569;
+    margin-top: 2px;
+  }
+  .q-opt-btn.q-approve {
+    flex: 1;
+    text-align: center;
+    background: var(--q-accent);
+    border-color: var(--q-accent);
+    color: #ffffff;
+  }
+  .q-opt-btn.q-approve:hover {
+    filter: brightness(0.92);
+    background: var(--q-accent);
+    color: #ffffff;
+  }
+  .q-opt-btn.q-deny {
+    flex: 1;
+    text-align: center;
+    background: #fff1f2;
+    border-color: #fda4af;
+    color: #be123c;
+  }
+  .q-opt-btn.q-deny:hover {
+    background: #ffe4e6;
+    border-color: #fb7185;
+  }
+
+  #question-multi-submit {
+    padding: 6px 10px;
+    border-radius: 9px;
+    border: none;
+    background: var(--q-accent);
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: box-shadow 140ms ease-out, scale 120ms ease-out;
+  }
+  #question-multi-submit:hover { box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16); }
+  #question-multi-submit:active { scale: 0.98; }
+  #question-multi-submit:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  #question-form {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+  }
+  #question-input {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 8px;
+    border-radius: 8px;
+    border: 1.5px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    font-family: inherit;
+    font-size: 12px;
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
+  }
+  #question-input:hover { border-color: #94a3b8; }
+  #question-input:focus { border-color: var(--q-accent); }
+
+  #question-send {
+    flex-shrink: 0;
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: none;
+    background: var(--q-accent);
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: box-shadow 140ms ease-out, scale 120ms ease-out;
+  }
+  #question-send:hover { box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18); }
+  #question-send:active { scale: 0.97; }
+
+  #question-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 10.5px;
+    color: #64748b;
+  }
+  #question-step {
+    font-weight: 700;
+  }
+  #question-skip {
+    border: none;
+    background: transparent;
+    color: #64748b;
+    font-family: inherit;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 4px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: color 140ms ease-out, background-color 140ms ease-out;
+  }
+  #question-skip:hover { color: #0f172a; background: #f1f5f9; }
+
+  #bubble.theme-pixel .q-opt-btn,
+  #bubble.theme-pixel #question-input,
+  #bubble.theme-pixel #question-send,
+  #bubble.theme-pixel #question-multi-submit {
+    border-radius: 0;
+  }
+  #bubble.theme-pixel .q-opt-btn {
+    border: 2px solid #161a36;
+  }
 </style>
 </head>
 <body>
@@ -459,12 +774,27 @@
       <canvas id="live2d-canvas" width="360" height="360"></canvas>
       <canvas id="pixel-canvas" width="90" height="90"></canvas>
       <canvas id="sd-canvas" width="360" height="360"></canvas>
+      <canvas id="sprite2d-canvas" width="360" height="360"></canvas>
       <div id="pet-fx"></div>
     </div>
 
     <div id="bubble" class="theme-anime">
       <button id="btn-close" title="닫기">×</button>
+      <div id="question-badge" hidden></div>
       <div id="summary-text"></div>
+      <div id="question-panel" hidden>
+        <div id="question-options" role="group" aria-label="선택지"></div>
+        <button id="question-multi-submit" type="button" hidden>선택 완료</button>
+        <form id="question-form" autocomplete="off">
+          <label for="question-input" class="sr-only">답변 입력</label>
+          <input id="question-input" type="text" placeholder="직접 입력…" />
+          <button id="question-send" type="submit">전송</button>
+        </form>
+        <div id="question-footer">
+          <span id="question-step"></span>
+          <button id="question-skip" type="button">창에서 입력 ↗</button>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -476,6 +806,96 @@ import { MMD3DController } from "/mmd3d.js";
 import { Live2DController } from "/live2d_ctrl.js";
 import { PixelDeformeController } from "/pixel_rig.js";
 import { SDChibiController } from "/sd_rig.js";
+import { charToViseme, OneEuroFilter, DualConditionBlinkGate, VoiceNoiseGate, VISEME_SHAPES } from "/facial_filter.js";
+window.__FACIAL_FILTERS__ = { charToViseme, OneEuroFilter, DualConditionBlinkGate, VoiceNoiseGate, VISEME_SHAPES };
+
+class Simple2DController {
+  constructor() {
+    this.canvas = null;
+    this.ctx = null;
+    this.cache = new Map();
+    this.img = null;
+    this.active = false;
+    this.rafId = null;
+    this.lastTs = 0;
+    this.totalTime = 0;
+    this.talking = false;
+    this.ptrX = 0;
+    this.ptrY = 0;
+    this.petLevel = 0;
+    this.petDir = 0;
+    this.poseIdx = 0;
+  }
+  attach(canvasEl) {
+    this.canvas = canvasEl;
+    this.ctx = canvasEl.getContext("2d", { alpha: true });
+  }
+  async _loadImg(url) {
+    if (this.cache.has(url)) return this.cache.get(url);
+    const im = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error(`Failed loading 2D sprite ${url}`));
+      el.src = url;
+    });
+    this.cache.set(url, im);
+    return im;
+  }
+  async preload(modelSpec) {
+    const urls = Object.values(modelSpec?.sprites || {}).filter(Boolean);
+    await Promise.all(urls.map((u) => this._loadImg(u).catch(() => null)));
+  }
+  async loadAndPlay(modelSpec, mood) {
+    const sprites = modelSpec?.sprites || {};
+    const url = sprites[mood] || sprites.happy || Object.values(sprites)[0];
+    if (!url) throw new Error("2D model has no sprites");
+    this.img = await this._loadImg(url);
+    this.active = true;
+    this.lastTs = performance.now();
+    this._render();
+    if (this.rafId === null) {
+      const tick = (now) => {
+        this.rafId = requestAnimationFrame(tick);
+        if (!this.active) return;
+        const elapsed = now - this.lastTs;
+        if (elapsed < 7.9) return;
+        const dt = Math.min(elapsed / 1000, 0.05);
+        this.lastTs = now;
+        this.totalTime += dt;
+        this._render();
+      };
+      this.rafId = requestAnimationFrame(tick);
+    }
+  }
+  setTalking(v) { this.talking = Boolean(v); }
+  setPointer(nx, ny) { this.ptrX = clampVal(nx || 0, -1.5, 1.5); this.ptrY = clampVal(ny || 0, -1.5, 1.5); }
+  setPetting(level, dir = 0) { this.petLevel = clampVal(level || 0, 0, 1); this.petDir = clampVal(dir || 0, -1, 1); }
+  cyclePose() { this.poseIdx = (this.poseIdx + 1) % 3; return "bounce"; }
+  stop() {
+    this.active = false;
+    this.talking = false;
+    if (this.rafId !== null) { cancelAnimationFrame(this.rafId); this.rafId = null; }
+  }
+  _render() {
+    if (!this.ctx || !this.img) return;
+    const W = 360, H = 360;
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, W, H);
+    const iw = this.img.naturalWidth || W;
+    const ih = this.img.naturalHeight || H;
+    const sc = Math.min((W - 20) / iw, (H - 16) / ih);
+    const dw = iw * sc;
+    const dh = ih * sc;
+    const t = this.totalTime;
+    const bob = (this.talking ? -Math.abs(Math.sin(t * 14)) * 5 : Math.sin(t * 2.5) * 2.5) - this.petLevel * 4;
+    const tilt = this.ptrX * 0.04 + this.petDir * this.petLevel * 0.08 + (this.poseIdx === 1 ? Math.sin(t * 5) * 0.05 : 0);
+    ctx.save();
+    ctx.translate(W / 2 + this.ptrX * 6, H + bob);
+    ctx.rotate(tilt);
+    ctx.drawImage(this.img, -dw / 2, -dh, dw, dh);
+    ctx.restore();
+  }
+}
 
 const stage = document.getElementById("stage");
 const bundle = document.getElementById("mascot-bundle");
@@ -483,12 +903,22 @@ const charSlot = document.getElementById("char-slot");
 const petFx = document.getElementById("pet-fx");
 const bubble = document.getElementById("bubble");
 const summaryText = document.getElementById("summary-text");
+const questionBadge = document.getElementById("question-badge");
+const questionPanel = document.getElementById("question-panel");
+const questionOptions = document.getElementById("question-options");
+const questionMultiSubmit = document.getElementById("question-multi-submit");
+const questionForm = document.getElementById("question-form");
+const questionInput = document.getElementById("question-input");
+const questionSend = document.getElementById("question-send");
+const questionStep = document.getElementById("question-step");
+const questionSkip = document.getElementById("question-skip");
 const vrmCanvas = document.getElementById("vrm-canvas");
 const toon3dCanvas = document.getElementById("toon3d-canvas");
 const mmdCanvas = document.getElementById("mmd-canvas");
 const live2dCanvas = document.getElementById("live2d-canvas");
 const pixelCanvas = document.getElementById("pixel-canvas");
 const sdCanvas = document.getElementById("sd-canvas");
+const sprite2dCanvas = document.getElementById("sprite2d-canvas");
 
 const vrmCtrl = new VRM3DController();
 const toon3dCtrl = new Toon3DController();
@@ -496,23 +926,53 @@ const mmdCtrl = new MMD3DController();
 const live2dCtrl = new Live2DController();
 const pixelCtrl = new PixelDeformeController();
 const sdCtrl = new SDChibiController();
+const sprite2dCtrl = new Simple2DController();
 vrmCtrl.attach(vrmCanvas);
 toon3dCtrl.attach(toon3dCanvas);
 mmdCtrl.attach(mmdCanvas);
 live2dCtrl.attach(live2dCanvas);
 pixelCtrl.attach(pixelCanvas);
 sdCtrl.attach(sdCanvas);
+sprite2dCtrl.attach(sprite2dCanvas);
 
 let currentPayload = null;
 let currentAnchor = "bottom";
 let isHovering = false;
 let isExiting = false;
 let dismissTimer = null;
+let dismissDeadline = 0;
+let dismissDeferredByHover = false;
+let exitTimer = null;
+let typeStartTimer = null;
+let talkStopTimer = null;
 let typingTimer = null;
 let hitmapTimer = null;
 let preloadPaused = false;
 let preloadRunning = false;
 const preloadedIds = new Set();
+
+let activeQuestion = null;
+let questionStepIdx = 0;
+let questionAnswers = {};
+let questionSelected = new Set();
+let questionSubmitted = false;
+let lastCompositionEndAt = null;
+let questionInputFocused = false;
+
+function hasPendingQuestion() {
+  return Boolean(activeQuestion && !questionSubmitted);
+}
+
+function sendInputFocus(focused) {
+  const next = Boolean(focused);
+  if (questionInputFocused === next) return;
+  questionInputFocused = next;
+  fetch("/api/focus_input", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ focused: next }),
+  }).catch(() => {});
+}
 
 const HIT_GRID = 32;
 const hitCanvas = document.createElement("canvas");
@@ -523,8 +983,9 @@ const hitCtx = hitCanvas.getContext("2d", { willReadFrequently: true });
 function activeCanvasEl() {
   const k = currentPayload?.model?.kind;
   if (k === "live2d") return live2dCanvas;
-  if (k === "toon3d") return toon3dCanvas;
+  if (k === "toon3d" || k === "3d") return toon3dCanvas;
   if (k === "sd") return sdCanvas;
+  if (k === "2d") return sprite2dCanvas;
   if (k === "pixel") return pixelCanvas;
   if (k === "mmd") return mmdCanvas;
   if (k === "vrm") return vrmCanvas;
@@ -536,6 +997,13 @@ function reportHitmap(includeBubble = true) {
   const c = activeCanvasEl();
   const cr = charSlot.getBoundingClientRect();
   const br = bubble.getBoundingClientRect();
+  const noDragRects = [];
+  if (includeBubble && !questionPanel.hidden) {
+    const qr = questionPanel.getBoundingClientRect();
+    if (qr.width > 0 && qr.height > 0) {
+      noDragRects.push([Math.round(qr.left), Math.round(qr.top), Math.round(qr.width), Math.round(qr.height)]);
+    }
+  }
   const raw = new Uint8Array(HIT_GRID * HIT_GRID);
 
   if (c && c.style.display !== "none" && c.width > 0 && c.height > 0) {
@@ -543,10 +1011,12 @@ function reportHitmap(includeBubble = true) {
       hitCtx.clearRect(0, 0, HIT_GRID, HIT_GRID);
       hitCtx.save();
       hitCtx.translate(HIT_GRID / 2, HIT_GRID / 2);
-      const isFullAnchor = currentPayload?.framing_mode === "full";
-      if (currentAnchor === "left" && !isFullAnchor) hitCtx.rotate(Math.PI / 2);
-      else if (currentAnchor === "right" && !isFullAnchor) hitCtx.rotate(-Math.PI / 2);
-      else if (currentAnchor === "top") hitCtx.rotate(Math.PI);
+      const internalRot = (currentPayload?.framing_mode === "full" && currentPayload?.model?.kind === "sd");
+      if (!internalRot) {
+        if (currentAnchor === "left") hitCtx.rotate(Math.PI / 2);
+        else if (currentAnchor === "right") hitCtx.rotate(-Math.PI / 2);
+        else if (currentAnchor === "top") hitCtx.rotate(Math.PI);
+      }
       hitCtx.drawImage(c, -HIT_GRID / 2, -HIT_GRID / 2, HIT_GRID, HIT_GRID);
       hitCtx.restore();
       const px = hitCtx.getImageData(0, 0, HIT_GRID, HIT_GRID).data;
@@ -578,6 +1048,7 @@ function reportHitmap(includeBubble = true) {
   const payload = {
     bubble: includeBubble && br.width > 0 ? [Math.round(br.left), Math.round(br.top), Math.round(br.width), Math.round(br.height)] : null,
     char_box: cr.width > 0 ? [Math.round(cr.left), Math.round(cr.top), Math.round(cr.width), Math.round(cr.height)] : null,
+    no_drag_rects: noDragRects,
     grid_size: HIT_GRID,
     grid: gridStr,
   };
@@ -588,18 +1059,22 @@ function reportHitmap(includeBubble = true) {
   }).catch(() => {});
 }
 
-let hoverExtended = false;
 bubble.addEventListener("mouseenter", () => {
   isHovering = true;
-  if (!hoverExtended && !isExiting && currentPayload && (currentPayload.duration_ms ?? 10000) > 0) {
-    hoverExtended = true;
-    scheduleDismiss(15000);
+  if (hasPendingQuestion()) return;
+  if (!isExiting && currentPayload && (currentPayload.duration_ms ?? 10000) > 0) {
+    if (dismissTimer) { clearTimeout(dismissTimer); dismissTimer = null; }
+    dismissDeferredByHover = true;
   }
 });
 bubble.addEventListener("mouseleave", () => {
   isHovering = false;
+  if (hasPendingQuestion()) return;
   if (!isExiting && currentPayload && (currentPayload.duration_ms ?? 10000) > 0) {
-    scheduleDismiss(4500);
+    const remaining = dismissDeadline > 0 ? (dismissDeadline - performance.now()) : 4500;
+    const waitMs = Math.max(4500, remaining);
+    dismissDeferredByHover = false;
+    scheduleDismiss(waitMs);
   }
 });
 
@@ -610,14 +1085,26 @@ function setTalkingAll(v) {
   live2dCtrl.setTalking(v);
   pixelCtrl.setTalking(v);
   sdCtrl.setTalking(v);
+  sprite2dCtrl.setTalking(v);
+  if (!v) setVisemeAll(VISEME_SHAPES.sil);
+}
+
+function setVisemeAll(vShape) {
+  const vs = vShape || VISEME_SHAPES.sil;
+  if (typeof vrmCtrl.setViseme === "function") vrmCtrl.setViseme(vs.viseme, vs.open, vs.width);
+  if (typeof toon3dCtrl.setViseme === "function") toon3dCtrl.setViseme(vs.viseme, vs.open, vs.width);
+  if (typeof live2dCtrl.setViseme === "function") live2dCtrl.setViseme(vs.viseme, vs.open, vs.form);
+  if (typeof sdCtrl.setViseme === "function") sdCtrl.setViseme(vs.viseme, vs.open, vs.width);
 }
 
 function setPettingAll(level, dir) {
+  vrmCtrl.setPetting(level, dir);
   toon3dCtrl.setPetting(level, dir);
   mmdCtrl.setPetting(level, dir);
   live2dCtrl.setPetting(level, dir);
   pixelCtrl.setPetting(level, dir);
   sdCtrl.setPetting(level, dir);
+  sprite2dCtrl.setPetting(level, dir);
 }
 
 function setPointerAll(nx, ny) {
@@ -627,6 +1114,7 @@ function setPointerAll(nx, ny) {
   live2dCtrl.setPointer(nx, ny);
   pixelCtrl.setPointer(nx, ny);
   sdCtrl.setPointer(nx, ny);
+  sprite2dCtrl.setPointer(nx, ny);
 }
 
 let petEnergy = 0;
@@ -635,6 +1123,7 @@ let petDir = 0;
 let petVelTarget = 0;
 let petHoldUntil = 0;
 let lastPetX = null;
+let lastPetY = null;
 let lastPetHeartTs = 0;
 let petHeartbeatTs = 0;
 let lastPetStepTs = performance.now();
@@ -676,9 +1165,10 @@ function handlePointerAtClient(lx, ly, trackEnabled, patEnabled) {
   const dy = ly - (r.top + r.height / 2);
   let rx = dx, ry = dy;
   const isFull = currentPayload.framing_mode === "full";
+  const internalRot = (isFull && currentPayload.model?.kind === "sd");
   if (currentAnchor === "top") { rx = -dx; ry = -dy; }
-  else if (currentAnchor === "left" && !isFull) { rx = dy; ry = -dx; }
-  else if (currentAnchor === "right" && !isFull) { rx = -dy; ry = dx; }
+  else if (currentAnchor === "left") { rx = dy; ry = -dx; }
+  else if (currentAnchor === "right") { rx = -dy; ry = dx; }
 
   const nx = clampVal(rx / 180, -1.5, 1.5);
   const ny = clampVal((ry + (isFull ? 95 : 35)) / 180, -1.5, 1.5);
@@ -688,10 +1178,10 @@ function handlePointerAtClient(lx, ly, trackEnabled, patEnabled) {
   }
 
   if (patEnabled) {
-    const cx = rx + r.width / 2;
-    const cy = ry + r.height / 2;
-    const u = cx / r.width;
-    const v = cy / r.height;
+    const hx = (internalRot ? dx : rx) + r.width / 2;
+    const hy = (internalRot ? dy : ry) + r.height / 2;
+    const u = hx / r.width;
+    const v = hy / r.height;
     const peekTag = bundle.dataset.peek || (isFull ? "full" : "bust");
     let uMin = 0.16, uMax = 0.84, vMin = 0.02, vMax = isFull ? 0.34 : 0.46;
     if (isFull && peekTag === "eye") { vMin = 0.65; vMax = 0.99; }
@@ -700,17 +1190,18 @@ function handlePointerAtClient(lx, ly, trackEnabled, patEnabled) {
     else if (isFull && peekTag === "side") { uMin = 0.02; uMax = 0.98; vMin = 0.26; vMax = 0.74; }
     else if (!isFull && peekTag === "eye") { vMin = 0.42; vMax = 0.98; }
     if (u >= uMin && u <= uMax && v >= vMin && v <= vMax) {
-      if (lastPetX !== null) {
-        const ddx = cx - lastPetX;
-        const speed = Math.abs(ddx);
-        if (speed >= 1.5 && speed <= 95) {
+      if (lastPetX !== null && lastPetY !== null) {
+        const ddx = rx - lastPetX;
+        const ddy = ry - lastPetY;
+        const stepDist = Math.hypot(ddx, ddy);
+        if (stepDist >= 1.5 && stepDist <= 95) {
           const now = performance.now();
           petHoldUntil = now + 260;
-          petTarget = Math.min(1.0, Math.max(petTarget, 0.45) + Math.min(0.22, speed * 0.014));
+          petTarget = Math.min(1.0, Math.max(petTarget, 0.45) + Math.min(0.22, stepDist * 0.014));
           petVelTarget = clampVal(ddx * 0.038, -1, 1);
           if (petEnergy > 0.25 && now - lastPetHeartTs >= 320) {
             lastPetHeartTs = now;
-            spawnPetHeart(cx, Math.max(24, cy - 18));
+            spawnPetHeart(lx - r.left, Math.max(24, (ly - r.top) - 18));
           }
           if (now - petHeartbeatTs > 1500) {
             petHeartbeatTs = now;
@@ -718,9 +1209,11 @@ function handlePointerAtClient(lx, ly, trackEnabled, patEnabled) {
           }
         }
       }
-      lastPetX = cx;
+      lastPetX = rx;
+      lastPetY = ry;
     } else {
       lastPetX = null;
+      lastPetY = null;
     }
   }
 }
@@ -758,8 +1251,18 @@ function orientClassForAnchor(anchor) {
   return "orient-bottom";
 }
 
+function clearPendingTimers() {
+  if (dismissTimer) { clearTimeout(dismissTimer); dismissTimer = null; }
+  if (exitTimer) { clearTimeout(exitTimer); exitTimer = null; }
+  if (typeStartTimer) { clearTimeout(typeStartTimer); typeStartTimer = null; }
+  if (talkStopTimer) { clearTimeout(talkStopTimer); talkStopTimer = null; }
+  if (typingTimer) { clearInterval(typingTimer); typingTimer = null; }
+  if (hitmapTimer) { clearTimeout(hitmapTimer); hitmapTimer = null; }
+}
+
 function typeText(fullText) {
-  if (typingTimer) clearInterval(typingTimer);
+  if (typingTimer) { clearInterval(typingTimer); typingTimer = null; }
+  if (talkStopTimer) { clearTimeout(talkStopTimer); talkStopTimer = null; }
   summaryText.textContent = "";
   const text = (fullText || "완료됐어요! ✨").trim();
   const chars = Array.from(text);
@@ -768,18 +1271,29 @@ function typeText(fullText) {
   typingTimer = setInterval(() => {
     i = Math.min(chars.length, i + 1);
     summaryText.textContent = chars.slice(0, i).join("");
+    setVisemeAll(charToViseme(chars[i - 1]));
     if (i >= chars.length) {
       clearInterval(typingTimer);
       typingTimer = null;
-      setTimeout(() => setTalkingAll(false), 380);
+      talkStopTimer = setTimeout(() => { talkStopTimer = null; setTalkingAll(false); }, 380);
     }
   }, 28);
 }
 
 function scheduleDismiss(ms) {
-  if (dismissTimer) clearTimeout(dismissTimer);
-  if (!ms || ms <= 0) return;
+  if (dismissTimer) { clearTimeout(dismissTimer); dismissTimer = null; }
+  if (!ms || ms <= 0) {
+    dismissDeadline = 0;
+    dismissDeferredByHover = false;
+    return;
+  }
+  dismissDeadline = performance.now() + ms;
   dismissTimer = setTimeout(() => {
+    dismissTimer = null;
+    if (isHovering) {
+      dismissDeferredByHover = true;
+      return;
+    }
     triggerExit();
   }, ms);
 }
@@ -805,8 +1319,10 @@ async function preloadAllModels() {
         if (m.kind === "live2d") {
           await live2dCtrl.preload(m);
         }
-        else if (m.kind === "toon3d") await toon3dCtrl.preload(m);
+        else if (m.kind === "toon3d" || m.kind === "3d") await toon3dCtrl.preload(m);
         else if (m.kind === "sd") await sdCtrl.preload(m);
+        else if (m.kind === "2d") await sprite2dCtrl.preload(m);
+        else if (m.kind === "vrm") await vrmCtrl.preload(m);
         else if (m.kind === "pixel") await pixelCtrl.preload(m);
         else if (m.kind === "mmd") await mmdCtrl.preload(m);
         preloadedIds.add(m.id);
@@ -827,11 +1343,281 @@ async function preloadAllModels() {
   }
 }
 
+function hideQuestionUI() {
+  sendInputFocus(false);
+  bubble.classList.remove("has-question");
+  questionBadge.hidden = true;
+  questionBadge.textContent = "";
+  questionPanel.hidden = true;
+  questionOptions.innerHTML = "";
+  questionOptions.className = "";
+  questionMultiSubmit.hidden = true;
+  questionInput.value = "";
+  questionStep.textContent = "";
+}
+
+function submitQuestionResponse(action, extra = {}) {
+  if (!activeQuestion || questionSubmitted) return;
+  questionSubmitted = true;
+  const spec = activeQuestion;
+  const qid = spec.question_id;
+  const answers = extra.answers || { ...questionAnswers };
+  const selected = Array.isArray(extra.selected) ? extra.selected : Array.from(questionSelected);
+  const text = typeof extra.text === "string" ? extra.text.trim() : "";
+
+  sendInputFocus(false);
+  fetch("/api/question/answer", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      question_id: qid,
+      action,
+      answers,
+      selected,
+      text,
+    }),
+  }).catch(() => {});
+
+  activeQuestion = null;
+  hideQuestionUI();
+
+  if (action === "skip") {
+    triggerExit();
+    return;
+  }
+
+  const firstVal = Object.values(answers)[0] || text || selected.join(", ") || (action === "approve" ? spec.approve_label : spec.deny_label);
+  let msg = "답변 전달했어요! ✨";
+  if (spec.is_demo) msg = `테스트 답변 완료: ${firstVal} ✨`;
+  else if (!spec.blocking) msg = `답변을 복사했어요! (Ctrl+V) ✨`;
+  else if (action === "deny") msg = "거부 의사를 전달했어요! ✨";
+  else if (action === "approve") msg = "승인을 전달했어요! ✨";
+
+  if (typingTimer) { clearInterval(typingTimer); typingTimer = null; }
+  if (talkStopTimer) { clearTimeout(talkStopTimer); talkStopTimer = null; }
+  summaryText.textContent = msg;
+  setTalkingAll(true);
+  talkStopTimer = setTimeout(() => { talkStopTimer = null; setTalkingAll(false); }, 650);
+  refreshSlotRect();
+  reportHitmap(true);
+  scheduleDismiss(1700);
+}
+
+function advanceOrSubmitStep(value) {
+  if (!activeQuestion || questionSubmitted) return;
+  const qs = activeQuestion.questions || [];
+  const cur = qs[questionStepIdx];
+  if (cur && cur.question) {
+    questionAnswers[cur.question] = value;
+  }
+  const selList = Array.from(questionSelected);
+  if (questionStepIdx + 1 < qs.length) {
+    questionStepIdx += 1;
+    questionSelected.clear();
+    questionInput.value = "";
+    renderQuestionStep();
+    refreshSlotRect();
+    reportHitmap(true);
+    return;
+  }
+  submitQuestionResponse("answer", {
+    answers: { ...questionAnswers },
+    selected: selList.length ? selList : (value ? [value] : []),
+    text: value,
+  });
+}
+
+function renderQuestionStep() {
+  if (!activeQuestion) return;
+  const spec = activeQuestion;
+  const qs = spec.questions || [];
+  const step = qs[questionStepIdx] || { question: "", options: [], multi_select: false, allow_text: true, placeholder: "직접 입력…" };
+
+  bubble.classList.add("has-question");
+  questionBadge.textContent = spec.badge || `질문 · ${spec.agent || "AI"}`;
+  questionBadge.hidden = false;
+  questionPanel.hidden = false;
+
+  if (qs.length > 1 || step.header) {
+    const promptTxt = step.question || currentPayload?.summary || "답변을 선택해주세요.";
+    summaryText.textContent = promptTxt;
+  }
+
+  questionOptions.innerHTML = "";
+  questionOptions.className = "";
+  questionMultiSubmit.hidden = true;
+  questionSelected.clear();
+
+  const kind = spec.kind || "choice";
+  if (kind === "permission" || kind === "plan") {
+    questionOptions.className = "row-actions";
+    const btnOk = document.createElement("button");
+    btnOk.type = "button";
+    btnOk.className = "q-opt-btn q-approve";
+    btnOk.textContent = spec.approve_label || "허용";
+    btnOk.addEventListener("click", (e) => {
+      e.stopPropagation();
+      submitQuestionResponse("approve", { text: questionInput.value.trim() });
+    });
+
+    const btnNo = document.createElement("button");
+    btnNo.type = "button";
+    btnNo.className = "q-opt-btn q-deny";
+    btnNo.textContent = spec.deny_label || "거부";
+    btnNo.addEventListener("click", (e) => {
+      e.stopPropagation();
+      submitQuestionResponse("deny", { text: questionInput.value.trim() });
+    });
+
+    questionOptions.appendChild(btnOk);
+    questionOptions.appendChild(btnNo);
+    questionForm.hidden = false;
+    questionInput.placeholder = kind === "plan" ? "수정 요청 사유 (선택)…" : "거부 사유 (선택)…";
+  } else {
+    const opts = Array.isArray(step.options) ? step.options : [];
+    const isMulti = Boolean(step.multi_select);
+    for (const opt of opts) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "q-opt-btn";
+      btn.dataset.label = opt.label;
+      if (isMulti) {
+        btn.setAttribute("aria-pressed", "false");
+        btn.textContent = `☐ ${opt.label}`;
+      } else {
+        btn.textContent = opt.label;
+      }
+      if (opt.description) {
+        const desc = document.createElement("span");
+        desc.className = "q-opt-desc";
+        desc.textContent = opt.description;
+        btn.appendChild(desc);
+      }
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (isMulti) {
+          const lbl = opt.label;
+          if (questionSelected.has(lbl)) {
+            questionSelected.delete(lbl);
+            btn.setAttribute("aria-pressed", "false");
+            btn.childNodes[0].textContent = `☐ ${lbl}`;
+          } else {
+            questionSelected.add(lbl);
+            btn.setAttribute("aria-pressed", "true");
+            btn.childNodes[0].textContent = `☑ ${lbl}`;
+          }
+          questionMultiSubmit.disabled = questionSelected.size === 0;
+          questionMultiSubmit.textContent = questionSelected.size > 0
+            ? `선택 완료 (${questionSelected.size})`
+            : "선택 완료";
+        } else {
+          questionSelected.clear();
+          questionSelected.add(opt.label);
+          advanceOrSubmitStep(opt.label);
+        }
+      });
+      questionOptions.appendChild(btn);
+    }
+
+    if (isMulti && opts.length > 0) {
+      questionMultiSubmit.hidden = false;
+      questionMultiSubmit.disabled = true;
+      questionMultiSubmit.textContent = "선택 완료";
+    }
+    questionForm.hidden = (step.allow_text === false);
+    questionInput.placeholder = step.placeholder || "직접 입력…";
+  }
+
+  questionStep.textContent = qs.length > 1 ? `${questionStepIdx + 1} / ${qs.length}` : "";
+  questionSkip.textContent = spec.skip_label || (spec.blocking ? "창에서 입력 ↗" : "닫기");
+}
+
+window.dismissExpiredQuestion = function() {
+  if (!activeQuestion) return;
+  activeQuestion = null;
+  questionSubmitted = true;
+  hideQuestionUI();
+  summaryText.textContent = "시간이 지나 기본 창에서 계속해요.";
+  refreshSlotRect();
+  reportHitmap(true);
+  scheduleDismiss(1100);
+};
+
+// Stop drag / click propagation from interactive question controls
+for (const evtName of ["mousedown", "pointerdown", "click"]) {
+  questionPanel.addEventListener(evtName, (e) => {
+    e.stopPropagation();
+  });
+}
+
+questionMultiSubmit.addEventListener("click", (e) => {
+  e.stopPropagation();
+  const labels = Array.from(questionSelected);
+  const custom = questionInput.value.trim();
+  if (custom) labels.push(custom);
+  if (!labels.length) return;
+  advanceOrSubmitStep(labels.join(", "));
+});
+
+questionSkip.addEventListener("click", (e) => {
+  e.stopPropagation();
+  submitQuestionResponse("skip");
+});
+
+questionInput.addEventListener("focus", () => sendInputFocus(true));
+questionInput.addEventListener("blur", () => sendInputFocus(false));
+
+questionInput.addEventListener("compositionend", (e) => {
+  lastCompositionEndAt = e.timeStamp;
+});
+
+questionInput.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    submitQuestionResponse("skip");
+    return;
+  }
+  if (e.key === "Enter") {
+    e.preventDefault();
+    if (e.isComposing || e.keyCode === 229) return;
+    if (lastCompositionEndAt !== null && Math.abs(e.timeStamp - lastCompositionEndAt) < 50) return;
+    questionForm.requestSubmit();
+  }
+});
+
+questionForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  if (!hasPendingQuestion()) return;
+  const txt = questionInput.value.trim();
+  const kind = activeQuestion.kind || "choice";
+  if (kind === "permission" || kind === "plan") {
+    if (!txt) return;
+    submitQuestionResponse("deny", { text: txt });
+    return;
+  }
+  const qs = activeQuestion.questions || [];
+  const cur = qs[questionStepIdx];
+  if (cur && cur.multi_select && questionSelected.size > 0) {
+    const labels = Array.from(questionSelected);
+    if (txt) labels.push(txt);
+    advanceOrSubmitStep(labels.join(", "));
+    return;
+  }
+  if (!txt) return;
+  advanceOrSubmitStep(txt);
+});
+
 function triggerExit() {
   if (isExiting) return;
   isExiting = true;
-  if (dismissTimer) clearTimeout(dismissTimer);
-  if (hitmapTimer) { clearTimeout(hitmapTimer); hitmapTimer = null; }
+  activeQuestion = null;
+  questionSubmitted = false;
+  hideQuestionUI();
+  clearPendingTimers();
+  dismissDeadline = 0;
+  dismissDeferredByHover = false;
   setTalkingAll(false);
   fetch("/api/hitmap", {
     method: "POST",
@@ -840,18 +1626,22 @@ function triggerExit() {
   }).catch(() => {});
   const fullCls = currentPayload?.framing_mode === "full" ? " full-body" : "";
   bundle.className = `${currentPayload?.bubble_side === "right" ? "bubble-right" : "bubble-left"}${fullCls} slide-out-${currentAnchor}`;
-  setTimeout(() => {
+  exitTimer = setTimeout(() => {
+    exitTimer = null;
+    if (!isExiting) return;
     vrmCtrl.stop();
     toon3dCtrl.stop();
     mmdCtrl.stop();
     live2dCtrl.stop();
     pixelCtrl.stop();
     sdCtrl.stop();
+    sprite2dCtrl.stop();
     petEnergy = 0;
     petTarget = 0;
     petDir = 0;
     petVelTarget = 0;
     lastPetX = null;
+    lastPetY = null;
     setPettingAll(0, 0);
     cachedSlotRect = null;
     preloadPaused = false;
@@ -863,10 +1653,18 @@ function triggerExit() {
 window.showMascot = async function(payload) {
   const t0 = performance.now();
   preloadPaused = true;
+  clearPendingTimers();
+  activeQuestion = null;
+  questionStepIdx = 0;
+  questionAnswers = {};
+  questionSelected.clear();
+  questionSubmitted = false;
+  hideQuestionUI();
   currentPayload = payload;
   isExiting = false;
-  hoverExtended = false;
-  if (hitmapTimer) { clearTimeout(hitmapTimer); hitmapTimer = null; }
+  isHovering = false;
+  dismissDeadline = 0;
+  dismissDeferredByHover = false;
   const model = payload.model;
   const mood = payload.mood || "happy";
   const motion = payload.motion || "taskbar_climb";
@@ -902,17 +1700,20 @@ window.showMascot = async function(payload) {
   live2dCanvas.style.display = "none";
   pixelCanvas.style.display = "none";
   sdCanvas.style.display = "none";
+  sprite2dCanvas.style.display = "none";
   vrmCtrl.stop();
   toon3dCtrl.stop();
   mmdCtrl.stop();
   live2dCtrl.stop();
   pixelCtrl.stop();
   sdCtrl.stop();
+  sprite2dCtrl.stop();
   petEnergy = 0;
   petTarget = 0;
   petDir = 0;
   petVelTarget = 0;
   lastPetX = null;
+  lastPetY = null;
   setPettingAll(0, 0);
   if (petFx) petFx.innerHTML = "";
 
@@ -926,10 +1727,13 @@ window.showMascot = async function(payload) {
       console.error("VRM load error:", err);
       vrmCanvas.style.display = "none";
     }
-  } else if (model.kind === "toon3d") {
+  } else if (model.kind === "toon3d" || model.kind === "3d") {
     toon3dCanvas.style.display = "block";
     try {
       await toon3dCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
+      if (payload.pose && typeof toon3dCtrl.setPose === "function") {
+        toon3dCtrl.setPose(payload.pose);
+      }
     } catch (err) {
       console.error("Toon3D load error:", err);
       toon3dCanvas.style.display = "none";
@@ -966,10 +1770,29 @@ window.showMascot = async function(payload) {
       console.error("SD rig error:", err);
       sdCanvas.style.display = "none";
     }
+  } else if (model.kind === "2d") {
+    sprite2dCanvas.style.display = "block";
+    try {
+      await sprite2dCtrl.loadAndPlay(model, mood);
+    } catch (err) {
+      console.error("2D sprite error:", err);
+      sprite2dCanvas.style.display = "none";
+    }
   }
 
   preloadedIds.add(model.id);
   window.__LAST_SHOW_MS__ = Math.round((performance.now() - t0) * 10) / 10;
+
+  const hasQuestion = Boolean(payload.question && typeof payload.question === "object");
+  if (hasQuestion) {
+    activeQuestion = payload.question;
+    questionStepIdx = 0;
+    questionAnswers = {};
+    questionSelected.clear();
+    questionSubmitted = false;
+    summaryText.textContent = text;
+    renderQuestionStep();
+  }
 
   // Double-rAF sync so WebGL frame 0 is committed BEFORE CSS slide-in begins!
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -984,12 +1807,18 @@ window.showMascot = async function(payload) {
 
   // Report character-only hitmap now, then full bubble+char hitmap once settled
   refreshSlotRect();
-  reportHitmap(false);
-  hitmapTimer = setTimeout(() => { refreshSlotRect(); reportHitmap(true); }, 420);
+  reportHitmap(hasQuestion);
+  hitmapTimer = setTimeout(() => { hitmapTimer = null; refreshSlotRect(); reportHitmap(true); }, 420);
 
-  // Type concise 1-sentence speech synced to lip-sync!
-  setTimeout(() => typeText(text), 220);
-  scheduleDismiss(payload.duration_ms ?? 11000);
+  if (hasQuestion) {
+    setTalkingAll(true);
+    talkStopTimer = setTimeout(() => { talkStopTimer = null; setTalkingAll(false); }, 900);
+    scheduleDismiss(0);
+  } else {
+    // Type concise 1-sentence speech synced to lip-sync!
+    typeStartTimer = setTimeout(() => { typeStartTimer = null; typeText(text); }, 220);
+    scheduleDismiss(payload.duration_ms ?? 11000);
+  }
 };
 
 // Click character -> cycle rigged motion/expression! (suppressed right after a drag!)
@@ -1002,14 +1831,34 @@ charSlot.addEventListener("click", () => {
   if (!currentPayload) return;
   const k = currentPayload.model.kind;
   if (k === "vrm") vrmCtrl.cyclePose();
-  else if (k === "toon3d") toon3dCtrl.cyclePose();
+  else if (k === "toon3d" || k === "3d") {
+    const pose = toon3dCtrl.cyclePose();
+    fetch("/api/sync_state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ walk_pose: pose }),
+    }).catch(() => {});
+  }
   else if (k === "mmd") mmdCtrl.cyclePose();
   else if (k === "live2d") live2dCtrl.cycleMotion();
   else if (k === "pixel") pixelCtrl.cyclePose();
+  else if (k === "2d") sprite2dCtrl.cyclePose();
   else if (k === "sd") {
+    const preOff = sdCtrl.getHeadGlobalOffsetToFull();
     const res = sdCtrl.cyclePose();
     if (res === "bust_lean") bundle.dataset.peek = "bust";
-    else if (res === "full_body") bundle.dataset.peek = "full";
+    else if (res === "full_body") {
+      bundle.dataset.peek = "full";
+      currentAnchor = "bottom";
+      stage.className = "anchor-bottom";
+      charSlot.className = `orient-bottom${currentPayload.framing_mode === "full" ? " full-body" : ""}`;
+      refreshSlotRect();
+      fetch("/api/sync_state", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ release_peek: true, dx: preOff.dx, dy: preOff.dy }),
+      }).catch(() => {});
+    }
   }
   setTimeout(() => reportHitmap(true), 120);
 });
@@ -1065,7 +1914,8 @@ charSlot.addEventListener("contextmenu", (e) => {
 
 document.getElementById("btn-close").addEventListener("click", (e) => {
   e.stopPropagation();
-  triggerExit();
+  if (hasPendingQuestion()) submitQuestionResponse("skip");
+  else triggerExit();
 });
 
 // Unified gaze tracking & head-patting using cached slot rect (zero layout reflow!)
@@ -1077,7 +1927,10 @@ window.addEventListener("mousemove", (e) => {
 // Bubble dragging is driven natively at 125Hz in app/mascot_app.py for zero-latency cross-monitor drags!
 
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") triggerExit();
+  if (e.key === "Escape") {
+    if (hasPendingQuestion()) submitQuestionResponse("skip");
+    else triggerExit();
+  }
 });
 
 window.__MASCOT_READY__ = true;
@@ -1131,7 +1984,20 @@ window.__FPS_STATS__ = { fps: 0, maxFPS: 120, samples: 0, activeMaxFPS: 120 };
 window.__CAPTURE_TOON3D_THUMB__ = async function(modelSpec) {
   return await toon3dCtrl.renderBustThumbDataURL(modelSpec, 320, 200);
 };
-window.__DEBUG_CTRLS__ = { live2dCtrl, sdCtrl, toon3dCtrl, pixelCtrl, mmdCtrl };
+window.__DEBUG_CTRLS__ = { live2dCtrl, sdCtrl, toon3dCtrl, pixelCtrl, mmdCtrl, vrmCtrl, sprite2dCtrl };
+window.__DEBUG_STATE__ = () => ({ isExiting, isHovering, dismissDeferredByHover, dismissDeadline, currentAnchor, currentModelId: currentPayload?.model?.id || null });
+window.__QUESTION_STATE__ = () => ({
+  active: hasPendingQuestion(),
+  questionId: activeQuestion?.question_id || null,
+  kind: activeQuestion?.kind || null,
+  stepIdx: questionStepIdx,
+  totalSteps: activeQuestion?.questions?.length || 0,
+  selected: Array.from(questionSelected),
+  submitted: questionSubmitted,
+  panelHidden: questionPanel.hidden,
+  badgeText: questionBadge.textContent || "",
+  summaryText: summaryText.textContent || "",
+});
 fetch("/api/ready", { method: "POST" }).catch(() => {});
 setTimeout(preloadAllModels, 250);
 </script>

@@ -71,11 +71,13 @@ def _http_json(path: str, method: str = "GET", payload: dict | None = None) -> d
         return json.loads(r.read().decode("utf-8"))
 
 
-def _update_local_settings(sources_patch: dict[str, bool]) -> dict:
+def _read_local_settings() -> dict:
     data: dict = {}
     if SETTINGS_PATH.exists():
         try:
-            data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+            loaded = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
         except Exception:
             data = {}
     sources = {k: True for k in SOURCE_KEYS}
@@ -83,8 +85,13 @@ def _update_local_settings(sources_patch: dict[str, bool]) -> dict:
         for k, v in data["sources"].items():
             if k in SOURCE_KEYS:
                 sources[k] = bool(v)
-    sources.update(sources_patch)
     data["sources"] = sources
+    return data
+
+
+def _update_local_settings(sources_patch: dict[str, bool]) -> dict:
+    data = _read_local_settings()
+    data["sources"].update(sources_patch)
     SETTINGS_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return data
 
@@ -95,8 +102,16 @@ def send(payload: dict) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Trigger Antigravity-chan desktop mascot & toggle notification sources")
-    p.add_argument("--model", default=None, help="Model ID (antigravity-live2d, codex-live2d, claude-live2d, fubuki-live2d, hisui-tenya, antigravity-sd, codex-sd, claude-sd, antigravity-pixel, antigravity-gekkiga)")
-    p.add_argument("--motion", default=None, help="Motion key (taskbar_climb, taskbar_pop, edge_peek_left, edge_peek_right, corner_bottom_right, corner_bottom_left, edge_hang_top, corner_dramatic_slam)")
+    p.add_argument(
+        "--model",
+        default=None,
+        help="Model ID (antigravity-3d, codex-3d, claude-3d, antigravity-a/b, codex-a/b, claude-a/b, hisui-tenya, fubuki-live2d, fubuki-glasses-live2d, fubuki-kurokami-live2d)",
+    )
+    p.add_argument(
+        "--motion",
+        default=None,
+        help="Motion key (taskbar_eye_peek, taskbar_bust_lean, window_top_peek, taskbar_walk, edge_peek_right, edge_peek_left, edge_hang_top)",
+    )
     p.add_argument("--framing", default=None, choices=["bust", "full"], help="One-shot framing override (bust or full)")
     p.add_argument("--set-framing", default=None, choices=["bust", "full"], help="Persist default framing_mode (bust or full)")
     p.add_argument("--mood", default="happy", choices=["happy", "explain", "panic"])
@@ -105,7 +120,7 @@ def main() -> None:
     p.add_argument("--title", default=None, help="Custom greeting line")
     p.add_argument("--summary", default="테스트 작업이 성공적으로 완료되었어요! ✨")
     p.add_argument("--duration", type=int, default=12000, help="Duration in ms (0 = manual close)")
-    p.add_argument("--showcase", action="store_true", help="Cycle through active Live2D, Hisui Tenya, SD, pixel, and gekkiga styles")
+    p.add_argument("--showcase", action="store_true", help="Cycle through active 3D cartoon walk, 2D rigged peek, and Fubuki Live2D models")
     p.add_argument("--status", action="store_true", help="Print current notification source settings")
     p.add_argument("--enable", choices=[*SOURCE_KEYS, "ai_agents", "all"], default=None, help="Enable a notification source")
     p.add_argument("--disable", choices=[*SOURCE_KEYS, "ai_agents", "all"], default=None, help="Disable a notification source")
@@ -145,7 +160,7 @@ def main() -> None:
             res = _http_json("/api/settings", "GET")
             print(json.dumps(res, ensure_ascii=False, indent=2))
         except Exception:
-            data = _update_local_settings({})
+            data = _read_local_settings()
             print(json.dumps({"offline": True, "sources": data["sources"]}, ensure_ascii=False, indent=2))
         return
 
@@ -155,17 +170,19 @@ def main() -> None:
 
     if args.showcase:
         demos = [
-            ("antigravity-live2d", "taskbar_climb", "explain", "bust", "안티그래비티-쨩 Live2D! ✨"),
-            ("codex-live2d", "taskbar_climb", "explain", "full", "코덱스-쨩 전신 등장! 🟢"),
-            ("claude-live2d", "corner_bottom_right", "happy", "full", "클로드코드-쨩 전신 등장! ✳"),
-            ("fubuki-live2d", "corner_bottom_left", "happy", "bust", "콘콘키츠네~! 후부키! 🌽"),
-            ("hisui-tenya", "taskbar_climb", "happy", "full", "히스이 텐야 전신 등장! 🐉"),
-            ("antigravity-sd", "taskbar_climb", "happy", "bust", "SD 안티그래비티-쨩! ✨"),
-            ("antigravity-pixel", "edge_peek_left", "happy", "bust", "▶ 도트 시안 프리뷰! ★"),
-            ("antigravity-gekkiga", "corner_bottom_right", "explain", "bust", "두둥!! 완수했다."),
+            ("antigravity-3d", "taskbar_walk", "happy", "full", "안티그래비티-쨩 3D 카툰 산책! ✨"),
+            ("codex-3d", "taskbar_walk", "explain", "full", "코덱스-쨩 3D 카툰 산책! 🟢"),
+            ("claude-3d", "taskbar_walk", "explain", "full", "클로드코드-쨩 3D 카툰 산책! ✳"),
+            ("antigravity-a", "taskbar_eye_peek", "happy", "full", "안티그래비티-쨩 손만 빼꼼! ✨"),
+            ("codex-a", "window_top_peek", "explain", "full", "코덱스-쨩 창 상단 빼꼼! 🟢"),
+            ("claude-a", "edge_peek_right", "explain", "full", "클로드코드-쨩 우측 베젤 빼꼼! ✳"),
+            ("hisui-tenya", "taskbar_bust_lean", "happy", "full", "히스이 텐야 작업표시줄 빼꼼! 🐉"),
+            ("fubuki-live2d", "taskbar_eye_peek", "happy", "bust", "콘콘키츠네~! 후부키 빼꼼! 🌽"),
+            ("fubuki-glasses-live2d", "edge_peek_left", "happy", "bust", "만능 안경 후부키! 👓"),
+            ("fubuki-kurokami-live2d", "edge_hang_top", "explain", "bust", "쿠로카미 반중력 빼꼼! 🖤"),
         ]
         for mid, mot, mood, frm, text in demos:
-            send({"model_id": mid, "motion": mot, "mood": mood, "framing_mode": frm, "summary": text, "duration_ms": 5500})
+            send({"model_id": mid, "motion": mot, "mood": mood, "framing_mode": frm, "summary": text, "duration_ms": 5500, "force": True})
             time.sleep(6.0)
     else:
         payload = {"mood": args.mood, "summary": args.summary, "duration_ms": args.duration}

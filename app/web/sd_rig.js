@@ -25,13 +25,21 @@
  *   5. `taskbar_walk` / `"none"`               (100% uncut full-body with alternating leg-stride walk!)
  */
 
+import { OneEuroFilter } from "/facial_filter.js";
+
 const SIZE = 360;
 const FULL_H = 540;
 const SEG = 18;
+const HAIR_SEG = 10;
 const LEDGE_MARGIN = 10; // 10px canvas overhang so curled fingertips drape OVER the edge!
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function softClamp(v, limit) {
+  const lim = Math.max(limit, 1e-6);
+  return lim * Math.tanh(v / lim);
 }
 
 function cubicOut(t) {
@@ -94,6 +102,29 @@ function makeGridMesh(texture, w = SIZE, h = SIZE, seg = SEG, subBox = null) {
   return mesh;
 }
 
+/**
+ * Curves a hair SimpleMesh quadratically below its root pivotY so strands whip
+ * and arc smoothly instead of swinging like rigid cardboard cutouts (Ch 4).
+ */
+function deformHairRibbon(mesh, pivotY, renderH, bendX, wavePhase, waveAmp) {
+  if (!mesh || !mesh._baseVerts) return;
+  const buf = mesh.geometry.getBuffer("aVertexPosition");
+  const out = buf.data;
+  const base = mesh._baseVerts;
+  const span = Math.max(renderH - pivotY, 40);
+  for (let i = 0; i < base.length; i += 2) {
+    const bx = base[i];
+    const by = base[i + 1];
+    const t = clamp((by - pivotY) / span, 0, 1);
+    const curve = t * t;
+    const wave = Math.sin(wavePhase - t * 2.4) * waveAmp * curve;
+    const dx = bendX * curve + wave;
+    out[i] = bx + dx;
+    out[i + 1] = by - Math.abs(dx) * 0.08 * t;
+  }
+  buf.update();
+}
+
 export class SDChibiController {
   constructor() {
     this.canvas = null;
@@ -131,10 +162,18 @@ export class SDChibiController {
     this.bounceImpulse = 0;
     this.talking = false;
     this.talkPhase = 0;
+    this.viseme = "sil";
+    this.visemeTargetOpen = 0;
+    this.visemeTargetWidth = 0.5;
+    this.visemeOpen = 0;
+    this.visemeWidth = 0.5;
+
     this.ptrX = 0;
     this.ptrY = 0;
     this.smoothPX = 0;
     this.smoothPY = 0;
+    this._gazeXFilter = new OneEuroFilter({ minCutoff: 2.2, beta: 0.35, dCutoff: 1.0 });
+    this._gazeYFilter = new OneEuroFilter({ minCutoff: 2.2, beta: 0.35, dCutoff: 1.0 });
     this.petLevel = 0;
     this.petDir = 0;
     this._lastHeadZDeg = 0;
@@ -267,10 +306,9 @@ export class SDChibiController {
       root.addChild(hagoromoBone);
     }
 
-    // 1. Back hair
+    // 1. Back hair (deformable curved SimpleMesh ribbon anchored at neck root)
     const neckP = pv("neck", metaW * 0.5, metaH * 0.25);
-    const backHair = new PIXI.Sprite(tBack);
-    backHair.width = renderW; backHair.height = renderH;
+    const backHair = makeGridMesh(tBack, renderW, renderH, HAIR_SEG);
     const backBone = new PIXI.Container();
     backBone.position.set(neckP.x - renderW / 2, neckP.y - renderH);
     backHair.position.set(-neckP.x, -neckP.y);
@@ -331,21 +369,24 @@ export class SDChibiController {
 
     // 4. Neck/Head stack
     const neckBone = new PIXI.Container();
-    neckBone.position.set(neckP.x - renderW / 2, neckP.y - renderH);
+    const neckBoneBaseX = neckP.x - renderW / 2;
+    neckBone.position.set(neckBoneBaseX, neckP.y - renderH);
 
     const tL = pv("templeL", metaW * 0.39, metaH * 0.17);
+    const sideLBaseX = tL.x - neckP.x;
+    const sideLBaseY = tL.y - neckP.y;
     const sideLBone = new PIXI.Container();
-    sideLBone.position.set(tL.x - neckP.x, tL.y - neckP.y);
-    const sideL = new PIXI.Sprite(tSideL);
-    sideL.width = renderW; sideL.height = renderH;
+    sideLBone.position.set(sideLBaseX, sideLBaseY);
+    const sideL = makeGridMesh(tSideL, renderW, renderH, HAIR_SEG);
     sideL.position.set(-tL.x, -tL.y);
     sideLBone.addChild(sideL);
 
     const tR = pv("templeR", metaW * 0.61, metaH * 0.17);
+    const sideRBaseX = tR.x - neckP.x;
+    const sideRBaseY = tR.y - neckP.y;
     const sideRBone = new PIXI.Container();
-    sideRBone.position.set(tR.x - neckP.x, tR.y - neckP.y);
-    const sideR = new PIXI.Sprite(tSideR);
-    sideR.width = renderW; sideR.height = renderH;
+    sideRBone.position.set(sideRBaseX, sideRBaseY);
+    const sideR = makeGridMesh(tSideR, renderW, renderH, HAIR_SEG);
     sideR.position.set(-tR.x, -tR.y);
     sideRBone.addChild(sideR);
 
@@ -355,8 +396,12 @@ export class SDChibiController {
     const headMesh = makeGridMesh(tHead, renderW, renderH, SEG, subBox);
     headMesh.position.set(-neckP.x, -neckP.y);
 
+    const fmInit = rigMeta.face || { eyeL: [0.46, 0.18], eyeR: [0.54, 0.18], mouth: [0.50, 0.21], center: [0.50, 0.18] };
+    const mouthPx = (fmInit.mouth?.[0] ?? 0.50) * renderW;
+    const mouthPy = (fmInit.mouth?.[1] ?? 0.21) * renderH;
+
     let eyeWhitesSpr = null, irisLSpr = null, irisRSpr = null;
-    let headBlinkSpr = null, headSmileSpr = null, mouthClosedSpr = null, mouthOpenSpr = null;
+    let headBlinkSpr = null, headSmileSpr = null, mouthClosedSpr = null, mouthOpenSpr = null, mouthOpenPivot = null;
     const headStack = new PIXI.Container();
     if (rigMeta.hasLayeredEyes && tEyeWhites && tIrisL && tIrisR) {
       eyeWhitesSpr = new PIXI.Sprite(tEyeWhites);
@@ -380,12 +425,15 @@ export class SDChibiController {
         headStack.addChild(mouthClosedSpr);
       }
       if (tMouthOpen) {
+        mouthOpenPivot = new PIXI.Container();
+        mouthOpenPivot.position.set(mouthPx - neckP.x, mouthPy - neckP.y);
         mouthOpenSpr = new PIXI.Sprite(tMouthOpen);
         mouthOpenSpr.width = renderW; mouthOpenSpr.height = renderH;
-        mouthOpenSpr.position.set(-neckP.x, -neckP.y);
+        mouthOpenSpr.position.set(-mouthPx, -mouthPy);
         mouthOpenSpr.alpha = 0;
         mouthOpenSpr.visible = false;
-        headStack.addChild(mouthOpenSpr);
+        mouthOpenPivot.addChild(mouthOpenSpr);
+        headStack.addChild(mouthOpenPivot);
       }
       if (tHeadBlink) {
         headBlinkSpr = new PIXI.Sprite(tHeadBlink);
@@ -406,8 +454,10 @@ export class SDChibiController {
     }
 
     const crP = pv("crown", metaW * 0.50, metaH * 0.12);
+    const crownBaseX = crP.x - neckP.x;
+    const crownBaseY = crP.y - neckP.y;
     const crownBone = new PIXI.Container();
-    crownBone.position.set(crP.x - neckP.x, crP.y - neckP.y);
+    crownBone.position.set(crownBaseX, crownBaseY);
     const crownSpr = new PIXI.Sprite(tCrown);
     crownSpr.width = renderW; crownSpr.height = renderH;
     crownSpr.position.set(-crP.x, -crP.y);
@@ -467,17 +517,24 @@ export class SDChibiController {
 
     const bundle = {
       root, tailBone, hagoromoBone, hagoromoBaseY,
-      backBone, legLBone, legRBone, hipLBaseY, hipRBaseY,
+      backBone, backHair, sideL, sideR,
+      legLBone, legRBone, hipLBaseY, hipRBaseY,
       torso, armLBone, armRBone, forearmLBone, forearmRBone, neckBone,
       sideLBone, sideRBone, headMesh, headStack,
       eyeWhitesSpr, irisLSpr, irisRSpr, headBlinkSpr, headSmileSpr,
-      mouthClosedSpr, mouthOpenSpr, crownBone, haloSpr, haloIsOwn,
+      mouthClosedSpr, mouthOpenSpr, mouthOpenPivot, crownBone, haloSpr, haloIsOwn,
       gripHandsSpr,
       tHead, tHeadPanic, rigMeta, renderW, renderH, scale, eyeY360,
       neckBaseX: -neckP.x,
+      neckBoneBaseX,
       neckBaseY: neckP.y - renderH,
       neckPx: neckP.x,
       neckPy: neckP.y,
+      templeLY: tL.y,
+      templeRY: tR.y,
+      sideLBaseX, sideLBaseY,
+      sideRBaseX, sideRBaseY,
+      crownBaseX, crownBaseY,
       baseScale: 1.0,
       rootBaseY: renderH,
     };
@@ -495,6 +552,17 @@ export class SDChibiController {
   }
 
   _targetSinkForPeekMode(mode, rig) {
+    if (mode === "bust_frame_eye") {
+      // Shift zoomed bust portrait down inside 360x360 canvas so eyes sit ~42px above ledgeY (350)!
+      const eyeInCanvas = (rig.eyeY360 || 90) * (rig.baseScale || 1.0) + (rig.rootBaseY - rig.renderH * (rig.baseScale || 1.0));
+      const ledgeY = this.viewH - LEDGE_MARGIN;
+      const curEyeY = rig.rootBaseY - (rig.renderH - (rig.eyeY360 || 90)) * (rig.baseScale || 1.0);
+      void eyeInCanvas;
+      return clamp((ledgeY - 46) - curEyeY, -60, 260);
+    }
+    if (mode === "bust_frame_lean") {
+      return 0;
+    }
     const eyeY = rig.eyeY360 || 90;
     const ledgeY = FULL_H - LEDGE_MARGIN; // 530
     if (mode === "eye" || mode === "top") {
@@ -531,9 +599,33 @@ export class SDChibiController {
       return;
     }
 
-    const ledgeY = FULL_H - LEDGE_MARGIN; // 530
+    const viewH = this.viewH || FULL_H;
+    const ledgeY = viewH - LEDGE_MARGIN; // 530 (full) or 350 (bust)
     g.beginFill(0xffffff, 1);
-    if (mode === "side_right") {
+    if (mode === "bust_frame_eye") {
+      // Bust mode: CSS #char-slot already handles ±90° / 180° bezel rotation!
+      b.pivot.set(0, 0);
+      b.position.set(0, 0);
+      b.rotation = 0;
+      g.drawRect(0, 0, SIZE, ledgeY);
+      r.armLBone.visible = false;
+      r.armRBone.visible = false;
+      if (r.gripHandsSpr) {
+        r.gripHandsSpr.visible = true;
+        r.gripHandsSpr.alpha = 1.0;
+        r.gripHandsSpr.position.set(SIZE / 2, ledgeY);
+        r.gripHandsSpr.rotation = 0;
+        r.gripHandsSpr.scale.set(0.98);
+      }
+    } else if (mode === "bust_frame_lean") {
+      b.pivot.set(0, 0);
+      b.position.set(0, 0);
+      b.rotation = 0;
+      g.drawRect(0, 0, SIZE, ledgeY);
+      r.armLBone.visible = true;
+      r.armRBone.visible = true;
+      if (r.gripHandsSpr) r.gripHandsSpr.visible = false;
+    } else if (mode === "side_right") {
       const ledgeX = SIZE - LEDGE_MARGIN; // 350
       b.pivot.set(SIZE / 2, ledgeY);
       b.position.set(ledgeX, FULL_H / 2);
@@ -601,7 +693,7 @@ export class SDChibiController {
 
   getHeadGlobalOffsetToFull() {
     const r = this.activeRig;
-    if (!r || this.peekMode === "none") return { dx: 0, dy: 0 };
+    if (!r || this.peekMode === "none" || this.peekMode.startsWith("bust_frame_")) return { dx: 0, dy: 0 };
     const localHeadX = SIZE / 2;
     const localHeadY = r.eyeY360 + this.peekSinkY;
     const curPt = this.bodyClipWrap.toGlobal({ x: localHeadX, y: localHeadY });
@@ -702,7 +794,18 @@ export class SDChibiController {
     this.dragVX = 0;
 
     // Configure native WebGL peek mode & ledge-gripping hands!
-    this.peekMode = useFull ? this._peekModeForMotion(this.motion) : "none";
+    if (useFull) {
+      this.peekMode = this._peekModeForMotion(this.motion);
+    } else {
+      const m = this.motion;
+      if (m === "taskbar_eye_peek" || m === "window_top_peek" || m === "edge_peek_right" || m === "edge_peek_left" || m === "edge_hang_top") {
+        this.peekMode = "bust_frame_eye";
+      } else if (m === "taskbar_bust_lean") {
+        this.peekMode = "bust_frame_lean";
+      } else {
+        this.peekMode = "none";
+      }
+    }
     this.peekClimbT = 0;
     if (this.peekMode === "bust") {
       this.peekSinkY = this._targetSinkForPeekMode("eye", rig);
@@ -733,6 +836,17 @@ export class SDChibiController {
 
   setTalking(v) {
     this.talking = Boolean(v);
+    if (!this.talking) {
+      this.viseme = "sil";
+      this.visemeTargetOpen = 0;
+      this.visemeTargetWidth = 0.5;
+    }
+  }
+
+  setViseme(viseme, open = 0, width = 0.5) {
+    this.viseme = viseme || "sil";
+    this.visemeTargetOpen = clamp(Number(open) || 0, 0, 1);
+    this.visemeTargetWidth = clamp(Number(width) || 0.5, 0.15, 1.0);
   }
 
   setPetting(level, dir = 0) {
@@ -746,6 +860,21 @@ export class SDChibiController {
   }
 
   cyclePose() {
+    // Clicking a bust-mode peeking character smoothly transitions eye -> lean -> pose cycle
+    if (this.peekMode === "bust_frame_eye") {
+      this.peekMode = "bust_frame_lean";
+      this.peekTargetSinkY = 0;
+      this._applyStageClipAndTransform();
+      window.__CURRENT_PEEK_MODE__ = this.peekMode;
+      return "bust_lean";
+    }
+    if (this.peekMode === "bust_frame_lean") {
+      this.poseIdx = (this.poseIdx + 1) % this.poseOrder.length;
+      this.poseOverride = this.poseOrder[this.poseIdx];
+      this.clipTime = 0;
+      this.bounceImpulse = 0.7;
+      return this.poseOverride;
+    }
     // Clicking a peeking character smoothly climbs out step by step!
     if (this.peekMode === "eye") {
       this.peekMode = "bust";
@@ -783,8 +912,9 @@ export class SDChibiController {
     this.bounceImpulse = Math.max(0, this.bounceImpulse - dt * 2.1);
     const t = this.totalTime;
 
-    this.smoothPX += (this.ptrX - this.smoothPX) * Math.min(1, dt * 16);
-    this.smoothPY += (this.ptrY - this.smoothPY) * Math.min(1, dt * 16);
+    // Adaptive One-Euro filtering removes micro mouse jitter while staying snappy on fast turns (Ch 8)
+    this.smoothPX = this._gazeXFilter.filter(this.ptrX, dt);
+    this.smoothPY = this._gazeYFilter.filter(this.ptrY, dt);
     this.smoothDragVX += (this.dragVX - this.smoothDragVX) * Math.min(1, dt * 12);
 
     // Smooth climb-up choreography for `taskbar_bust_lean`:
@@ -858,8 +988,9 @@ export class SDChibiController {
 
     // Update live grip hands micro breathing sway
     if (r.gripHandsSpr && r.gripHandsSpr.visible) {
+      const curH = this.viewH || FULL_H;
       const baseX = this.peekMode === "side_right" ? SIZE - LEDGE_MARGIN : (this.peekMode === "side_left" ? LEDGE_MARGIN : SIZE / 2);
-      const baseY = (this.peekMode === "side_right" || this.peekMode === "side_left") ? FULL_H / 2 : (this.peekMode === "top" ? LEDGE_MARGIN : FULL_H - LEDGE_MARGIN);
+      const baseY = (this.peekMode === "side_right" || this.peekMode === "side_left") ? curH / 2 : (this.peekMode === "top" ? LEDGE_MARGIN : curH - LEDGE_MARGIN);
       if (this.peekMode === "side_right" || this.peekMode === "side_left") {
         r.gripHandsSpr.position.set(baseX, baseY + Math.sin(t * 2.6) * 1.2);
       } else {
@@ -888,7 +1019,7 @@ export class SDChibiController {
       }
     }
 
-    // 3. Neck/Head rotation & bobbing
+    // 3. Neck/Head rotation & bobbing + depth-ordered head-turn parallax (Ch 4)
     let targetHeadRot = Math.sin(t * 2.2) * (isFullRig ? 0.048 : 0.08) + this.smoothPX * (isFullRig ? 0.085 : 0.13);
     let targetNeckY = r.neckBaseY + Math.sin(t * 2.8 - 0.3) * (isFullRig ? 1.5 : 3.2);
     if (pet > 0.01) {
@@ -907,6 +1038,20 @@ export class SDChibiController {
     if (this.talking) targetNeckY += Math.sin(t * 13.0) * 1.3;
     r.neckBone.rotation = targetHeadRot;
     r.neckBone.position.y = targetNeckY;
+
+    // Depth-layered parallax prevents the face from sliding like a flat mask during head turns
+    const px = clamp(this.smoothPX, -1.0, 1.0);
+    const py = clamp(this.smoothPY, -1.0, 1.0);
+    const parallaxHeadX = px * 1.8;
+    const parallaxHeadY = py * 1.1;
+    const parallaxBackX = -px * 3.8;
+    const parallaxBackY = -py * 1.4;
+    r.headStack.position.set(parallaxHeadX, parallaxHeadY);
+    r.sideLBone.position.set(r.sideLBaseX + px * 3.1, r.sideLBaseY + py * 1.4);
+    r.sideRBone.position.set(r.sideRBaseX + px * 3.1, r.sideRBaseY + py * 1.4);
+    r.sideLBone.scale.x = 1.0 - px * 0.04;
+    r.sideRBone.scale.x = 1.0 + px * 0.04;
+    r.crownBone.position.set(r.crownBaseX + px * 2.3, r.crownBaseY + py * 0.9);
 
     // 4. Arms (bust_lean reaches down to grip edge; walk counter-swings; free stands wave!)
     const restArmL = r.rigMeta.restArmL ?? 0;
@@ -950,7 +1095,7 @@ export class SDChibiController {
       }
     }
 
-    // 5. Secondary spring physics on hair, tail, hagoromo & crown
+    // 5. Secondary spring physics on hair (soft tanh saturation + curved SimpleMesh ribbon bending)
     let gravRot = 0;
     let gravX = 0;
     if (this.peekMode === "side_left") { gravRot = -0.28; gravX = 12; }
@@ -959,15 +1104,21 @@ export class SDChibiController {
 
     const targetHairRot = -targetHeadRot * 0.62 + gravRot + Math.sin(t * 2.2 - 0.5) * 0.04 - (this.isDragging ? this.smoothDragVX * 0.006 : 0);
     this.hairLag.vrot += ((targetHairRot - this.hairLag.rot) * 32 - this.hairLag.vrot * 5.4) * dt;
-    this.hairLag.rot = clamp(this.hairLag.rot + this.hairLag.vrot * dt, -0.50, 0.50);
+    this.hairLag.rot = softClamp(this.hairLag.rot + this.hairLag.vrot * dt, 0.48);
     this.hairLag.vx += ((gravX - this.hairLag.x) * 28 - this.hairLag.vx * 5.2) * dt;
-    this.hairLag.x = clamp(this.hairLag.x + this.hairLag.vx * dt, -20, 20);
+    this.hairLag.x = softClamp(this.hairLag.x + this.hairLag.vx * dt, 18);
 
-    r.sideLBone.rotation = this.hairLag.rot * 0.55;
-    r.sideRBone.rotation = this.hairLag.rot * 0.50;
-    r.backBone.rotation = targetHeadRot * 0.30 + this.hairLag.rot * 0.40;
-    r.backBone.position.x = r.neckBone.position.x + this.hairLag.x * 0.30;
-    r.backBone.position.y = r.neckBaseY + (r.neckBone.position.y - r.neckBaseY) * 0.72;
+    r.sideLBone.rotation = this.hairLag.rot * 0.42;
+    r.sideRBone.rotation = this.hairLag.rot * 0.38;
+    r.backBone.rotation = targetHeadRot * 0.24 + this.hairLag.rot * 0.32;
+    r.backBone.position.x = r.neckBoneBaseX + parallaxBackX + this.hairLag.x * 0.30;
+    r.backBone.position.y = r.neckBaseY + parallaxBackY + (r.neckBone.position.y - r.neckBaseY) * 0.72;
+
+    // Curve lower hair strands quadratically so tips arc organically instead of snapping rigidly
+    const hairMeshBendX = softClamp(this.hairLag.rot * 34 + this.hairLag.x * 0.9 - px * 4.5, 22);
+    deformHairRibbon(r.backHair, r.neckPy, r.renderH, hairMeshBendX, t * 2.4, 2.2);
+    deformHairRibbon(r.sideL, r.templeLY, r.renderH, hairMeshBendX * 0.78, t * 2.7 + 0.4, 1.5);
+    deformHairRibbon(r.sideR, r.templeRY, r.renderH, hairMeshBendX * 0.74, t * 2.6 + 1.1, 1.5);
 
     if (r.tailBone) {
       const wagFreq = pet > 0.04 ? 3.6 : (isWalkingNow ? 5.2 : 2.1);
@@ -981,10 +1132,10 @@ export class SDChibiController {
 
     const targetCrownRot = -targetHeadRot * 0.50 + Math.sin(t * 3.0 - 0.8) * 0.035;
     this.crownLag.vrot += ((targetCrownRot - this.crownLag.rot) * 44 - this.crownLag.vrot * 5.4) * dt;
-    this.crownLag.rot = clamp(this.crownLag.rot + this.crownLag.vrot * dt, -0.32, 0.32);
+    this.crownLag.rot = softClamp(this.crownLag.rot + this.crownLag.vrot * dt, 0.30);
     r.crownBone.rotation = this.crownLag.rot;
 
-    // 6. Layered Eyes, Smoothstep Eye-Smile & Lip-Sync (`mouthOpenSpr` / `mouthClosedSpr`)
+    // 6. Layered Eyes, Smoothstep Eye-Smile & Vowel-Shaped Lip-Sync (`mouthOpenPivot` / `mouthClosedSpr`)
     this.blinkTimer -= dt;
     if (this.blinkTimer <= 0) {
       this.blinkPhase = 0.14;
@@ -999,7 +1150,26 @@ export class SDChibiController {
     const smileAmt = Math.max(petSmile, pose === "cheer" && !isPanic ? 0.85 : 0);
 
     if (this.talking) this.talkPhase += dt * 16.0;
-    const mouthOpenNorm = this.talking ? Math.max(0, Math.sin(this.talkPhase)) : 0;
+    const fallbackOpen = this.talking ? Math.max(0, Math.sin(this.talkPhase)) * 0.72 : 0;
+    const targetOpen = this.visemeTargetOpen > 0.02 ? this.visemeTargetOpen : fallbackOpen;
+    const targetWidth = this.visemeTargetOpen > 0.02 ? this.visemeTargetWidth : 0.65;
+    const vLerp = Math.min(1, dt * 22);
+    this.visemeOpen += (targetOpen - this.visemeOpen) * vLerp;
+    this.visemeWidth += (targetWidth - this.visemeWidth) * vLerp;
+    const mouthOpenNorm = this.visemeOpen;
+
+    // Map vowel (aa/ih/ou/ee/oh) to organic mouth aspect ratio around the mouth pivot
+    let mouthScaleX = 1.0;
+    let mouthScaleY = 1.0;
+    if (this.viseme === "aa") { mouthScaleX = 1.08; mouthScaleY = 1.18; }
+    else if (this.viseme === "ih") { mouthScaleX = 1.16; mouthScaleY = 0.76; }
+    else if (this.viseme === "ou") { mouthScaleX = 0.72; mouthScaleY = 0.96; }
+    else if (this.viseme === "oh") { mouthScaleX = 0.86; mouthScaleY = 1.14; }
+    else if (this.viseme === "ee") { mouthScaleX = 1.14; mouthScaleY = 0.88; }
+    else {
+      mouthScaleX = 0.75 + this.visemeWidth * 0.45;
+      mouthScaleY = 0.78 + mouthOpenNorm * 0.38;
+    }
 
     if (r.rigMeta.hasLayeredEyes && r.irisLSpr && r.irisRSpr) {
       const el = r.rigMeta.eyeLayer || { maxDX: 5.5, maxDY: 3.4 };
@@ -1020,6 +1190,9 @@ export class SDChibiController {
       if (r.mouthOpenSpr) {
         r.mouthOpenSpr.visible = !isPanic && mouthOpenNorm > 0.08;
         r.mouthOpenSpr.alpha = clamp((mouthOpenNorm - 0.10) / 0.28, 0, 1);
+        if (r.mouthOpenPivot) {
+          r.mouthOpenPivot.scale.set(mouthScaleX, mouthScaleY);
+        }
       }
       if (r.headSmileSpr) {
         r.headSmileSpr.visible = !isPanic && smileAmt > 0.02;
@@ -1063,5 +1236,15 @@ export class SDChibiController {
 
     window.__PEEK_OFFSET__ = this.getHeadGlobalOffsetToFull();
     window.__CURRENT_PEEK_MODE__ = this.peekMode;
+    window.__SD_STATE__ = {
+      hairMeshBendX: Math.round(hairMeshBendX * 100) / 100,
+      hairLagRot: Math.round(this.hairLag.rot * 1000) / 1000,
+      parallaxBackX: Math.round(parallaxBackX * 100) / 100,
+      parallaxHeadX: Math.round(parallaxHeadX * 100) / 100,
+      viseme: this.viseme,
+      mouthOpen: Math.round(mouthOpenNorm * 1000) / 1000,
+      mouthScaleX: Math.round(mouthScaleX * 100) / 100,
+      mouthScaleY: Math.round(mouthScaleY * 100) / 100,
+    };
   }
 }

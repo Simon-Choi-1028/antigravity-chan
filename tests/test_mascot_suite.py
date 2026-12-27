@@ -1,0 +1,1686 @@
+"""Automated verification suite for Antigravity-chan (unit + HTTP security + headless Chrome WebGL E2E)."""
+from __future__ import annotations
+
+import base64
+import http.server
+import io
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tomllib
+import types
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(ROOT / "app") not in sys.path:
+    sys.path.insert(0, str(ROOT / "app"))
+if str(ROOT / "hooks") not in sys.path:
+    sys.path.insert(0, str(ROOT / "hooks"))
+
+
+def _install_pyside6_stub_if_missing() -> None:
+    try:
+        import PySide6  # noqa: F401
+        return
+    except ImportError:
+        pass
+
+    class _FakeSignal:
+        def __init__(self, *args, **kwargs) -> None:
+            self._slots: list = []
+
+        def connect(self, fn) -> None:
+            self._slots.append(fn)
+
+        def emit(self, *args, **kwargs) -> None:
+            for fn in list(self._slots):
+                fn(*args, **kwargs)
+
+    class _FakeQObject:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+    class _FakeQPoint:
+        def __init__(self, x: int = 0, y: int = 0) -> None:
+            self._x = x
+            self._y = y
+
+        def x(self) -> int:
+            return self._x
+
+        def y(self) -> int:
+            return self._y
+
+    class _Dummy:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __getattr__(self, _name: str):
+            return _Dummy()
+
+    qtcore = types.ModuleType("PySide6.QtCore")
+    qtcore.QObject = _FakeQObject
+    qtcore.QPoint = _FakeQPoint
+    qtcore.Qt = _Dummy()
+    qtcore.QTimer = _Dummy
+    qtcore.QUrl = _Dummy
+    qtcore.Signal = _FakeSignal
+
+    qtgui = types.ModuleType("PySide6.QtGui")
+    for nm in ("QAction", "QActionGroup", "QCursor", "QGuiApplication", "QIcon", "QPixmap"):
+        setattr(qtgui, nm, _Dummy)
+
+    qtwebcore = types.ModuleType("PySide6.QtWebEngineCore")
+    qtwebcore.QWebEnginePage = _Dummy
+
+    qtwebwidgets = types.ModuleType("PySide6.QtWebEngineWidgets")
+    qtwebwidgets.QWebEngineView = _Dummy
+
+    qtwidgets = types.ModuleType("PySide6.QtWidgets")
+    for nm in ("QApplication", "QMainWindow", "QMenu", "QSystemTrayIcon"):
+        setattr(qtwidgets, nm, _Dummy)
+
+    root_mod = types.ModuleType("PySide6")
+    root_mod.QtCore = qtcore
+    root_mod.QtGui = qtgui
+    root_mod.QtWebEngineCore = qtwebcore
+    root_mod.QtWebEngineWidgets = qtwebwidgets
+    root_mod.QtWidgets = qtwidgets
+
+    sys.modules["PySide6"] = root_mod
+    sys.modules["PySide6.QtCore"] = qtcore
+    sys.modules["PySide6.QtGui"] = qtgui
+    sys.modules["PySide6.QtWebEngineCore"] = qtwebcore
+    sys.modules["PySide6.QtWebEngineWidgets"] = qtwebwidgets
+    sys.modules["PySide6.QtWidgets"] = qtwidgets
+
+
+_install_pyside6_stub_if_missing()
+
+import antigravity_stop_hook as stop_hook  # noqa: E402
+import install_hook  # noqa: E402
+import mascot_app  # noqa: E402
+import notification_watcher as nw  # noqa: E402
+
+
+class _SimpleCDPClient:
+    def __init__(self, ws_url: str) -> None:
+        u = urllib.parse.urlparse(ws_url)
+        self.sock = socket.create_connection((u.hostname, u.port), timeout=60)
+        key = base64.b64encode(os.urandom(16)).decode()
+        req = (
+            f"GET {u.path} HTTP/1.1\r\n"
+            f"Host: {u.hostname}:{u.port}\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+        self.sock.sendall(req.encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise EOFError("CDP handshake closed")
+            buf += chunk
+        self.extra = buf.split(b"\r\n\r\n", 1)[1]
+        self._id = 0
+        self.events: list[dict] = []
+
+    def _recv_exact(self, n: int) -> bytes:
+        while len(self.extra) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise EOFError("CDP socket closed")
+            self.extra += chunk
+        out = self.extra[:n]
+        self.extra = self.extra[n:]
+        return out
+
+    def _send_frame(self, opcode: int, raw: bytes) -> None:
+        mask = os.urandom(4)
+        hdr = bytearray([0x80 | opcode])
+        ln = len(raw)
+        if ln < 126:
+            hdr.append(0x80 | ln)
+        elif ln < 65536:
+            hdr.append(0x80 | 126)
+            hdr.extend(struct.pack("!H", ln))
+        else:
+            hdr.append(0x80 | 127)
+            hdr.extend(struct.pack("!Q", ln))
+        hdr.extend(mask)
+        masked = bytes(b ^ mask[i & 3] for i, b in enumerate(raw))
+        self.sock.sendall(bytes(hdr) + masked)
+
+    def _recv_msg(self) -> str:
+        chunks: list[bytes] = []
+        while True:
+            b0, b1 = self._recv_exact(2)
+            fin = (b0 & 0x80) != 0
+            op = b0 & 0x0F
+            ln = b1 & 0x7F
+            if ln == 126:
+                ln = struct.unpack("!H", self._recv_exact(2))[0]
+            elif ln == 127:
+                ln = struct.unpack("!Q", self._recv_exact(8))[0]
+            mask = self._recv_exact(4) if (b1 & 0x80) else None
+            data = self._recv_exact(ln)
+            if mask:
+                data = bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+            if op == 8:
+                raise EOFError("CDP closed")
+            if op == 9:
+                self._send_frame(0xA, data)
+                continue
+            if op == 10:
+                continue
+            chunks.append(data)
+            if fin:
+                return b"".join(chunks).decode("utf-8")
+
+    def call(self, method: str, params: dict | None = None) -> dict:
+        self._id += 1
+        cid = self._id
+        self._send_frame(0x1, json.dumps({"id": cid, "method": method, "params": params or {}}).encode("utf-8"))
+        while True:
+            obj = json.loads(self._recv_msg())
+            if obj.get("id") == cid:
+                if "error" in obj:
+                    raise RuntimeError(obj["error"])
+                return obj.get("result", {})
+            self.events.append(obj)
+
+    def eval_js(self, expr: str, await_promise: bool = False):
+        res = self.call(
+            "Runtime.evaluate",
+            {"expression": expr, "awaitPromise": await_promise, "returnByValue": True},
+        )
+        if "exceptionDetails" in res:
+            raise AssertionError(f"JS exception: {res['exceptionDetails']}")
+        return res.get("result", {}).get("value")
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+
+class TestStopHookAndInstaller(unittest.TestCase):
+    def test_clean_markdown_korean_and_versions(self) -> None:
+        s1 = stop_hook.clean_markdown("1. 로그인 버그를 수정했습니다. 추가 테스트 완료.")
+        self.assertEqual(s1, "로그인 버그를 수정했습니다.")
+
+        s2 = stop_hook.clean_markdown("기존보다 2배 빠르게 주요 기능을 개선했습니다.")
+        self.assertEqual(s2, "기존보다 2배 빠르게 주요 기능을 개선했습니다.")
+
+        s3 = stop_hook.clean_markdown("필요 없는 에셋을 제거했어요! 다음 작업 진행합니다.")
+        self.assertEqual(s3, "필요 없는 에셋을 제거했어요!")
+
+        s4 = stop_hook.clean_markdown("v1.0.0 릴리스를 배포했습니다.")
+        self.assertEqual(s4, "v1.0.0 릴리스를 배포했습니다.")
+
+    def test_extract_latest_summary_codex_input_messages(self) -> None:
+        out_direct = stop_hook.extract_latest_summary(
+            {"last_assistant_message": "Claude 작업 끝났습니다. 다음 확인."},
+            "Claude Code",
+            "",
+        )
+        self.assertEqual(out_direct, "Claude 작업 끝났습니다.")
+
+        out_codex = stop_hook.extract_latest_summary(
+            {"last-assistant-message": "Codex 수정 완료했습니다."},
+            "Codex",
+            "",
+        )
+        self.assertEqual(out_codex, "Codex 수정 완료했습니다.")
+
+        out_fallback = stop_hook.extract_latest_summary(
+            {"input-messages": ["이전 요청", "테스트 스위트 작성"]},
+            "Codex",
+            "",
+        )
+        self.assertIn("테스트 스위트 작성", out_fallback)
+
+    def test_install_codex_single_and_multiline_toml(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            codex_dir = Path(td)
+            cfg = codex_dir / "config.toml"
+            hooks_cfg = codex_dir / "hooks.json"
+            with mock.patch.object(install_hook, "CODEX_DIR", codex_dir), mock.patch.object(
+                install_hook, "CODEX_CONFIG_TOML", cfg
+            ), mock.patch.object(install_hook, "CODEX_HOOKS_JSON", hooks_cfg):
+                # Single-line notify
+                cfg.write_text('model = "o4-mini"\nnotify = ["old.exe"]\n\n[mcp]\nenabled = true\n', encoding="utf-8")
+                install_hook.install_codex(Path("/usr/bin/python3"))
+                parsed = tomllib.loads(cfg.read_text(encoding="utf-8"))
+                self.assertEqual(parsed["model"], "o4-mini")
+                self.assertTrue(parsed["mcp"]["enabled"])
+                self.assertEqual(parsed["notify"][-2:], ["--agent", "Codex"])
+
+                # Multi-line notify with bracket inside string & trailing comment
+                cfg.write_text(
+                    'model = "gpt-5"\n'
+                    'notify = [\n'
+                    '  "C:\\\\old\\\\cmd.exe", # [keep ignoring]\n'
+                    '  "--arg=[1]",\n'
+                    ']\n'
+                    'approval_policy = "on-request"\n\n'
+                    '[features]\n'
+                    'enabled = true\n',
+                    encoding="utf-8",
+                )
+                install_hook.install_codex(Path("/usr/bin/python3"))
+                parsed2 = tomllib.loads(cfg.read_text(encoding="utf-8"))
+                self.assertEqual(parsed2["model"], "gpt-5")
+                self.assertEqual(parsed2["approval_policy"], "on-request")
+                self.assertTrue(parsed2["features"]["enabled"])
+                self.assertEqual(parsed2["notify"][-2:], ["--agent", "Codex"])
+
+
+class TestNotificationWatcher(unittest.TestCase):
+    def test_classify_toast_precision(self) -> None:
+        # Must NOT false-match arbitrary .line apps as LINE messenger
+        self.assertIsNone(nw.classify_toast("com.example.command.line", "CLI", ["Done"], "", ""))
+        # Real LINE desktop matches
+        c_line = nw.classify_toast("JP.NAVER.LINE.Desktop", "LINE", ["안녕"], "", "")
+        self.assertIsNotNone(c_line)
+        self.assertEqual(c_line[0], "messengers")
+
+        # Body text mentioning AI terms inside unrelated apps must NOT false-trigger
+        self.assertIsNone(
+            nw.classify_toast("com.microsoft.outlook", "Outlook", ["Review OpenAI invoice"], "", "<toast><text>Move the cursor and ask Claude</text></toast>")
+        )
+        self.assertIsNone(
+            nw.classify_toast("Microsoft.Copilot_8wekyb3d8bbwe", "Copilot", ["Try Copilot"], "", "")
+        )
+
+        # Real AI agent apps & browser AI domains DO match
+        self.assertEqual(nw.classify_toast("Anthropic.ClaudeCode", "Claude Code", ["Done"], "", "")[0], "claude")
+        self.assertEqual(nw.classify_toast("OpenAI.Codex", "Codex", ["Done"], "", "")[0], "codex")
+        self.assertEqual(nw.classify_toast("com.cursor.editor", "Cursor", ["Finished"], "", "")[0], "antigravity")
+        self.assertEqual(nw.classify_toast("Google.Chrome", "Chrome", ["Reply ready"], "", "https://claude.ai/chat/1")[0], "claude")
+        self.assertEqual(nw.classify_toast("Microsoft.Edge", "Edge", ["Done"], "", "https://chatgpt.com/c/1")[0], "codex")
+        self.assertEqual(nw.classify_toast("Google.Chrome", "Chrome", ["Done"], "", "https://gemini.google.com/app")[0], "antigravity")
+
+    def test_wpn_burst_coalescing(self) -> None:
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as td:
+            wpn_dir = Path(td)
+            db_path = wpn_dir / "wpndatabase.db"
+            con = sqlite3.connect(str(db_path))
+            con.execute("CREATE TABLE Notification ([Order] INTEGER, HandlerId INTEGER, Type TEXT, Payload TEXT)")
+            con.execute("CREATE TABLE NotificationHandler (RecordId INTEGER, PrimaryId TEXT)")
+            con.execute("CREATE TABLE HandlerAssets (HandlerId INTEGER, AssetKey TEXT, AssetValue TEXT)")
+            con.execute("INSERT INTO NotificationHandler VALUES (1, 'Discord.Desktop')")
+            con.execute("INSERT INTO HandlerAssets VALUES (1, 'DisplayName', 'Discord')")
+            con.execute("INSERT INTO Notification VALUES (1, 1, 'toast', '<toast><visual><binding><text>Alice</text><text>msg0</text></binding></visual></toast>')")
+            con.commit()
+            con.close()
+
+            received: list[dict] = []
+            watcher = nw.WindowsNotificationWatcher(on_notify=received.append, is_source_enabled=lambda _k: True)
+            watcher.wpn_dir = wpn_dir
+            watcher.wpn_db = db_path
+            watcher.wpn_wal = wpn_dir / "wpndatabase.db-wal"
+
+            watcher._poll_wpn_db(seed_only=True)
+            self.assertEqual(received, [])
+
+            con = sqlite3.connect(str(db_path))
+            for idx in (2, 3, 4):
+                con.execute(
+                    "INSERT INTO Notification VALUES (?, 1, 'toast', ?)",
+                    (idx, f'<toast><visual><binding><text>Alice</text><text>msg{idx}</text></binding></visual></toast>'),
+                )
+            con.commit()
+            con.close()
+
+            watcher._poll_wpn_db(seed_only=False)
+            self.assertEqual(len(received), 1)
+            self.assertIn("msg4", received[0]["summary"])
+            self.assertIn("(외 2건)", received[0]["summary"])
+
+
+class TestSecurityAndCustomModels(unittest.TestCase):
+    def test_resolve_case_insensitive_blocks_prefix_and_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            base = root / "models"
+            sibling = root / "models_secret"
+            base.mkdir()
+            sibling.mkdir()
+            (base / "ok.txt").write_text("ok", encoding="utf-8")
+            (sibling / "secret.txt").write_text("nope", encoding="utf-8")
+
+            self.assertIsNotNone(mascot_app._resolve_case_insensitive(base, "OK.TXT"))
+            self.assertIsNone(mascot_app._resolve_case_insensitive(base, "../models_secret/secret.txt"))
+            self.assertIsNone(mascot_app._resolve_case_insensitive(base, "..\\models_secret\\secret.txt"))
+
+    def test_http_origin_protection(self) -> None:
+        sigs = mascot_app.BridgeSignals()
+        events: list[tuple[str, dict]] = []
+        sigs.notify_received.connect(lambda p: events.append(("notify", p)))
+        sigs.sync_state_received.connect(lambda p: events.append(("sync_state", p)))
+        sigs.quit_requested.connect(lambda: events.append(("quit", {})))
+
+        old_sig = mascot_app.LocalMascotHTTPHandler.signals
+        old_gs = mascot_app.LocalMascotHTTPHandler.get_settings
+        old_gm = mascot_app.LocalMascotHTTPHandler.get_models
+        mascot_app.LocalMascotHTTPHandler.signals = sigs
+        mascot_app.LocalMascotHTTPHandler.get_settings = staticmethod(lambda: {"sources": dict(mascot_app.DEFAULT_SOURCES)})
+        mascot_app.LocalMascotHTTPHandler.get_models = staticmethod(lambda: [])
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), mascot_app.LocalMascotHTTPHandler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            def req(method: str, path: str, body: bytes | None = None, origin: str | None = None):
+                headers = {"Content-Type": "application/json"} if body is not None else {}
+                if origin is not None:
+                    headers["Origin"] = origin
+                r = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, headers=headers, method=method)
+                try:
+                    with urllib.request.urlopen(r, timeout=3) as resp:
+                        return resp.status, dict(resp.headers), resp.read()
+                except urllib.error.HTTPError as e:
+                    return e.code, dict(e.headers), e.read()
+
+            # Cross-origin blocked
+            for path in ("/notify", "/api/settings", "/api/move?dx=10&dy=10", "/api/sync_state", "/api/quit"):
+                st, _h, _b = req("POST", path, b"{}", origin="https://evil.example")
+                self.assertEqual(st, 403, f"Expected 403 for evil Origin on {path}")
+            st_get, _h, _b = req("GET", "/api/settings", origin="https://evil.example")
+            self.assertEqual(st_get, 403)
+            self.assertEqual(events, [])
+
+            # Origin-less CLI allowed
+            st_cli, hdr_cli, _b = req("POST", "/notify", b'{"summary":"hi"}')
+            self.assertEqual(st_cli, 200)
+            self.assertNotIn("Access-Control-Allow-Origin", hdr_cli)
+
+            # Same-origin localhost allowed and echoed (never '*')
+            local_origin = f"http://127.0.0.1:{port}"
+            st_loc, hdr_loc, _b = req("POST", "/api/sync_state", b'{"walk_pose":"stand"}', origin=local_origin)
+            self.assertEqual(st_loc, 200)
+            self.assertEqual(hdr_loc.get("Access-Control-Allow-Origin"), local_origin)
+            self.assertEqual([k for k, _ in events], ["notify", "sync_state"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            mascot_app.LocalMascotHTTPHandler.signals = old_sig
+            mascot_app.LocalMascotHTTPHandler.get_settings = old_gs
+            mascot_app.LocalMascotHTTPHandler.get_models = old_gm
+
+    def test_custom_models_urls_and_walking_flags(self) -> None:
+        self.assertTrue(mascot_app._is_3d_walking_model({"kind": "toon3d"}))
+        self.assertFalse(mascot_app._is_3d_walking_model({"kind": "toon3d", "canWalk": False}))
+        self.assertFalse(mascot_app._is_3d_walking_model({"kind": "vrm"}))
+        self.assertFalse(mascot_app._is_3d_walking_model({"kind": "mmd"}))
+        self.assertFalse(mascot_app._is_3d_walking_model({"kind": "3d"}))
+        self.assertTrue(mascot_app._is_3d_walking_model({"kind": "3d", "canWalk": True}))
+
+        with tempfile.TemporaryDirectory() as td:
+            cdir = Path(td)
+            (cdir / "cust-l2d").mkdir()
+            (cdir / "cust-l2d" / "a.model3.json").write_text("{}", encoding="utf-8")
+            (cdir / "cust-mmd").mkdir()
+            (cdir / "cust-mmd" / "b.pmx").write_bytes(b"PMX ")
+            (cdir / "cust-vrm").mkdir()
+            (cdir / "cust-vrm" / "c.vrm").write_bytes(b"glTF")
+            (cdir / "cust-glb").mkdir()
+            (cdir / "cust-glb" / "d.glb").write_bytes(b"glTF")
+            (cdir / "cust-2d").mkdir()
+            (cdir / "cust-2d" / "happy.png").write_bytes(b"\x89PNG")
+
+            with mock.patch.object(mascot_app, "CUSTOM_MODELS_DIR", cdir):
+                discovered = {m["id"]: m for m in mascot_app.load_models()}
+
+            self.assertEqual(discovered["cust-l2d"]["model3"], "/custom_models/cust-l2d/a.model3.json")
+            self.assertEqual(discovered["cust-mmd"]["pmx"], "/custom_models/cust-mmd/b.pmx")
+            self.assertEqual(discovered["cust-vrm"]["vrm"], "/custom_models/cust-vrm/c.vrm")
+            self.assertFalse(discovered["cust-vrm"]["supportsFullBody"])
+            self.assertFalse(discovered["cust-vrm"]["canWalk"])
+            self.assertEqual(discovered["cust-glb"]["glb"], "/custom_models/cust-glb/d.glb")
+            self.assertFalse(discovered["cust-glb"]["canWalk"])
+            self.assertEqual(discovered["cust-2d"]["sprites"]["happy"], "/custom_models/cust-2d/happy.png")
+            self.assertFalse(discovered["cust-2d"]["supportsFullBody"])
+            self.assertFalse(discovered["cust-2d"]["canWalk"])
+
+    def test_all_13_builtin_thumbs_are_320x200_rgba(self) -> None:
+        reg = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(reg["models"]), 13)
+        for m in reg["models"]:
+            tp = ROOT / "models" / m["id"] / "thumb.png"
+            self.assertTrue(tp.exists(), f"Missing {tp}")
+            with Image.open(tp) as im:
+                self.assertEqual(im.mode, "RGBA", m["id"])
+                self.assertEqual(im.size, (320, 200), m["id"])
+                self.assertIsNotNone(im.getbbox(), f"Empty alpha box on {m['id']}")
+
+
+class TestHeadlessChromeWebGLE2E(unittest.TestCase):
+    def test_e2e_rendering_hitmap_timers_and_live2d_reset(self) -> None:
+        hitmaps: list[dict] = []
+        sync_states: list[dict] = []
+        dismiss_count = 0
+        js_errors: list[str] = []
+
+        sigs = mascot_app.BridgeSignals()
+        sigs.hitmap_received.connect(hitmaps.append)
+        sigs.sync_state_received.connect(sync_states.append)
+
+        def _on_dismiss():
+            nonlocal dismiss_count
+            dismiss_count += 1
+
+        sigs.dismiss_requested.connect(_on_dismiss)
+
+        old_sig = mascot_app.LocalMascotHTTPHandler.signals
+        old_gm = mascot_app.LocalMascotHTTPHandler.get_models
+        mascot_app.LocalMascotHTTPHandler.signals = sigs
+        reg_models = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))["models"]
+        mascot_app.LocalMascotHTTPHandler.get_models = staticmethod(lambda: reg_models)
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), mascot_app.LocalMascotHTTPHandler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        tmp_prof = tempfile.mkdtemp(prefix="ag_e2e_")
+        proc = subprocess.Popen(
+            [
+                "google-chrome",
+                "--headless=new",
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--enable-webgl",
+                "--ignore-gpu-blocklist",
+                "--use-gl=angle",
+                "--use-angle=swiftshader",
+                "--enable-unsafe-swiftshader",
+                "--window-size=640,560",
+                "--remote-debugging-port=0",
+                f"--user-data-dir={tmp_prof}",
+                f"http://127.0.0.1:{port}/index.html",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+        ws: _SimpleCDPClient | None = None
+        try:
+            dt_port = None
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                pf = Path(tmp_prof) / "DevToolsActivePort"
+                if pf.exists():
+                    lines = pf.read_text().splitlines()
+                    if lines:
+                        dt_port = int(lines[0])
+                        break
+                time.sleep(0.1)
+            self.assertIsNotNone(dt_port, "DevToolsActivePort missing")
+            targets = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{dt_port}/json/list", timeout=5).read())
+            page = next(t for t in targets if t.get("type") == "page")
+            ws = _SimpleCDPClient(page["webSocketDebuggerUrl"])
+            ws.call("Runtime.enable")
+
+            for _ in range(80):
+                if ws.eval_js("Boolean(window.__MASCOT_READY__)"):
+                    break
+                time.sleep(0.15)
+            else:
+                self.fail("index.html did not become ready")
+
+            by_id = {m["id"]: m for m in reg_models}
+
+            def show(model_spec: dict, motion: str, framing: str, anchor: str, duration_ms: int = 0):
+                payload = {
+                    "model": model_spec,
+                    "mood": "happy",
+                    "motion": motion,
+                    "framing_mode": framing,
+                    "bubble_side": "left",
+                    "anchor": anchor,
+                    "greeting": "hi",
+                    "summary": "테스트",
+                    "duration_ms": duration_ms,
+                }
+                ws.eval_js(f"window.showMascot({json.dumps(payload)})", await_promise=True)
+
+            # 1) Toon3D render + charSlot click -> /api/sync_state walk_pose
+            sync_states.clear()
+            show(by_id["antigravity-3d"], "taskbar_walk", "full", "bottom")
+            time.sleep(0.25)
+            ws.eval_js("document.getElementById('char-slot').click()")
+            time.sleep(0.2)
+            self.assertTrue(any("walk_pose" in s for s in sync_states), f"Expected walk_pose sync, got {sync_states}")
+            self.assertEqual(sync_states[-1]["walk_pose"], "stand")
+
+            # 2) SD full edge_hang_top -> hitmap must have active cells in TOP half, NOT bottom half!
+            hitmaps.clear()
+            show(by_id["antigravity-a"], "edge_hang_top", "full", "top")
+            time.sleep(0.55)
+            non_clear = [h for h in hitmaps if not h.get("clear") and h.get("grid")]
+            self.assertTrue(non_clear, "Expected non-empty hitmap for SD edge_hang_top")
+            grid = non_clear[-1]["grid"]
+            gs = int(non_clear[-1]["grid_size"])
+            top_hits = sum(1 for y in range(gs // 2) for x in range(gs) if grid[y * gs + x] == "1")
+            bot_hits = sum(1 for y in range(gs // 2, gs) for x in range(gs) if grid[y * gs + x] == "1")
+            self.assertGreater(top_hits, 0, f"Expected top-half hits for edge_hang_top, got top={top_hits}, bot={bot_hits}")
+            self.assertGreater(top_hits, bot_hits, f"Hitmap appears upside-down! top={top_hits}, bot={bot_hits}")
+
+            # 3) SD bust window_top_peek -> bust_frame_eye
+            show(by_id["antigravity-a"], "window_top_peek", "bust", "bottom")
+            time.sleep(0.2)
+            self.assertEqual(ws.eval_js("window.__CURRENT_PEEK_MODE__"), "bust_frame_eye")
+
+            # 4) Live2D shared model parameter reset:
+            #    fubuki-live2d's true .moc3 default for ParamHairpinVisible is 1.0.
+            #    Override to 0.0 on the shared .model3.json, then switch back to fubuki-live2d (no defaultParams)
+            #    and verify live2d_ctrl restores 1.0 inside beforeModelUpdate (before Cubism's post-update loadParameters()).
+            synthetic_off = dict(by_id["fubuki-glasses-live2d"], defaultParams={"ParamHairpinVisible": 0.0})
+            show(synthetic_off, "taskbar_eye_peek", "bust", "bottom")
+            time.sleep(0.35)
+            hp_off = ws.eval_js("window.__DEBUG_CTRLS__.live2dCtrl.currentModel._agAppliedParams.ParamHairpinVisible")
+            self.assertAlmostEqual(float(hp_off), 0.0, places=3)
+            show(by_id["fubuki-live2d"], "taskbar_eye_peek", "bust", "bottom")
+            time.sleep(0.35)
+            hp_restored = ws.eval_js("window.__DEBUG_CTRLS__.live2dCtrl.currentModel._agAppliedParams.ParamHairpinVisible")
+            self.assertAlmostEqual(float(hp_restored), 1.0, places=3)
+
+            # 5) Custom 2D sprite & custom 3D GLB (via kind: "3d")
+            custom_2d = {
+                "id": "test-2d",
+                "kind": "2d",
+                "sprites": {"happy": "/models/antigravity-a/thumb.png"},
+                "supportsFullBody": False,
+            }
+            show(custom_2d, "taskbar_eye_peek", "bust", "bottom")
+            time.sleep(0.2)
+            self.assertEqual(ws.eval_js("document.getElementById('sprite2d-canvas').style.display"), "block")
+            self.assertTrue(ws.eval_js("window.__DEBUG_CTRLS__.sprite2dCtrl.active"))
+
+            custom_3d = {
+                "id": "test-3d",
+                "kind": "3d",
+                "glb": "/models/antigravity-3d/walk.glb",
+                "supportsFullBody": True,
+                "canWalk": False,
+            }
+            show(custom_3d, "taskbar_eye_peek", "full", "bottom")
+            time.sleep(0.25)
+            self.assertEqual(ws.eval_js("document.getElementById('toon3d-canvas').style.display"), "block")
+            self.assertTrue(ws.eval_js("window.__DEBUG_CTRLS__.toon3dCtrl.active"))
+
+            # 6) triggerExit() followed 150ms later by showMascot() must cancel exitTimer
+            dismiss_before = dismiss_count
+            ws.eval_js("document.getElementById('btn-close').click()")
+            time.sleep(0.15)
+            show(custom_2d, "taskbar_eye_peek", "bust", "bottom", duration_ms=18000)
+            time.sleep(0.45)
+            state_after = ws.eval_js("window.__DEBUG_STATE__()")
+            self.assertFalse(state_after["isExiting"], "Stale triggerExit timer prematurely exited new mascot!")
+            self.assertEqual(dismiss_count, dismiss_before, "/api/dismissed fired for superseded exit!")
+
+            # 7) Hovering bubble and leaving on 18000ms notification must NOT shorten deadline to 4500ms
+            ws.eval_js("document.getElementById('bubble').dispatchEvent(new MouseEvent('mouseenter'))")
+            time.sleep(0.1)
+            ws.eval_js("document.getElementById('bubble').dispatchEvent(new MouseEvent('mouseleave'))")
+            rem_ms = ws.eval_js("window.__DEBUG_STATE__().dismissDeadline - performance.now()")
+            self.assertGreater(rem_ms, 12000, f"Bubble hover shortened 18s timer down to {rem_ms:.0f}ms!")
+
+            # Check for any uncaught JS exceptions captured via Runtime.exceptionThrown
+            for ev in ws.events:
+                if ev.get("method") == "Runtime.exceptionThrown":
+                    js_errors.append(str(ev.get("params")))
+            self.assertEqual(js_errors, [], f"Uncaught JS errors: {js_errors}")
+        finally:
+            if ws is not None:
+                ws.close()
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                proc.kill()
+            srv.shutdown()
+            srv.server_close()
+            shutil.rmtree(tmp_prof, ignore_errors=True)
+            mascot_app.LocalMascotHTTPHandler.signals = old_sig
+            mascot_app.LocalMascotHTTPHandler.get_models = old_gm
+
+    def test_e2e_question_bubble_layout_ime_and_roundtrip(self) -> None:
+        import queue
+
+        hitmaps: list[dict] = []
+        focus_events: list[bool] = []
+        sigs = mascot_app.BridgeSignals()
+        sigs.hitmap_received.connect(hitmaps.append)
+        sigs.focus_input_requested.connect(focus_events.append)
+
+        present_q: queue.Queue[dict] = queue.Queue()
+        reg_models = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))["models"]
+        by_id = {m["id"]: m for m in reg_models}
+
+        broker = mascot_app.QuestionBroker(on_present=present_q.put)
+        sigs.question_answered.connect(lambda _info: None)
+
+        old_sig = mascot_app.LocalMascotHTTPHandler.signals
+        old_gm = mascot_app.LocalMascotHTTPHandler.get_models
+        old_br = mascot_app.LocalMascotHTTPHandler.broker
+        mascot_app.LocalMascotHTTPHandler.signals = sigs
+        mascot_app.LocalMascotHTTPHandler.get_models = staticmethod(lambda: reg_models)
+        mascot_app.LocalMascotHTTPHandler.broker = broker
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), mascot_app.LocalMascotHTTPHandler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        tmp_prof = tempfile.mkdtemp(prefix="ag_q_e2e_")
+        proc = subprocess.Popen(
+            [
+                "google-chrome",
+                "--headless=new",
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--enable-webgl",
+                "--ignore-gpu-blocklist",
+                "--use-gl=angle",
+                "--use-angle=swiftshader",
+                "--enable-unsafe-swiftshader",
+                "--window-size=640,560",
+                "--remote-debugging-port=0",
+                f"--user-data-dir={tmp_prof}",
+                f"http://127.0.0.1:{port}/index.html",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+        ws: _SimpleCDPClient | None = None
+        try:
+            dt_port = None
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                pf = Path(tmp_prof) / "DevToolsActivePort"
+                if pf.exists():
+                    lines = pf.read_text().splitlines()
+                    if lines:
+                        dt_port = int(lines[0])
+                        break
+                time.sleep(0.1)
+            self.assertIsNotNone(dt_port, "DevToolsActivePort missing")
+            targets = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{dt_port}/json/list", timeout=5).read())
+            page = next(t for t in targets if t.get("type") == "page")
+            ws = _SimpleCDPClient(page["webSocketDebuggerUrl"])
+            ws.call("Runtime.enable")
+
+            def _pump_present(wait_timeout: float = 3.0) -> None:
+                payload = present_q.get(timeout=wait_timeout)
+                js_payload = {
+                    "model": by_id["antigravity-a"],
+                    "mood": "explain",
+                    "motion": payload.get("motion", "taskbar_bust_lean"),
+                    "framing_mode": payload.get("framing_mode", "full"),
+                    "bubble_side": payload.get("bubble_side", "left"),
+                    "anchor": payload.get("anchor", "bottom"),
+                    "greeting": "질문이 있어요!",
+                    "summary": payload["summary"],
+                    "duration_ms": 0,
+                    "question": payload["question"],
+                }
+                ws.eval_js(f"window.showMascot({json.dumps(js_payload, ensure_ascii=False)})", await_promise=True)
+
+            for _ in range(80):
+                if ws.eval_js("Boolean(window.__MASCOT_READY__)"):
+                    break
+                time.sleep(0.15)
+            else:
+                self.fail("index.html did not become ready")
+
+            def post_json(path: str, body: dict, timeout: float = 10.0) -> dict:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{path}",
+                    data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+
+            def assert_bubble_in_bounds(vw: int, vh: int, label: str) -> None:
+                rect = ws.eval_js(
+                    """(() => {
+                        const b = document.getElementById('bubble').getBoundingClientRect();
+                        const p = document.getElementById('question-panel').getBoundingClientRect();
+                        return { b: [b.left, b.top, b.right, b.bottom], p: [p.left, p.top, p.right, p.bottom] };
+                    })()"""
+                )
+                bl, bt, br, bb = rect["b"]
+                pl, pt, pr, pb = rect["p"]
+                self.assertGreaterEqual(bl, -1, f"{label}: bubble left clipped ({bl})")
+                self.assertLessEqual(br, vw + 1, f"{label}: bubble right clipped ({br} > {vw})")
+                self.assertGreaterEqual(bt, -1, f"{label}: bubble top clipped ({bt})")
+                self.assertLessEqual(bb, vh + 1, f"{label}: bubble bottom clipped ({bb} > {vh})")
+                self.assertGreaterEqual(pl, -1, f"{label}: panel left clipped ({pl})")
+                self.assertLessEqual(pr, vw + 1, f"{label}: panel right clipped ({pr} > {vw})")
+                self.assertLessEqual(pb, vh + 1, f"{label}: panel bottom clipped ({pb} > {vh})")
+
+            # 1) Geometry sweep across full-body (640x560) & bust (640x380) anchors with options + text input
+            cases = [
+                (640, 560, by_id["antigravity-3d"], "taskbar_walk", "full", "bottom", "left"),
+                (640, 560, by_id["antigravity-a"], "taskbar_bust_lean", "full", "bottom", "right"),
+                (640, 560, by_id["antigravity-a"], "edge_hang_top", "full", "top", "left"),
+                (640, 560, by_id["antigravity-a"], "edge_peek_left", "full", "left", "right"),
+                (640, 560, by_id["antigravity-a"], "edge_peek_right", "full", "right", "left"),
+                (640, 380, by_id["antigravity-a"], "taskbar_eye_peek", "bust", "bottom", "left"),
+                (640, 380, by_id["antigravity-a"], "edge_hang_top", "bust", "top", "right"),
+            ]
+            for vw, vh, mdl, motion, framing, anchor, side in cases:
+                ws.call("Emulation.setDeviceMetricsOverride", {"width": vw, "height": vh, "deviceScaleFactor": 1, "mobile": False})
+                payload = {
+                    "model": mdl,
+                    "mood": "explain",
+                    "motion": motion,
+                    "framing_mode": framing,
+                    "bubble_side": side,
+                    "anchor": anchor,
+                    "greeting": "질문",
+                    "summary": "어느 프레임워크로 진행할까요?",
+                    "duration_ms": 0,
+                    "question": {
+                        "question_id": f"geo_{motion}_{framing}_{anchor}",
+                        "kind": "choice",
+                        "agent": "Claude Code",
+                        "persona": "claude",
+                        "badge": "질문 · Claude Code",
+                        "blocking": True,
+                        "is_demo": False,
+                        "questions": [
+                            {
+                                "question": "어느 프레임워크로 진행할까요?",
+                                "options": [
+                                    {"label": "React", "description": "컴포넌트"},
+                                    {"label": "Vue", "description": "점진적"},
+                                    {"label": "Svelte", "description": "경량"},
+                                ],
+                                "multi_select": False,
+                                "allow_text": True,
+                            }
+                        ],
+                    },
+                }
+                ws.eval_js(f"window.showMascot({json.dumps(payload, ensure_ascii=False)})", await_promise=True)
+                time.sleep(0.5)
+                assert_bubble_in_bounds(vw, vh, f"{vw}x{vh}/{motion}/{framing}/{anchor}")
+
+            # Reset viewport to 640x560 for interactive round-trips
+            ws.call("Emulation.setDeviceMetricsOverride", {"width": 640, "height": 560, "deviceScaleFactor": 1, "mobile": False})
+
+            # 2) Blocking single-select click round-trip + no_drag_rects + auto-dismiss held
+            hitmaps.clear()
+            result_box: dict = {}
+
+            def _wait_q1():
+                result_box["q1"] = post_json(
+                    "/api/question?wait=1&timeout=8",
+                    {
+                        "source": "antigravity",
+                        "persona": "antigravity",
+                        "summary": "배포 대상을 선택해 주세요.",
+                        "question": {
+                            "kind": "choice",
+                            "agent": "Antigravity",
+                            "questions": [
+                                {
+                                    "question": "배포 대상을 선택해 주세요.",
+                                    "options": ["Staging", "Production"],
+                                    "multi_select": False,
+                                    "allow_text": True,
+                                }
+                            ],
+                        },
+                    },
+                )
+
+            t1 = threading.Thread(target=_wait_q1, daemon=True)
+            t1.start()
+            _pump_present()
+            time.sleep(0.55)
+            self.assertEqual(ws.eval_js("window.__DEBUG_STATE__().dismissDeadline"), 0)
+            self.assertTrue(any(h.get("no_drag_rects") for h in hitmaps if not h.get("clear")), f"Expected no_drag_rects in {hitmaps}")
+            ws.eval_js("document.querySelector('.q-opt-btn[data-label=\"Staging\"]').click()")
+            t1.join(timeout=5)
+            self.assertIn("q1", result_box)
+            self.assertEqual(result_box["q1"]["action"], "answer")
+            self.assertEqual(result_box["q1"]["answers"]["배포 대상을 선택해 주세요."], "Staging")
+            self.assertIn("전달했어요", ws.eval_js("window.__QUESTION_STATE__().summaryText"))
+
+            # 3) Multi-select round-trip
+            def _wait_q2():
+                result_box["q2"] = post_json(
+                    "/api/question?wait=1&timeout=8",
+                    {
+                        "source": "claude",
+                        "persona": "claude",
+                        "summary": "추가할 기능을 고르세요.",
+                        "question": {
+                            "kind": "choice",
+                            "agent": "Claude Code",
+                            "questions": [
+                                {
+                                    "question": "추가할 기능을 고르세요.",
+                                    "options": ["Lint", "Tests", "Docs"],
+                                    "multi_select": True,
+                                    "allow_text": True,
+                                }
+                            ],
+                        },
+                    },
+                )
+
+            t2 = threading.Thread(target=_wait_q2, daemon=True)
+            t2.start()
+            _pump_present()
+            time.sleep(0.2)
+            ws.eval_js("document.querySelector('.q-opt-btn[data-label=\"Lint\"]').click()")
+            ws.eval_js("document.querySelector('.q-opt-btn[data-label=\"Docs\"]').click()")
+            ws.eval_js("document.getElementById('question-multi-submit').click()")
+            t2.join(timeout=5)
+            self.assertIn("q2", result_box)
+            self.assertEqual(result_box["q2"]["action"], "answer")
+            self.assertEqual(result_box["q2"]["answers"]["추가할 기능을 고르세요."], "Lint, Docs")
+
+            # 4) IME-safe Korean text reply: isComposing & keyCode 229 must NOT submit; normal Enter submits!
+            focus_events.clear()
+
+            def _wait_q3():
+                result_box["q3"] = post_json(
+                    "/api/question?wait=1&timeout=8",
+                    {
+                        "source": "codex",
+                        "persona": "codex",
+                        "summary": "커밋 메시지를 입력해 주세요.",
+                        "question": {
+                            "kind": "text",
+                            "agent": "Codex",
+                            "questions": [{"question": "커밋 메시지를 입력해 주세요.", "options": [], "allow_text": True}],
+                        },
+                    },
+                )
+
+            t3 = threading.Thread(target=_wait_q3, daemon=True)
+            t3.start()
+            _pump_present()
+            time.sleep(0.2)
+            ws.eval_js(
+                """(() => {
+                    const inp = document.getElementById('question-input');
+                    inp.focus();
+                    inp.value = '한글';
+                    inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+                    inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
+                })()"""
+            )
+            time.sleep(0.15)
+            self.assertTrue(ws.eval_js("window.__QUESTION_STATE__().active"), "IME composing Enter prematurely submitted!")
+            self.assertTrue(t3.is_alive(), "Thread resolved during IME composition!")
+            self.assertIn(True, focus_events, "Expected /api/focus_input focused=true")
+
+            ws.eval_js(
+                """(() => {
+                    const inp = document.getElementById('question-input');
+                    inp.value = '한글 답변 테스트';
+                    inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: false, keyCode: 13, bubbles: true, cancelable: true }));
+                })()"""
+            )
+            t3.join(timeout=5)
+            self.assertIn("q3", result_box)
+            self.assertEqual(result_box["q3"]["action"], "answer")
+            self.assertEqual(result_box["q3"]["text"], "한글 답변 테스트")
+
+            # 5) Permission approve & deny buttons
+            def _wait_q4():
+                result_box["q4"] = post_json(
+                    "/api/question?wait=1&timeout=8",
+                    {
+                        "source": "claude",
+                        "persona": "claude",
+                        "summary": "Bash: npm test",
+                        "question": {"kind": "permission", "agent": "Claude Code", "questions": [{"question": "Bash: npm test"}]},
+                    },
+                )
+
+            t4 = threading.Thread(target=_wait_q4, daemon=True)
+            t4.start()
+            _pump_present()
+            time.sleep(0.2)
+            ws.eval_js("document.querySelector('.q-opt-btn.q-approve').click()")
+            t4.join(timeout=5)
+            self.assertIn("q4", result_box)
+            self.assertEqual(result_box["q4"]["action"], "approve")
+
+            js_errors = [str(ev.get("params")) for ev in ws.events if ev.get("method") == "Runtime.exceptionThrown"]
+            self.assertEqual(js_errors, [], f"Uncaught JS errors: {js_errors}")
+        finally:
+            broker.clear_all_skip()
+            if ws is not None:
+                ws.close()
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                proc.kill()
+            srv.shutdown()
+            srv.server_close()
+            shutil.rmtree(tmp_prof, ignore_errors=True)
+            mascot_app.LocalMascotHTTPHandler.signals = old_sig
+            mascot_app.LocalMascotHTTPHandler.get_models = old_gm
+            mascot_app.LocalMascotHTTPHandler.broker = old_br
+
+
+class TestQuestionBrokerAndSecurity(unittest.TestCase):
+    def test_blocking_roundtrip_and_timeout(self) -> None:
+        presented: list[dict] = []
+        expired: list[str] = []
+        broker = mascot_app.QuestionBroker(on_present=presented.append, on_expired=expired.append)
+        old_br = mascot_app.LocalMascotHTTPHandler.broker
+        mascot_app.LocalMascotHTTPHandler.broker = broker
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), mascot_app.LocalMascotHTTPHandler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            def req(method: str, path: str, body: dict | None = None, origin: str | None = None, timeout: float = 5.0):
+                raw = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+                headers = {"Content-Type": "application/json"} if raw is not None else {}
+                if origin is not None:
+                    headers["Origin"] = origin
+                r = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=raw, headers=headers, method=method)
+                try:
+                    with urllib.request.urlopen(r, timeout=timeout) as resp:
+                        return resp.status, json.loads(resp.read().decode("utf-8"))
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read().decode("utf-8"))
+
+            # Cross-origin blocked on all question & focus endpoints
+            st_g, _ = req("GET", "/api/question/active", origin="https://evil.example")
+            self.assertEqual(st_g, 403)
+            for p in ("/api/question", "/api/question/answer", "/api/focus_input"):
+                st_p, _ = req("POST", p, {}, origin="https://evil.example")
+                self.assertEqual(st_p, 403, f"Expected 403 for evil Origin on {p}")
+
+            # Concurrent round-trip resolves quickly (<0.5s)
+            box: dict = {}
+            t0 = time.monotonic()
+
+            def _submit():
+                box["st"], box["res"] = req(
+                    "POST",
+                    "/api/question?wait=1&timeout=5",
+                    {"source": "antigravity", "summary": "계속할까요?", "options": ["네", "아니요"]},
+                    timeout=8.0,
+                )
+
+            th = threading.Thread(target=_submit, daemon=True)
+            th.start()
+            for _ in range(40):
+                st_a, act = req("GET", "/api/question/active")
+                if st_a == 200 and act.get("active"):
+                    qid = act["active"]["question_id"]
+                    st_ans, ans = req("POST", "/api/question/answer", {"question_id": qid, "action": "answer", "text": "네"})
+                    self.assertEqual(st_ans, 200)
+                    self.assertTrue(ans["resolved"])
+                    break
+                time.sleep(0.02)
+            th.join(timeout=3)
+            elapsed = time.monotonic() - t0
+            self.assertLess(elapsed, 0.8)
+            self.assertEqual(box["st"], 200)
+            self.assertEqual(box["res"]["action"], "answer")
+            self.assertEqual(box["res"]["text"], "네")
+
+            # Timeout returns action="timeout" cleanly
+            st_to, res_to = req(
+                "POST",
+                "/api/question?wait=1&timeout=0.5",
+                {"source": "codex", "summary": "타임아웃 테스트?"},
+                timeout=5.0,
+            )
+            self.assertEqual(st_to, 200)
+            self.assertEqual(res_to["action"], "timeout")
+            self.assertEqual(len(expired), 1)
+        finally:
+            broker.clear_all_skip()
+            srv.shutdown()
+            srv.server_close()
+            mascot_app.LocalMascotHTTPHandler.broker = old_br
+
+
+class TestInteractiveQuestionHooks(unittest.TestCase):
+    def test_extract_question_from_text_and_toast(self) -> None:
+        q1 = stop_hook.extract_question_from_text("다음 중 어떤 방식으로 진행할까요?\n1. 자동 실행\n2. 미리보기")
+        self.assertIsNotNone(q1)
+        self.assertEqual(q1["options"], ["자동 실행", "미리보기"])
+
+        q2 = stop_hook.extract_question_from_text("1. React\n2. Vue\n어느 프레임워크를 원하시나요?")
+        self.assertIsNotNone(q2)
+        self.assertEqual(q2["options"], ["React", "Vue"])
+
+        q3 = stop_hook.extract_question_from_text("변경 사항을 바로 적용할까요?")
+        self.assertIsNotNone(q3)
+        self.assertEqual(len(q3["options"]), 2)
+
+        # Code block containing `?` followed by completion statement must NOT trigger
+        self.assertIsNone(
+            stop_hook.extract_question_from_text("```js\nconst ok = a ? 1 : 0;\n```\n수정을 완료했습니다.")
+        )
+
+        # Toast question helper
+        tq = nw._detect_toast_question("🟠 Claude Code", "claude", ["승인 필요", "Bash 명령을 실행할까요?"])
+        self.assertIsNotNone(tq)
+        self.assertEqual(tq["persona"], "claude")
+        self.assertEqual(len(tq["questions"][0]["options"]), 2)
+
+    def _run_hook(self, argv: list[str], stdin_obj: dict | None, mock_answer: dict | None) -> str:
+        buf = io.StringIO()
+        raw_in = json.dumps(stdin_obj, ensure_ascii=False) if stdin_obj is not None else ""
+        with mock.patch.object(sys, "argv", ["antigravity_stop_hook.py", *argv]), mock.patch.object(
+            sys, "stdin", io.StringIO(raw_in)
+        ), mock.patch.object(stop_hook, "is_persona_enabled", return_value=True), mock.patch.object(
+            stop_hook, "is_bubble_reply_enabled", return_value=True
+        ), mock.patch.object(stop_hook, "ensure_daemon_running", return_value=True), mock.patch.object(
+            stop_hook, "ask_daemon_question", return_value=mock_answer
+        ), mock.patch.object(sys, "stdout", buf):
+            stop_hook.main()
+        return buf.getvalue()
+
+    def test_antigravity_pre_tool_use_schema(self) -> None:
+        ag_in = {
+            "hookEventName": "PreToolUse",
+            "toolCall": {
+                "name": "ask_question",
+                "args": {"questions": [{"question": "어떤 DB를 쓸까요?", "options": ["SQLite", "Postgres"], "is_multi_select": False}]},
+            },
+        }
+        out = json.loads(
+            self._run_hook(
+                ["--agent", "Antigravity", "--event", "PreToolUse"],
+                ag_in,
+                {"action": "answer", "answers": {"어떤 DB를 쓸까요?": "SQLite"}, "text": "SQLite"},
+            )
+        )
+        self.assertEqual(set(out.keys()), {"decision", "reason"})
+        self.assertEqual(out["decision"], "deny")
+        self.assertIn("SQLite", out["reason"])
+
+        out_skip = json.loads(self._run_hook(["--agent", "Antigravity", "--event", "PreToolUse"], ag_in, {"action": "skip"}))
+        self.assertEqual(out_skip, {})
+
+    def test_claude_pre_tool_use_permission_and_elicitation_schemas(self) -> None:
+        # AskUserQuestion -> updatedInput.answers
+        ask_in = {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "AskUserQuestion",
+            "tool_input": {
+                "questions": [
+                    {
+                        "question": "Which framework?",
+                        "header": "Framework",
+                        "options": [{"label": "React"}, {"label": "Vue"}],
+                        "multiSelect": False,
+                    }
+                ]
+            },
+        }
+        ask_out = json.loads(
+            self._run_hook(
+                ["--agent", "Claude Code", "--event", "PreToolUse"],
+                ask_in,
+                {"action": "answer", "answers": {"Which framework?": "React"}},
+            )
+        )
+        self.assertEqual(ask_out["hookSpecificOutput"]["permissionDecision"], "allow")
+        self.assertEqual(ask_out["hookSpecificOutput"]["updatedInput"]["answers"], {"Which framework?": "React"})
+
+        # AskUserQuestion skip -> empty stdout (falls back to native UI)
+        self.assertEqual(self._run_hook(["--agent", "Claude Code", "--event", "PreToolUse"], ask_in, {"action": "skip"}), "")
+
+        # ExitPlanMode approve & deny
+        plan_in = {"hook_event_name": "PreToolUse", "tool_name": "ExitPlanMode", "tool_input": {"plan": "1. Edit"}}
+        plan_ok = json.loads(self._run_hook(["--agent", "Claude Code", "--event", "PreToolUse"], plan_in, {"action": "approve"}))
+        self.assertEqual(plan_ok["hookSpecificOutput"]["permissionDecision"], "allow")
+        self.assertEqual(plan_ok["hookSpecificOutput"]["updatedInput"], {"plan": "1. Edit"})
+        plan_no = json.loads(
+            self._run_hook(["--agent", "Claude Code", "--event", "PreToolUse"], plan_in, {"action": "deny", "text": "테스트 추가"})
+        )
+        self.assertEqual(plan_no["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(plan_no["hookSpecificOutput"]["permissionDecisionReason"], "테스트 추가")
+
+        # PermissionRequest on AskUserQuestion -> empty stdout (prevent duplicate prompt)
+        self.assertEqual(
+            self._run_hook(
+                ["--agent", "Claude Code", "--event", "PermissionRequest"],
+                {"hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": {}},
+                {"action": "approve"},
+            ),
+            "",
+        )
+
+        # PermissionRequest on Bash -> decision.behavior only
+        perm_ok = json.loads(
+            self._run_hook(
+                ["--agent", "Claude Code", "--event", "PermissionRequest"],
+                {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "pytest"}},
+                {"action": "approve"},
+            )
+        )
+        self.assertEqual(perm_ok["hookSpecificOutput"]["decision"], {"behavior": "allow"})
+
+        # Elicitation form coercion
+        elic_in = {
+            "hook_event_name": "Elicitation",
+            "mode": "form",
+            "message": "설정 입력",
+            "requested_schema": {
+                "type": "object",
+                "properties": {
+                    "confirm": {"type": "boolean", "title": "Confirm"},
+                    "retries": {"type": "integer", "title": "Retries"},
+                },
+            },
+        }
+        elic_out = json.loads(
+            self._run_hook(
+                ["--agent", "Claude Code", "--event", "Elicitation"],
+                elic_in,
+                {"action": "answer", "answers": {"Confirm": "true", "Retries": "3"}},
+            )
+        )
+        self.assertEqual(elic_out["hookSpecificOutput"]["action"], "accept")
+        self.assertEqual(elic_out["hookSpecificOutput"]["content"], {"confirm": True, "retries": 3})
+
+    def test_codex_permission_stop_and_installer_idempotency(self) -> None:
+        cx_perm = json.loads(
+            self._run_hook(
+                ["--agent", "Codex", "--event", "PermissionRequest"],
+                {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "ls"}},
+                {"action": "deny", "text": "차단"},
+            )
+        )
+        dec = cx_perm["hookSpecificOutput"]["decision"]
+        self.assertEqual(set(dec.keys()), {"behavior", "message"})
+        self.assertEqual(dec["behavior"], "deny")
+
+        cx_stop = json.loads(
+            self._run_hook(
+                ["--agent", "Codex", "--event", "Stop"],
+                {"hook_event_name": "Stop", "last_assistant_message": "계속 진행할까요?"},
+                {"action": "answer", "answers": {"계속 진행할까요?": "네, 진행해주세요"}, "text": "네, 진행해주세요"},
+            )
+        )
+        self.assertEqual(cx_stop, {"decision": "block", "reason": "네, 진행해주세요"})
+
+        # Installer idempotency across all 4 config files
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            ag_hooks = base / "hooks.json"
+            cl_dir = base / ".claude"
+            cl_cfg = cl_dir / "settings.json"
+            cx_dir = base / ".codex"
+            cx_toml = cx_dir / "config.toml"
+            cx_hooks = cx_dir / "hooks.json"
+            cl_dir.mkdir()
+            cx_dir.mkdir()
+            cl_cfg.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo user"}]}]}}), encoding="utf-8")
+            cx_hooks.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo keep"}]}]}}), encoding="utf-8")
+            with mock.patch.object(install_hook, "HOOKS_JSON", ag_hooks), mock.patch.object(
+                install_hook, "CLAUDE_DIR", cl_dir
+            ), mock.patch.object(install_hook, "CLAUDE_SETTINGS_JSON", cl_cfg), mock.patch.object(
+                install_hook, "CODEX_DIR", cx_dir
+            ), mock.patch.object(install_hook, "CODEX_CONFIG_TOML", cx_toml), mock.patch.object(
+                install_hook, "CODEX_HOOKS_JSON", cx_hooks
+            ):
+                for _ in range(2):
+                    install_hook.install_antigravity(Path("/usr/bin/python3"))
+                    install_hook.install_claude_code(Path("/usr/bin/python3"))
+                    install_hook.install_codex(Path("/usr/bin/python3"))
+
+            ag_data = json.loads(ag_hooks.read_text(encoding="utf-8"))
+            self.assertIn("PreToolUse", ag_data["antigravity-chan-notifier"])
+            self.assertIn("Stop", ag_data["antigravity-chan-notifier"])
+            cl_data = json.loads(cl_cfg.read_text(encoding="utf-8"))
+            self.assertEqual(len(cl_data["hooks"]["PreToolUse"]), 2)  # 1 user + 1 ours
+            self.assertEqual(len(cl_data["hooks"]["PermissionRequest"]), 1)
+            self.assertEqual(len(cl_data["hooks"]["Elicitation"]), 1)
+            self.assertEqual(len(cl_data["hooks"]["Stop"]), 1)
+            cx_data = json.loads(cx_hooks.read_text(encoding="utf-8"))
+            self.assertEqual(len(cx_data["hooks"]["PermissionRequest"]), 1)
+            self.assertEqual(len(cx_data["hooks"]["Stop"]), 2)  # 1 user + 1 ours
+            tomllib.loads(cx_toml.read_text(encoding="utf-8"))
+
+
+class TestAICharacterPipelineAndQA(unittest.TestCase):
+    def test_generate_3d_character_payloads_backup_and_dry_run(self) -> None:
+        tools_dir = str(ROOT / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import generate_3d_character as gen3d
+
+        # Meshy single-view vs multi-view
+        u1, p1 = gen3d.build_meshy_generate_payload(["https://example.com/front.png"])
+        self.assertTrue(u1.endswith("/image-to-3d"))
+        self.assertEqual(p1["image_url"], "https://example.com/front.png")
+        self.assertFalse(p1["enable_pbr"])
+
+        u3, p3 = gen3d.build_meshy_generate_payload(["f.png", "l.png", "b.png"])
+        self.assertTrue(u3.endswith("/multi-image-to-3d"))
+        self.assertEqual(p3["image_urls"], ["f.png", "l.png", "b.png"])
+
+        ur, pr = gen3d.build_meshy_rig_payload("task_123", height_meters=1.68)
+        self.assertTrue(ur.endswith("/rigging"))
+        self.assertEqual(pr["height_meters"], 1.68)
+
+        ua, pa = gen3d.build_meshy_animation_payload("rig_456", "dance")
+        self.assertTrue(ua.endswith("/animations"))
+        self.assertEqual(pa["action_id"], gen3d.MESHY_ANIMATION_PRESETS["dance"])
+
+        # Tripo single-view vs multi-view + rig + retarget
+        tu1, tp1 = gen3d.build_tripo_generate_payload([{"type": "png", "file_token": "tok1"}])
+        self.assertTrue(tu1.endswith("/task"))
+        self.assertEqual(tp1["type"], "image_to_model")
+
+        tu3, tp3 = gen3d.build_tripo_generate_payload(
+            [{"type": "png", "file_token": "t1"}, {"type": "png", "file_token": "t2"}, {"type": "png", "file_token": "t3"}]
+        )
+        self.assertEqual(tp3["type"], "multiview_to_model")
+        self.assertEqual(len(tp3["files"]), 4)
+        self.assertEqual(tp3["files"][3], {})
+
+        _, trp = gen3d.build_tripo_rig_payload("m_1")
+        self.assertEqual(trp["type"], "animate_rig")
+        _, tap = gen3d.build_tripo_retarget_payload("r_1", "walk")
+        self.assertEqual(tap["animation"], "preset:walk")
+
+        # Backup safety + .env loader + dry-run CLI
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            glb = base / "walk.glb"
+            glb.write_bytes(b"original-glb-bytes")
+            bak1 = gen3d.backup_before_overwrite(glb)
+            bak2 = gen3d.backup_before_overwrite(glb)
+            self.assertIsNotNone(bak1)
+            self.assertIsNotNone(bak2)
+            self.assertNotEqual(bak1, bak2)
+            self.assertEqual(bak1.read_bytes(), b"original-glb-bytes")
+
+            (base / ".env").write_text('MESHY_API_KEY="test_meshy_val"\n', encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("MESHY_API_KEY", None)
+                self.assertEqual(gen3d.load_dotenv_key("MESHY_API_KEY", root=base), "test_meshy_val")
+
+            proc_m = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "generate_3d_character.py"), "--provider", "meshy", "--images", "f.png", "l.png", "--out-dir", str(base / "out"), "--animations", "walk,dance", "--dry-run"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            dry_m = json.loads(proc_m.stdout)
+            self.assertEqual(dry_m["provider"], "meshy")
+            self.assertTrue(dry_m["dry_run"])
+            self.assertEqual([s["step"] for s in dry_m["steps"]], ["generate", "rig", "animate:walk", "animate:dance"])
+
+            proc_t = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "generate_3d_character.py"), "--provider", "tripo", "--images", "f.png", "--out-dir", str(base / "out2"), "--animations", "walk", "--dry-run"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            dry_t = json.loads(proc_t.stdout)
+            self.assertEqual(dry_t["provider"], "tripo")
+            self.assertEqual([s["step"] for s in dry_t["steps"]], ["generate", "rig", "animate:walk"])
+
+    def test_qa_blind_ab_comparison_randomization_and_answer_key(self) -> None:
+        tools_dir = str(ROOT / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import qa_6view_ab
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            img1 = base / "v1_old.png"
+            img2 = base / "v2_new.png"
+            Image.new("RGBA", (120, 160), (200, 60, 60, 255)).save(img1)
+            Image.new("RGBA", (120, 160), (60, 180, 220, 255)).save(img2)
+
+            out_dir = base / "ab"
+            key = qa_6view_ab.create_blind_ab_comparison(img1, img2, out_dir, seed=7)
+            sheet_p = Path(key["sheet"])
+            self.assertTrue(sheet_p.is_file())
+            self.assertTrue((out_dir / "answer_key.json").is_file())
+            self.assertEqual(set(key["mapping"].keys()), {"Candidate A", "Candidate B"})
+            self.assertEqual(set(key["mapping"].values()), {str(img1), str(img2)})
+            with Image.open(sheet_p) as sh:
+                self.assertGreater(sh.width, 240)
+                self.assertGreater(sh.height, 160)
+
+    def test_e2e_facial_filters_toon3d_expressions_dance_and_sd_rig(self) -> None:
+        reg_models = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))["models"]
+        by_id = {m["id"]: m for m in reg_models}
+
+        sigs = mascot_app.BridgeSignals()
+        old_sig = mascot_app.LocalMascotHTTPHandler.signals
+        old_gm = mascot_app.LocalMascotHTTPHandler.get_models
+        mascot_app.LocalMascotHTTPHandler.signals = sigs
+        mascot_app.LocalMascotHTTPHandler.get_models = staticmethod(lambda: reg_models)
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), mascot_app.LocalMascotHTTPHandler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        tmp_prof = tempfile.mkdtemp(prefix="ag_ai_e2e_")
+        proc = subprocess.Popen(
+            [
+                "google-chrome",
+                "--headless=new",
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--enable-webgl",
+                "--ignore-gpu-blocklist",
+                "--use-gl=angle",
+                "--use-angle=swiftshader",
+                "--enable-unsafe-swiftshader",
+                "--window-size=640,560",
+                "--remote-debugging-port=0",
+                f"--user-data-dir={tmp_prof}",
+                f"http://127.0.0.1:{port}/index.html",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+        ws: _SimpleCDPClient | None = None
+        try:
+            dt_port = None
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                pf = Path(tmp_prof) / "DevToolsActivePort"
+                if pf.exists():
+                    lines = pf.read_text().splitlines()
+                    if lines:
+                        dt_port = int(lines[0])
+                        break
+                time.sleep(0.1)
+            self.assertIsNotNone(dt_port, "DevToolsActivePort missing")
+            targets = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{dt_port}/json/list", timeout=5).read())
+            page = next(t for t in targets if t.get("type") == "page")
+            ws = _SimpleCDPClient(page["webSocketDebuggerUrl"])
+            ws.call("Runtime.enable")
+            for _ in range(80):
+                if ws.eval_js("Boolean(window.__MASCOT_READY__)"):
+                    break
+                time.sleep(0.15)
+            else:
+                self.fail("index.html did not become ready")
+
+            # 1) Verify facial_filter.js (OneEuroFilter, DualConditionBlinkGate, VoiceNoiseGate, Hangul/English charToViseme)
+            ff = ws.eval_js(
+                """(() => {
+                    const F = window.__FACIAL_FILTERS__;
+                    const euro = new F.OneEuroFilter({ minCutoff: 1.0, beta: 0.2 });
+                    let rawJitter = 0, filtJitter = 0, prevF = 0;
+                    for (let i = 0; i < 40; i++) {
+                        const raw = (i % 2 === 0 ? 0.08 : -0.08);
+                        const v = euro.filter(raw, 1 / 60);
+                        if (i > 4) { rawJitter += Math.abs(raw); filtJitter += Math.abs(v - prevF); }
+                        prevF = v;
+                    }
+                    const blink = new F.DualConditionBlinkGate();
+                    // Head tilt gives false high blinkScore while EAR stays open -> must reject!
+                    const falseTilt = blink.update({ ear: 0.34, blinkScore: 0.92, headYawRad: 0.35, dt: 0.05 });
+                    // Real blink: both EAR low AND blinkScore high -> must trigger!
+                    blink.update({ ear: 0.14, blinkScore: 0.85, headYawRad: 0, dt: 0.03 });
+                    const realBlink = blink.update({ ear: 0.12, blinkScore: 0.90, headYawRad: 0, dt: 0.04 });
+
+                    const gate = new F.VoiceNoiseGate();
+                    // Short impulsive keyboard clack (high-frequency dominated) -> rejected
+                    const clack = gate.update({ rms: 0.20, voiceBandEnergy: 0.05, highFreqEnergy: 0.45, dt: 0.02 });
+                    // Sustained voice (300-3400Hz band dominated) -> opens gate
+                    let voice = { speaking: false, openness: 0 };
+                    for (let i = 0; i < 6; i++) {
+                        voice = gate.update({ rms: 0.22, voiceBandEnergy: 0.35, highFreqEnergy: 0.05, dt: 0.02 });
+                    }
+
+                    return {
+                        jitterReduced: filtJitter < rawJitter * 0.45,
+                        falseTilt,
+                        realBlink,
+                        clackSpeaking: clack.speaking,
+                        clackOpen: clack.openness,
+                        voiceSpeaking: voice.speaking,
+                        voiceOpen: voice.openness,
+                        vGa: F.charToViseme('가').viseme,
+                        vGu: F.charToViseme('구').viseme,
+                        vGi: F.charToViseme('기').viseme,
+                        vGo: F.charToViseme('고').viseme,
+                        vGe: F.charToViseme('게').viseme,
+                        vEnO: F.charToViseme('o').viseme,
+                    };
+                })()"""
+            )
+            self.assertTrue(ff["jitterReduced"], f"OneEuroFilter did not attenuate jitter: {ff}")
+            self.assertEqual(ff["falseTilt"], 0)
+            self.assertGreater(ff["realBlink"], 0.5)
+            self.assertFalse(ff["clackSpeaking"])
+            self.assertEqual(ff["clackOpen"], 0)
+            self.assertTrue(ff["voiceSpeaking"])
+            self.assertGreater(ff["voiceOpen"], 0.3)
+            self.assertEqual((ff["vGa"], ff["vGu"], ff["vGi"], ff["vGo"], ff["vGe"], ff["vEnO"]), ("aa", "ou", "ih", "oh", "ee", "oh"))
+
+            # 2) Verify Toon3D clay mode, bind-pose face shader differences, dance clavicle lift & foot grounding
+            payload_3d = {
+                "model": by_id["antigravity-3d"],
+                "mood": "happy",
+                "motion": "taskbar_walk",
+                "pose": "dance",
+                "framing_mode": "full",
+                "bubble_side": "left",
+                "anchor": "bottom",
+                "greeting": "테스트",
+                "summary": "가나다라마바사",
+                "duration_ms": 0,
+            }
+            ws.eval_js(f"window.showMascot({json.dumps(payload_3d, ensure_ascii=False)})", await_promise=True)
+            time.sleep(0.3)
+
+            t3d_info = ws.eval_js(
+                """(() => {
+                    const c = window.__DEBUG_CTRLS__.toon3dCtrl;
+                    c.setPose('dance');
+                    const samples = [];
+                    for (let i = 0; i < 24; i++) {
+                        c._step(0.05);
+                        if (window.__TOON3D_TELEMETRY__) samples.push({ ...window.__TOON3D_TELEMETRY__ });
+                    }
+                    // Capture clay vs textured and normal vs smile+mouth face pixels
+                    c.setPose('stand');
+                    c.setViewYaw(0);
+                    c.camera.fov = 18;
+                    c.camera.position.set(0, 1.52, 1.48);
+                    c.camera.lookAt(0, 1.48, 0);
+                    c.camera.updateProjectionMatrix();
+
+                    const snap = () => {
+                        c._step(0.016);
+                        c.renderer.render(c.scene, c.camera);
+                        return document.getElementById('toon3d-canvas').toDataURL('image/png');
+                    };
+                    c.setClayMode(false);
+                    c.setExpressionOverride({ blink: 0, smile: 0, blush: 0, mouthOpen: 0, mouthWidth: 0.8, panic: 0 });
+                    const imgNormal = snap();
+                    c.setExpressionOverride({ blink: 0, smile: 1.0, blush: 0.9, mouthOpen: 0.95, mouthWidth: 0.92, panic: 0 });
+                    const imgSmileOpen = snap();
+                    c.setClayMode(true);
+                    const imgClay = snap();
+                    c.setClayMode(false);
+                    c.setExpressionOverride(null);
+                    return { samples, imgNormal, imgSmileOpen, imgClay };
+                })()"""
+            )
+            samples = t3d_info["samples"]
+            self.assertGreaterEqual(len(samples), 20)
+            max_foot = max(abs(s["footMinY"]) for s in samples)
+            self.assertLess(max_foot, 0.08, f"Foot contact grounding drifted during dance: {max_foot}")
+            clav_span = max(abs(s["clavicleL"]) for s in samples) + max(abs(s["clavicleR"]) for s in samples)
+            self.assertGreater(clav_span, 0.05, f"Expected clavicle lift coupling during dance, got span={clav_span}")
+            self.assertNotEqual(t3d_info["imgNormal"], t3d_info["imgSmileOpen"], "3D face shader did not alter rendered face pixels!")
+            self.assertNotEqual(t3d_info["imgNormal"], t3d_info["imgClay"], "Clay preview mode did not alter rendered pixels!")
+
+            # 3) Verify SDChibiController curved hair ribbon bend, depth parallax & vowel lip-sync
+            payload_sd = {
+                "model": by_id["hisui-tenya"],
+                "mood": "happy",
+                "motion": "taskbar_bust_lean",
+                "framing_mode": "full",
+                "bubble_side": "left",
+                "anchor": "bottom",
+                "greeting": "테스트",
+                "summary": "구아아아",
+                "duration_ms": 0,
+            }
+            ws.eval_js(f"window.showMascot({json.dumps(payload_sd, ensure_ascii=False)})", await_promise=True)
+            time.sleep(0.25)
+            sd_info = ws.eval_js(
+                """(() => {
+                    const sd = window.__DEBUG_CTRLS__.sdCtrl;
+                    sd.setPointer(0.95, 0.1);
+                    sd.setTalking(true);
+                    sd.setViseme('aa', 0.95, 0.92);
+                    for (let i = 0; i < 20; i++) sd._step(0.03);
+                    const stAA = { ...window.__SD_STATE__ };
+                    sd.setViseme('ou', 0.72, 0.36);
+                    for (let i = 0; i < 12; i++) sd._step(0.03);
+                    const stOU = { ...window.__SD_STATE__ };
+                    return { stAA, stOU };
+                })()"""
+            )
+            self.assertLess(sd_info["stAA"]["parallaxBackX"], 0, "Back hair must shift opposite to rightward gaze for depth parallax")
+            self.assertGreater(sd_info["stAA"]["parallaxHeadX"], 0, "Head stack must shift forward with rightward gaze")
+            self.assertGreater(abs(sd_info["stAA"]["hairMeshBendX"]), 0.5, "Curved hair mesh ribbon should bend on head turn")
+            self.assertGreater(sd_info["stAA"]["mouthScaleX"], sd_info["stOU"]["mouthScaleX"], "AA vowel should be wider than OU vowel on SD mouth")
+
+            # 4) Verify Live2D vowel lip-sync + post-talk mouthForm recovery, petting recovery & 0-lag glasses alignment
+            payload_l2d = {
+                "model": by_id["fubuki-live2d"],
+                "mood": "happy",
+                "motion": "taskbar_bust_lean",
+                "framing_mode": "bust",
+                "bubble_side": "left",
+                "anchor": "bottom",
+                "greeting": "QA",
+                "summary": "",
+                "duration_ms": 0,
+            }
+            ws.eval_js(f"window.showMascot({json.dumps(payload_l2d)})", await_promise=True)
+            time.sleep(0.3)
+            l2d_states = ws.eval_js(
+                """(() => {
+                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
+                    const step = (n) => { for (let i = 0; i < n; i++) l._flushModelUpdate(l.currentModel, 16); return { ...window.__LIVE2D_STATE__ }; };
+                    l.setTalking(true);
+                    l.setViseme('aa', 0.96, 0.15);
+                    const stAA = step(14);
+                    l.setViseme('ou', 0.72, -0.65);
+                    const stOU = step(14);
+                    l.setTalking(false);
+                    const stPostTalk = step(24);
+                    l.setPetting(0.95, 0.4);
+                    const stPet = step(12);
+                    l.setPetting(0, 0);
+                    const stPostPet = step(12);
+                    return { stAA, stOU, stPostTalk, stPet, stPostPet };
+                })()"""
+            )
+            self.assertGreater(l2d_states["stAA"]["mouthOpen"], 0.7)
+            self.assertLess(l2d_states["stOU"]["mouthForm"], -0.4)
+            self.assertLess(l2d_states["stPostTalk"]["mouthOpen"], 0.05)
+            self.assertGreater(l2d_states["stPostTalk"]["mouthForm"], 0.3, "Post-talk ParamMouthForm stuck pouting!")
+            self.assertLess(l2d_states["stPet"]["eyeL"], 0.1)
+            self.assertGreater(l2d_states["stPostPet"]["eyeL"], 0.7)
+
+            payload_gl = {
+                "model": by_id["fubuki-glasses-live2d"],
+                "mood": "happy",
+                "motion": "taskbar_bust_lean",
+                "framing_mode": "bust",
+                "bubble_side": "left",
+                "anchor": "bottom",
+                "greeting": "QA",
+                "summary": "",
+                "duration_ms": 0,
+            }
+            ws.eval_js(f"window.showMascot({json.dumps(payload_gl)})", await_promise=True)
+            time.sleep(0.3)
+            gl_data_url = ws.eval_js(
+                """(() => {
+                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
+                    l.setPointer(1.0, -0.25);
+                    for (let i = 0; i < 24; i++) l._flushModelUpdate(l.currentModel, 16);
+                    l.app.renderer.render(l.app.stage);
+                    return document.getElementById('live2d-canvas').toDataURL('image/png');
+                })()"""
+            )
+            _, b64_gl = gl_data_url.split(",", 1)
+            gl_im = Image.open(io.BytesIO(base64.b64decode(b64_gl))).convert("RGB")
+            red_l, red_r, teal_l, teal_r = [], [], [], []
+            for yy in range(360):
+                for xx in range(360):
+                    rr, gg, bb = gl_im.getpixel((xx, yy))
+                    if rr > 170 and gg < 70 and bb < 80:
+                        (red_l if xx < 180 else red_r).append((xx, yy))
+                    if gg > 130 and bb > 130 and rr < 95 and 140 < yy < 320:
+                        (teal_l if xx < 180 else teal_r).append((xx, yy))
+            self.assertTrue(red_l and red_r and teal_l and teal_r, "Expected glasses and iris pixels in Live2D render")
+            import math as _math
+            _avg = lambda pts: (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
+            rl, rr_pt, tl, tr_pt = _avg(red_l), _avg(red_r), _avg(teal_l), _avg(teal_r)
+            ang_g = _math.degrees(_math.atan2(rr_pt[1] - rl[1], rr_pt[0] - rl[0]))
+            ang_e = _math.degrees(_math.atan2(tr_pt[1] - tl[1], tr_pt[0] - tl[0]))
+            self.assertLess(abs(ang_g - ang_e), 3.0, f"Glasses angle ({ang_g:.1f} deg) desynced from eyes ({ang_e:.1f} deg)!")
+
+            js_errors = [str(ev.get("params")) for ev in ws.events if ev.get("method") == "Runtime.exceptionThrown"]
+            self.assertEqual(js_errors, [], f"Uncaught JS errors: {js_errors}")
+        finally:
+            if ws is not None:
+                ws.close()
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                proc.kill()
+            srv.shutdown()
+            srv.server_close()
+            shutil.rmtree(tmp_prof, ignore_errors=True)
+            mascot_app.LocalMascotHTTPHandler.signals = old_sig
+            mascot_app.LocalMascotHTTPHandler.get_models = old_gm
+
+
+if __name__ == "__main__":
+    unittest.main()

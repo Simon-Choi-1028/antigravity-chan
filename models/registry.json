@@ -13,6 +13,18 @@
       "rigGlb": "/models/antigravity-3d/rig.glb",
       "hasPrismHalo": true,
       "targetHeight": 1.64,
+      "faceRig": {
+        "eyeX": 0.056,
+        "eyeY": 1.696,
+        "eyeRX": 0.036,
+        "eyeRY": 0.024,
+        "mouthY": 1.624,
+        "mouthRX": 0.017,
+        "mouthRY": 0.010,
+        "cheekX": 0.062,
+        "cheekY": 1.662,
+        "skinRGB": [241, 206, 190]
+      },
       "greetings": {
         "happy": ["산책하면서 보고드려요! ✨", "안티그래비티-쨩 3D 등장!"],
         "explain": ["요청하신 작업 끝났어요."],
@@ -31,6 +43,18 @@
       "walkGlb": "/models/codex-3d/walk.glb",
       "rigGlb": "/models/codex-3d/rig.glb",
       "targetHeight": 1.66,
+      "faceRig": {
+        "eyeX": 0.050,
+        "eyeY": 1.646,
+        "eyeRX": 0.032,
+        "eyeRY": 0.022,
+        "mouthY": 1.578,
+        "mouthRX": 0.016,
+        "mouthRY": 0.010,
+        "cheekX": 0.056,
+        "cheekY": 1.612,
+        "skinRGB": [241, 211, 199]
+      },
       "greetings": {
         "happy": ["Codex 완료했어요! 🟢"],
         "explain": ["코드 작업 끝났습니다."],
@@ -49,6 +73,18 @@
       "walkGlb": "/models/claude-3d/walk.glb",
       "rigGlb": "/models/claude-3d/rig.glb",
       "targetHeight": 1.66,
+      "faceRig": {
+        "eyeX": 0.058,
+        "eyeY": 1.697,
+        "eyeRX": 0.035,
+        "eyeRY": 0.024,
+        "mouthY": 1.625,
+        "mouthRX": 0.018,
+        "mouthRY": 0.010,
+        "cheekX": 0.062,
+        "cheekY": 1.662,
+        "skinRGB": [244, 202, 179]
+      },
       "greetings": {
         "happy": ["Claude Code 완료했어요! ✳"],
         "explain": ["요청하신 작업 정리해 두었어요."],

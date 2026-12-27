@@ -61,6 +61,8 @@ export class VRM3DController {
     this.talking = false;
     this.ptrX = 0;
     this.ptrY = 0;
+    this.petLevel = 0;
+    this.petDir = 0;
 
     this.headY = 1.40;
     this.chestY = 1.15;
@@ -89,6 +91,7 @@ export class VRM3DController {
       alpha: true,
       antialias,
       premultipliedAlpha: false,
+      preserveDrawingBuffer: true,
     });
     this.renderer.setPixelRatio(antialias ? Math.min(window.devicePixelRatio || 1, 2) : 1);
     this.renderer.setSize(w, h, false);
@@ -205,13 +208,50 @@ export class VRM3DController {
     this._startLoop();
   }
 
+  async preload(modelSpec) {
+    const url = modelSpec?.vrm;
+    if (!url || this.vrmCache.has(url)) return;
+    const gltf = await this.loader.loadAsync(url);
+    const vrm = gltf.userData.vrm;
+    if (!vrm) return;
+    VRMUtils.removeUnnecessaryVertices(gltf.scene);
+    VRMUtils.rotateVRM0(vrm);
+    vrm.scene.traverse((obj) => {
+      obj.frustumCulled = false;
+    });
+    const joints = vrm.springBoneManager?.joints;
+    if (joints) {
+      for (const j of joints) {
+        if (j._agBaseStiff === undefined) {
+          j._agBaseStiff = j.settings?.stiffness ?? 1.0;
+          j._agBaseGrav = j.settings?.gravityPower ?? 0.0;
+        }
+      }
+    }
+    this.vrmCache.set(url, vrm);
+  }
+
   setTalking(v) {
     this.talking = Boolean(v);
+    if (!this.talking) {
+      this.activeViseme = "sil";
+      this.visemeOpen = 0;
+    }
+  }
+
+  setViseme(viseme = "sil", open = 0) {
+    this.activeViseme = String(viseme || "sil");
+    this.visemeOpen = clamp(Number(open) || 0, 0, 1);
   }
 
   setPointer(nx, ny) {
     this.ptrX = clamp(nx, -1, 1);
     this.ptrY = clamp(ny, -1, 1);
+  }
+
+  setPetting(level, dir = 0) {
+    this.petLevel = clamp(level || 0, 0, 1);
+    this.petDir = clamp(dir || 0, -1, 1);
   }
 
   cyclePose() {
@@ -427,10 +467,12 @@ export class VRM3DController {
     } else if (this.anchor === "right") {
       headCraneZ = 0.10;
     }
+    const pet = this.petLevel || 0;
+    const petTilt = pet > 0.02 ? (this.petDir * 0.14 + Math.sin(t * 2.8) * 0.04) * pet : 0;
     this._setRot("spine", 0.03 + 0.015 * breath, 0.04 * sway, anchorLeanZ + 0.025 * sway);
     this._setRot("chest", 0.02 * breath, -0.03 * sway, 0.02 * Math.sin(t * 1.15 - 0.4));
-    this._setRot("neck", 0.03, clamp(this.ptrX * 0.18, -0.22, 0.22), headCraneZ * 0.5 + 0.03 * sway);
-    this._setRot("head", 0.02 + clamp(-this.ptrY * 0.10, -0.14, 0.14), clamp(this.ptrX * 0.24, -0.28, 0.28), headCraneZ * 0.5 + 0.07 * Math.sin(t * 1.2 - 0.5));
+    this._setRot("neck", 0.03, clamp(this.ptrX * 0.18, -0.22, 0.22), headCraneZ * 0.5 + 0.03 * sway + petTilt * 0.35);
+    this._setRot("head", 0.02 + clamp(-this.ptrY * 0.10, -0.14, 0.14) + pet * 0.05, clamp(this.ptrX * 0.24, -0.28, 0.28), headCraneZ * 0.5 + 0.07 * Math.sin(t * 1.2 - 0.5) + petTilt);
 
     // 3. Choose active Desktop Mate pose
     // Default sequence for taskbar_climb: grip taskbar rim (0..0.95s) -> lift right arm & point/wave!
@@ -501,7 +543,7 @@ export class VRM3DController {
       this._curlFingers("right", 0.16, false);
     }
 
-    // 4. VRM Expressions: Blink, Mood, Live Lip-Sync
+    // 4. VRM Expressions: Blink, Mood, Petting Smile, Live Lip-Sync
     const em = vrm.expressionManager;
     if (em) {
       this.blinkTimer -= dt;
@@ -513,17 +555,22 @@ export class VRM3DController {
       if (this.blinkDur > 0) this.blinkDur -= dt;
 
       em.setValue("blink", blinkVal);
-      em.setValue("happy", this.mood === "happy" ? 0.55 : 0.0);
-      em.setValue("relaxed", this.mood === "explain" ? 0.35 : 0.0);
-      em.setValue("surprised", this.mood === "panic" ? 0.90 : 0.0);
+      const baseHappy = this.mood === "happy" ? 0.55 : 0.0;
+      em.setValue("happy", Math.max(baseHappy, pet * 0.92));
+      em.setValue("relaxed", this.mood === "explain" ? Math.max(0.35, pet * 0.45) : pet * 0.35);
+      em.setValue("surprised", this.mood === "panic" && pet < 0.2 ? 0.90 : 0.0);
 
-      if (this.talking && this.mood !== "panic") {
-        const wave = Math.sin(t * 18);
-        em.setValue("aa", Math.max(0, wave) * 0.72);
-        em.setValue("ou", Math.max(0, -wave) * 0.35);
-      } else {
-        em.setValue("aa", 0);
-        em.setValue("ou", 0);
+      const vNames = ["aa", "ih", "ou", "ee", "oh"];
+      if (!this._vrmVisWeights) this._vrmVisWeights = { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 };
+      const vk = 1 - Math.exp(-20 * dt);
+      const curV = (this.talking && this.mood !== "panic") ? (this.activeViseme || "aa") : "sil";
+      const curOpen = (this.talking && this.mood !== "panic")
+        ? (this.visemeOpen > 0.01 ? this.visemeOpen : Math.max(0, Math.sin(t * 18)) * 0.72)
+        : 0;
+      for (const vn of vNames) {
+        const tgt = (curV === vn) ? curOpen * 0.85 : 0;
+        this._vrmVisWeights[vn] += (tgt - this._vrmVisWeights[vn]) * vk;
+        em.setValue(vn, this._vrmVisWeights[vn]);
       }
     }
   }

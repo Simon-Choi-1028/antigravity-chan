@@ -11,8 +11,15 @@
  *   and 'gekkiga' (high-contrast manga ink filter)
  */
 
+import { OneEuroFilter } from "/facial_filter.js";
+
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function softClamp(v, limit) {
+  const lim = Math.max(limit, 1e-6);
+  return lim * Math.tanh(v / lim);
 }
 
 function smoothstep(e0, e1, x) {
@@ -47,6 +54,18 @@ export class Live2DController {
     this.bubbleSide = "left";
     this.talking = false;
     this.talkPhase = 0;
+    this.visemeOpen = 0;
+    this.visemeForm = 0;
+    this.smoothMouthOpen = 0;
+    this.smoothMouthForm = 0;
+    this.smoothMouthFormWeight = 0;
+    this.ptrX = 0;
+    this.ptrY = 0;
+    this.smoothPX = 0;
+    this.smoothPY = 0;
+    this._gazeXFilter = new OneEuroFilter({ minCutoff: 2.0, beta: 0.30, dCutoff: 1.0 });
+    this._gazeYFilter = new OneEuroFilter({ minCutoff: 2.0, beta: 0.30, dCutoff: 1.0 });
+    this._renderedParams = { ax: 0, ay: 0, az: 0, bx: 0, by: 0, bz: 0, breath: 0, eyeL: 1, eyeR: 1, mOpen: 0, mForm: 0 };
     this.clipTime = 0;
     this.totalTime = 0;
     this.motionIdx = 0;
@@ -82,12 +101,6 @@ export class Live2DController {
       });
       this.app.ticker.maxFPS = 120;
       this.viewH = viewH;
-      this.app.ticker.add(() => {
-        if (!this.active || !this.activeHalo || !this.currentModel) return;
-        if (this.currentFraming?.haloAttachToEyes || this.currentFraming?.haloTrackEyes) {
-          this._updateHalo(this.currentModel.internalModel?.coreModel);
-        }
-      }, this, PIXI.UPDATE_PRIORITY.LOW);
     } else if (this.viewH !== viewH || Math.abs((this.app.renderer.resolution || 1) - targetRes) > 0.01) {
       this.viewH = viewH;
       this.app.renderer.resolution = targetRes;
@@ -97,23 +110,28 @@ export class Live2DController {
 
   _computeWindVector(anchor, t, ct, includeImpulse = true) {
     const imp = includeImpulse && ct < 0.8 ? Math.exp(-4.2 * ct) * Math.cos(9.5 * ct) : 0;
+    const petWind = this.petLevel > 0.02 ? (this.petDir * 0.45 + Math.sin(t * 2.6) * 0.22) * this.petLevel : 0;
+    let wx = 0.07 * Math.sin(t * 1.6) + petWind;
+    let wy = -0.80 * imp;
     if (anchor === "left") {
-      return { x: -2.15 + 0.14 * Math.sin(t * 2.0), y: -0.68 - 0.55 * imp };
-    }
-    if (anchor === "right") {
-      return { x: 2.15 + 0.14 * Math.sin(t * 2.0), y: -0.68 - 0.55 * imp };
-    }
-    if (anchor === "top") {
+      wx = -2.15 + 0.14 * Math.sin(t * 2.0) + petWind;
+      wy = -0.68 - 0.55 * imp;
+    } else if (anchor === "right") {
+      wx = 2.15 + 0.14 * Math.sin(t * 2.0) + petWind;
+      wy = -0.68 - 0.55 * imp;
+    } else if (anchor === "top") {
       const asym = this.bubbleSide === "left" ? 0.36 : -0.36;
-      return { x: asym + 0.28 * Math.sin(t * 1.5), y: -2.35 + 0.55 * imp };
+      wx = asym + 0.28 * Math.sin(t * 1.5) + petWind;
+      wy = -2.35 + 0.55 * imp;
+    } else if (anchor === "bl") {
+      wx = -0.32 + 0.08 * Math.sin(t * 1.8) + petWind;
+      wy = -0.75 * imp;
+    } else if (anchor === "br") {
+      wx = 0.32 + 0.08 * Math.sin(t * 1.8) + petWind;
+      wy = -0.75 * imp;
     }
-    if (anchor === "bl") {
-      return { x: -0.32 + 0.08 * Math.sin(t * 1.8), y: -0.75 * imp };
-    }
-    if (anchor === "br") {
-      return { x: 0.32 + 0.08 * Math.sin(t * 1.8), y: -0.75 * imp };
-    }
-    return { x: 0.07 * Math.sin(t * 1.6), y: -0.80 * imp };
+    // Smooth tanh saturation prevents abrupt hair/ear physics snaps on anchor switches (Ch 4)
+    return { x: softClamp(wx, 2.25), y: softClamp(wy, 2.40) };
   }
 
   _applyPhysicsOptions(model, t, ct, includeImpulse = true) {
@@ -157,17 +175,23 @@ export class Live2DController {
     return model._agEyeIdx;
   }
 
+  _flushModelUpdate(model, dtMs = 16) {
+    if (!model?.internalModel || typeof model.internalModel.update !== "function") return;
+    const now = performance.now();
+    this._lastDtSec = Math.min(Math.max(dtMs / 1000, 1 / 240), 0.05);
+    model.internalModel.update(dtMs, now);
+    if ("deltaTime" in model) model.deltaTime = 0;
+  }
+
   _updateHalo(core) {
     const halo = this.activeHalo;
     if (!halo || !this.active || !core) return;
-    let ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0, breath = 0;
-    try { const v = core.getParameterValueById("ParamAngleX"); if (Number.isFinite(v)) ax = clamp(v, -30, 30); } catch {}
-    try { const v = core.getParameterValueById("ParamAngleY"); if (Number.isFinite(v)) ay = clamp(v, -30, 30); } catch {}
-    try { const v = core.getParameterValueById("ParamAngleZ"); if (Number.isFinite(v)) az = clamp(v, -30, 30); } catch {}
-    try { const v = core.getParameterValueById("ParamBodyAngleX"); if (Number.isFinite(v)) bx = clamp(v, -15, 15); } catch {}
-    try { const v = core.getParameterValueById("ParamBodyAngleY"); if (Number.isFinite(v)) by = clamp(v, -10, 10); } catch {}
-    try { const v = core.getParameterValueById("ParamBodyAngleZ"); if (Number.isFinite(v)) bz = clamp(v, -15, 15); } catch {}
-    try { const v = core.getParameterValueById("ParamBreath"); if (Number.isFinite(v)) breath = clamp(v, 0, 1); } catch {}
+    const rp = this._renderedParams || {};
+    const ax = Number.isFinite(rp.ax) ? clamp(rp.ax, -30, 30) : 0;
+    const ay = Number.isFinite(rp.ay) ? clamp(rp.ay, -30, 30) : 0;
+    const az = Number.isFinite(rp.az) ? clamp(rp.az, -30, 30) : 0;
+    const by = Number.isFinite(rp.by) ? clamp(rp.by, -10, 10) : 0;
+    const breath = Number.isFinite(rp.breath) ? clamp(rp.breath, 0, 1) : 0;
 
     const attachEyes = Boolean(this.currentFraming.haloAttachToEyes || this.currentFraming.haloTrackEyes);
     const model = this.currentModel;
@@ -200,6 +224,8 @@ export class Live2DController {
             halo.visible = true;
             if (halo.parent && this.app) {
               this.app.stage.setChildIndex(halo, this.app.stage.children.length - 1);
+              // Recompute worldTransform IMMEDIATELY so this render pass draws glasses at frame N (0-frame lag!)
+              halo.updateTransform();
             }
             window.__LAST_HALO_DEBUG__ = {
               url: halo._agUrl || "",
@@ -240,6 +266,7 @@ export class Live2DController {
     halo.visible = true;
     if (halo.parent && this.app) {
       this.app.stage.setChildIndex(halo, this.app.stage.children.length - 1);
+      halo.updateTransform();
     }
     window.__LAST_HALO_DEBUG__ = {
       url: halo._agUrl || "",
@@ -270,6 +297,16 @@ export class Live2DController {
       ctrl._lastDtSec = dtSec;
       ctrl.totalTime += dtSec;
       ctrl.clipTime += dtSec;
+
+      // Adaptive One-Euro gaze smoothing removes micro mouse jitter before focusController updates (Ch 8)
+      ctrl.smoothPX = ctrl._gazeXFilter.filter(ctrl.ptrX, dtSec);
+      ctrl.smoothPY = ctrl._gazeYFilter.filter(ctrl.ptrY, dtSec);
+      if (typeof model.focus === "function") {
+        const fx = 180 + clamp(ctrl.smoothPX, -1.5, 1.5) * 165;
+        const fy = 145 + clamp(ctrl.smoothPY, -1.5, 1.5) * 125;
+        try { model.focus(fx, fy); } catch {}
+      }
+
       ctrl._applyPhysicsOptions(model, ctrl.totalTime, ctrl.clipTime, true);
     });
 
@@ -278,30 +315,100 @@ export class Live2DController {
       const core = internal.coreModel;
       if (!core) return;
 
-      // Apply per-model hidden parts (e.g. remove witch hat/wand/rabbit on Antigravity-chan!)
-      if (ctrl.activeHideParts.length > 0 && typeof core.setPartOpacityById === "function") {
+      // Apply per-model hidden parts (restore previously hidden parts when switching models sharing the same .moc3!)
+      const prevHidden = model._agHiddenPartsPrev || [];
+      if (typeof core.setPartOpacityById === "function") {
+        for (const pid of prevHidden) {
+          if (!ctrl.activeHideParts.includes(pid)) {
+            try { core.setPartOpacityById(pid, 1.0); } catch {}
+          }
+        }
         for (const pid of ctrl.activeHideParts) {
           try { core.setPartOpacityById(pid, 0); } catch {}
         }
       }
+      model._agHiddenPartsPrev = ctrl.activeHideParts.slice();
 
-      // Apply per-model default parameter overrides (e.g. Fubuki Chibi proportion or Kurokami hairpin off!)
-      if (ctrl.activeDefaultParams && typeof core.setParameterValueById === "function") {
-        for (const [paramId, val] of Object.entries(ctrl.activeDefaultParams)) {
-          try { core.setParameterValueById(paramId, Number(val)); } catch {}
+      // Apply per-model default parameter overrides (and restore previously overridden params when switching back!)
+      if (!model._agParamDefaults) model._agParamDefaults = {};
+      if (!model._agOverriddenParamsPrev) model._agOverriddenParamsPrev = [];
+      if (!model._agAppliedParams) model._agAppliedParams = {};
+      if (typeof core.setParameterValueById === "function") {
+        const curParams = ctrl.activeDefaultParams || {};
+        for (const pid of model._agOverriddenParamsPrev) {
+          if (!(pid in curParams)) {
+            let defVal = model._agParamDefaults[pid];
+            if (typeof defVal !== "number") defVal = 0.0;
+            try {
+              core.setParameterValueById(pid, defVal);
+              model._agAppliedParams[pid] = defVal;
+            } catch {}
+          }
         }
+        for (const [paramId, val] of Object.entries(curParams)) {
+          if (!(paramId in model._agParamDefaults)) {
+            let defVal = 0.0;
+            try {
+              if (typeof core.getParameterIndex === "function" && typeof core.getParameterDefaultValue === "function") {
+                const idx = core.getParameterIndex(paramId);
+                if (idx >= 0) {
+                  const d = core.getParameterDefaultValue(idx);
+                  if (Number.isFinite(d)) defVal = d;
+                }
+              } else if (typeof core.getParameterValueById === "function") {
+                const d = core.getParameterValueById(paramId);
+                if (Number.isFinite(d)) defVal = d;
+              }
+            } catch {}
+            model._agParamDefaults[paramId] = defVal;
+          }
+          try {
+            const numVal = Number(val);
+            core.setParameterValueById(paramId, numVal);
+            model._agAppliedParams[paramId] = numVal;
+          } catch {}
+        }
+        model._agOverriddenParamsPrev = Object.keys(curParams);
       }
 
-      // dt-independent lip-sync (runs identically at 60 or 120 FPS!)
-      if (ctrl.talking && typeof core.setParameterValueById === "function") {
-        ctrl.talkPhase += (ctrl._lastDtSec || (1 / 120)) * 16.5;
-        const open = clamp(
-          0.18 + 0.58 * Math.abs(Math.sin(ctrl.talkPhase)) + 0.20 * Math.sin(ctrl.talkPhase * 2.3),
-          0,
-          1
-        );
-        try { core.setParameterValueById("ParamMouthOpenY", open); } catch {}
-        try { core.setParameterValueById("ParamA", open); } catch {}
+      // dt-independent vowel-aware lip-sync with clean return to active expression's mouth form! (Ch 9)
+      if (typeof core.setParameterValueById === "function") {
+        const dtS = ctrl._lastDtSec || (1 / 120);
+        let exprMouthForm = 0;
+        try {
+          const curF = core.getParameterValueById("ParamMouthForm");
+          if (Number.isFinite(curF)) exprMouthForm = curF;
+        } catch {}
+
+        if (ctrl.talking) {
+          ctrl.talkPhase += dtS * 16.5;
+          const fallbackOpen = clamp(
+            0.18 + 0.58 * Math.abs(Math.sin(ctrl.talkPhase)) + 0.20 * Math.sin(ctrl.talkPhase * 2.3),
+            0,
+            1
+          );
+          const targetOpen = ctrl.visemeOpen > 0.01 ? ctrl.visemeOpen : fallbackOpen;
+          const targetForm = ctrl.visemeForm;
+          const k = 1 - Math.exp(-22 * dtS);
+          ctrl.smoothMouthOpen += (targetOpen - ctrl.smoothMouthOpen) * k;
+          ctrl.smoothMouthForm += (targetForm - ctrl.smoothMouthForm) * k;
+          ctrl.smoothMouthFormWeight += (1.0 - ctrl.smoothMouthFormWeight) * (1 - Math.exp(-18 * dtS));
+        } else {
+          const decay = Math.exp(-18 * dtS);
+          ctrl.smoothMouthOpen *= decay;
+          ctrl.smoothMouthFormWeight *= decay;
+          if (ctrl.smoothMouthOpen < 0.004) ctrl.smoothMouthOpen = 0;
+          if (ctrl.smoothMouthFormWeight < 0.004) ctrl.smoothMouthFormWeight = 0;
+        }
+
+        if (ctrl.smoothMouthOpen > 0.001 || ctrl.talking) {
+          try { core.setParameterValueById("ParamMouthOpenY", ctrl.smoothMouthOpen); } catch {}
+          try { core.setParameterValueById("ParamA", ctrl.smoothMouthOpen); } catch {}
+        }
+        if (ctrl.smoothMouthFormWeight > 0.001 && ctrl.petLevel <= 0.01) {
+          const blendedForm = exprMouthForm + (clamp(ctrl.smoothMouthForm, -1, 1) - exprMouthForm) * ctrl.smoothMouthFormWeight;
+          try { core.setParameterValueById("ParamMouthForm", clamp(blendedForm, -1, 1)); } catch {}
+        }
       }
 
       if (typeof core.addParameterValueById === "function") {
@@ -333,15 +440,73 @@ export class Live2DController {
           try { core.setParameterValueById("ParamEyeLSmile", smoothClose); } catch {}
           try { core.setParameterValueById("ParamEyeRSmile", smoothClose); } catch {}
           try { core.setParameterValueById("ParamCheek", clamp(p, 0, 1)); } catch {}
-          try { core.setParameterValueById("ParamMouthForm", 0.85 * p); } catch {}
+          let curMouthF = 0;
+          try {
+            const v = core.getParameterValueById("ParamMouthForm");
+            if (Number.isFinite(v)) curMouthF = v;
+          } catch {}
+          // Blend gently up to 0.56 so Fubuki's smile stays crisp & clearly visible (never washed out!)
+          const petMouth = curMouthF + (Math.max(curMouthF, 0.56) - curMouthF) * p;
+          try { core.setParameterValueById("ParamMouthForm", clamp(petMouth, -1, 1)); } catch {}
         }
         ctrl._lastHeadZDeg = headZ;
         if (bodyZ !== 0) { try { core.addParameterValueById("ParamBodyAngleZ", bodyZ); } catch {} }
         if (headZ !== 0) { try { core.addParameterValueById("ParamAngleZ", headZ); } catch {} }
       }
 
-      ctrl._updateHalo(core);
+      // Snapshot true rendered parameters right before coreModel.update() (before cubism4 calls loadParameters()!)
+      const rd = (id, defVal = 0) => {
+        try {
+          const v = core.getParameterValueById(id);
+          return Number.isFinite(v) ? v : defVal;
+        } catch {
+          return defVal;
+        }
+      };
+      ctrl._renderedParams = {
+        ax: rd("ParamAngleX"),
+        ay: rd("ParamAngleY"),
+        az: rd("ParamAngleZ"),
+        bx: rd("ParamBodyAngleX"),
+        by: rd("ParamBodyAngleY"),
+        bz: rd("ParamBodyAngleZ"),
+        breath: rd("ParamBreath"),
+        eyeL: rd("ParamEyeLOpen", 1),
+        eyeR: rd("ParamEyeROpen", 1),
+        mOpen: rd("ParamMouthOpenY"),
+        mForm: rd("ParamMouthForm"),
+        hairpin: rd("ParamHairpinVisible", 1),
+      };
     });
+
+    // Wrap internal.update ONCE so _updateHalo runs IMMEDIATELY AFTER coreModel.update() deforms eye vertices!
+    if (!internal._agUpdateWrapped && typeof internal.update === "function") {
+      internal._agUpdateWrapped = true;
+      const origUpdate = internal.update.bind(internal);
+      internal.update = function (dt, now) {
+        const ret = origUpdate(dt, now);
+        if (ctrl.currentModel === model && ctrl.active) {
+          ctrl._updateHalo(internal.coreModel);
+          const rp = ctrl._renderedParams || {};
+          window.__LIVE2D_STATE__ = {
+            ax: Math.round((rp.ax || 0) * 100) / 100,
+            ay: Math.round((rp.ay || 0) * 100) / 100,
+            az: Math.round((rp.az || 0) * 100) / 100,
+            eyeL: Math.round((rp.eyeL ?? 1) * 1000) / 1000,
+            eyeR: Math.round((rp.eyeR ?? 1) * 1000) / 1000,
+            mouthOpen: Math.round((rp.mOpen || 0) * 1000) / 1000,
+            mouthForm: Math.round((rp.mForm || 0) * 1000) / 1000,
+            hairpin: Math.round((rp.hairpin ?? 1) * 1000) / 1000,
+            gazeX: Math.round(ctrl.smoothPX * 1000) / 1000,
+            gazeY: Math.round(ctrl.smoothPY * 1000) / 1000,
+            petLevel: Math.round(ctrl.petLevel * 1000) / 1000,
+            haloMode: window.__LAST_HALO_DEBUG__?.mode || null,
+            haloRotDeg: window.__LAST_HALO_DEBUG__?.rotDeg ?? null,
+          };
+        }
+        return ret;
+      };
+    }
   }
 
   _applyFraming(model, framing = {}, viewH = SIZE) {
@@ -484,7 +649,15 @@ export class Live2DController {
     this.currentModel = model;
     this.currentUrl = url;
     this.active = true;
+    this.talking = false;
     this.talkPhase = 0;
+    this.visemeOpen = 0;
+    this.visemeForm = 0;
+    this.smoothMouthOpen = 0;
+    this.smoothMouthForm = 0;
+    this.smoothMouthFormWeight = 0;
+    this.petLevel = 0;
+    this.petDir = 0;
     this.clipTime = 0;
 
     this._applyFraming(model, this.currentFraming, viewH);
@@ -509,8 +682,16 @@ export class Live2DController {
     this.activeGripHandL = null;
     this.activeGripHandR = null;
 
-    const isEyePeek = (motion === "taskbar_eye_peek" || motion === "window_top_peek" || motion === "edge_peek_right" || motion === "edge_peek_left");
-    this.peekMode = isEyePeek ? (motion === "edge_peek_right" ? "side_right" : (motion === "edge_peek_left" ? "side_left" : "eye")) : "none";
+    const isEyePeek = (
+      motion === "taskbar_eye_peek"
+      || motion === "window_top_peek"
+      || motion === "edge_peek_right"
+      || motion === "edge_peek_left"
+      || motion === "edge_hang_top"
+    );
+    this.peekMode = isEyePeek
+      ? (motion === "edge_peek_right" ? "side_right" : (motion === "edge_peek_left" ? "side_left" : (motion === "edge_hang_top" ? "top" : "eye")))
+      : "none";
     this.ledgeMask.clear();
     const ledgeY = viewH - 10;
 
@@ -532,7 +713,17 @@ export class Live2DController {
           core0.setParameterValueById("ParamBodyAngleZ", 0);
         }
       } catch {}
-      model.update(16);
+      this.ptrX = 0;
+      this.ptrY = 0;
+      this.smoothPX = 0;
+      this.smoothPY = 0;
+      this._gazeXFilter.reset(0);
+      this._gazeYFilter.reset(0);
+      if (typeof model.focus === "function") {
+        try { model.focus(180, 145); } catch {}
+      }
+      this._flushModelUpdate(model, 16);
+      model.updateTransform();
 
       // Measure exact live pupil-to-pupil distance E in Pixi stage coordinates!
       let eyeDist = 64.0;
@@ -557,7 +748,8 @@ export class Live2DController {
       // Align eyes cleanly at `0.66 * E` (~43px) above ledge line so cheeks/nose/eyes are NEVER buried!
       const targetEyeY = ledgeY - 0.66 * eyeDist;
       model.position.y += (targetEyeY - eyeMidY);
-      model.update(16);
+      model.updateTransform();
+      this._flushModelUpdate(model, 16);
 
       // Mount independent studio-painted left/right hands scaled precisely to `0.88 * E` at `eyeMidX ± 1.24 * E`!
       const handW = Math.max(40, Math.min(72, 0.88 * eyeDist));
@@ -616,16 +808,6 @@ export class Live2DController {
     if (this.activeHalo && this.activeHalo.parent) {
       this.app.stage.setChildIndex(this.activeHalo, this.app.stage.children.length - 1);
     }
-    window.__LAST_HALO_DEBUG__ = this.activeHalo ? {
-      url: modelSpec.haloUrl,
-      x: Math.round(this.activeHalo.x),
-      y: Math.round(this.activeHalo.y),
-      w: Math.round(this.activeHalo.width),
-      h: Math.round(this.activeHalo.height),
-      vis: this.activeHalo.visible,
-      alpha: this.activeHalo.alpha,
-      valid: Boolean(this.activeHalo.texture && this.activeHalo.texture.baseTexture && this.activeHalo.texture.baseTexture.valid),
-    } : null;
 
     if (model.internalModel?.physics && model.internalModel?.coreModel) {
       this._applyPhysicsOptions(model, this.totalTime, 1.0, false);
@@ -637,6 +819,8 @@ export class Live2DController {
     this.app.ticker.start();
 
     const initNx = bubbleSide === "left" ? -0.35 : 0.35;
+    this._gazeXFilter.reset(initNx);
+    this._gazeYFilter.reset(-0.05);
     this.setPointer(initNx, -0.05);
 
     const expDefs = this._getExpressionDefs(model);
@@ -687,20 +871,22 @@ export class Live2DController {
       if (grp) { try { model.motion(grp, 0); } catch {} }
     }
 
-    model.update(16);
-    this._updateHalo(model.internalModel?.coreModel);
+    model.updateTransform();
+    this._flushModelUpdate(model, 16);
     this.app.renderer.render(this.app.stage);
   }
 
   setTalking(v) {
     this.talking = Boolean(v);
-    if (!this.talking && this.currentModel) {
-      const core = this.currentModel.internalModel?.coreModel;
-      if (core && typeof core.setParameterValueById === "function") {
-        try { core.setParameterValueById("ParamMouthOpenY", 0); } catch {}
-        try { core.setParameterValueById("ParamA", 0); } catch {}
-      }
+    if (!this.talking) {
+      this.visemeOpen = 0;
+      this.visemeForm = 0;
     }
+  }
+
+  setViseme(_viseme, open = 0, form = 0) {
+    this.visemeOpen = clamp(Number(open) || 0, 0, 1);
+    this.visemeForm = clamp(Number(form) || 0, -1, 1);
   }
 
   setPetting(level, dir = 0) {
@@ -709,12 +895,14 @@ export class Live2DController {
   }
 
   setPointer(nx, ny) {
+    this.ptrX = clamp(nx || 0, -1.5, 1.5);
+    this.ptrY = clamp(ny || 0, -1.5, 1.5);
     if (!this.active || !this.currentModel) return;
     if (typeof this.currentModel.focus !== "function") return;
-    const x = 180 + clamp(nx, -1.5, 1.5) * 165;
-    const y = 145 + clamp(ny, -1.5, 1.5) * 125;
+    const fx = 180 + clamp(this._gazeXFilter.filter(this.ptrX, this._lastDtSec || 1 / 60), -1.5, 1.5) * 165;
+    const fy = 145 + clamp(this._gazeYFilter.filter(this.ptrY, this._lastDtSec || 1 / 60), -1.5, 1.5) * 125;
     try {
-      this.currentModel.focus(x, y);
+      this.currentModel.focus(fx, fy);
     } catch {}
   }
 
@@ -743,6 +931,15 @@ export class Live2DController {
   stop() {
     this.active = false;
     this.talking = false;
+    this.visemeOpen = 0;
+    this.visemeForm = 0;
+    this.smoothMouthOpen = 0;
+    this.smoothMouthForm = 0;
+    this.smoothMouthFormWeight = 0;
+    this.petLevel = 0;
+    this.petDir = 0;
+    this._gazeXFilter.reset(0);
+    this._gazeYFilter.reset(0);
     if (this.activeHalo && this.app) {
       this.activeHalo.visible = false;
       this.app.stage.removeChild(this.activeHalo);
