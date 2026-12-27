@@ -633,11 +633,11 @@ def _build_one_original(cfg: dict, session) -> None:
         for cx_e, cy_e in (eye_l_c, eye_r_c):
             d_el = ((xx - cx_e) / 19.5) ** 2 + ((yy - (cy_e - 1.0)) / 13.8) ** 2
             pm = np.clip((1.06 - d_el) / 0.22, 0.0, 1.0)
-            # Preserve light silver/white bangs on silver-haired girls, orange/brown upper bangs on Claude (never amber iris!)
+            # Preserve light silver/white bangs on silver-haired girls, bright terracotta bangs on Claude (never dark brown eyelashes!)
             if cfg["eye_color"] == "amber":
-                is_bang = (yy < cy_e - 6.8) & ((r - g) > 26.0) & (lum < 200.0)
+                is_bang = (yy < cy_e - 6.0) & ((r - g) > 22.0) & ((r - b) > 42.0) & (lum > 118.0) & (r > 165.0)
             else:
-                is_bang = (yy < cy_e - 3.8) & (lum > 195.0) & ((r - b) < 16.0)
+                is_bang = (yy < cy_e - 6.0) & (lum > 188.0) & ((r - b) < 16.0) & (b > 175.0)
             is_bang = ndimage.gaussian_filter(is_bang.astype(np.float32), sigma=0.45)
             alpha_map = np.maximum(alpha_map, pm * (1.0 - np.clip(is_bang * 1.1, 0.0, 1.0)))
         lid_grad = np.clip((eye_y - 2.0 - yy.astype(np.float32)) / 11.0, 0.0, 1.0)

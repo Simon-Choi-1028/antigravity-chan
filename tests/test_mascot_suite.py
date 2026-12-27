@@ -486,6 +486,30 @@ class TestSecurityAndCustomModels(unittest.TestCase):
                 self.assertEqual(im.size, (320, 200), m["id"])
                 self.assertIsNotNone(im.getbbox(), f"Empty alpha box on {m['id']}")
 
+    def test_sd_face_parts_have_zero_uncovered_eyes_and_separated_mouth(self) -> None:
+        reg = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))
+        sd_models = [m for m in reg["models"] if m.get("kind") == "sd"]
+        self.assertEqual(len(sd_models), 7)
+        for m in sd_models:
+            parts = ROOT / "models" / m["id"] / "parts"
+            with Image.open(parts / "eye_whites.png").convert("RGBA") as ew, \
+                 Image.open(parts / "head_blink.png").convert("RGBA") as blink, \
+                 Image.open(parts / "head_smile.png").convert("RGBA") as smile:
+                eb = ew.getbbox()
+                self.assertIsNotNone(eb, m["id"])
+                ewp, bp, sp = ew.load(), blink.load(), smile.load()
+                unc_b = sum(
+                    1 for y in range(eb[1], eb[3]) for x in range(eb[0], eb[2])
+                    if ewp[x, y][3] > 20 and bp[x, y][3] < 245
+                )
+                unc_s = sum(
+                    1 for y in range(eb[1], eb[3]) for x in range(eb[0], eb[2])
+                    if ewp[x, y][3] > 20 and sp[x, y][3] < 245
+                )
+                self.assertEqual(unc_b, 0, f"{m['id']} head_blink leaves {unc_b} eye_whites px uncovered")
+                self.assertEqual(unc_s, 0, f"{m['id']} head_smile leaves {unc_s} eye_whites px uncovered")
+            self.assertTrue((parts / "mouth_closed.png").exists(), f"{m['id']} missing separated mouth_closed.png")
+
 
 class TestHeadlessChromeWebGLE2E(unittest.TestCase):
     def test_e2e_rendering_hitmap_timers_and_live2d_reset(self) -> None:
@@ -1580,6 +1604,8 @@ class TestAICharacterPipelineAndQA(unittest.TestCase):
             sd_info = ws.eval_js(
                 """(() => {
                     const sd = window.__DEBUG_CTRLS__.sdCtrl;
+                    sd._debugBlink = 0;
+                    sd.setPetting(0, 0);
                     sd.setPointer(0.95, 0.1);
                     sd.setTalking(true);
                     sd.setViseme('aa', 0.95, 0.92);
@@ -1588,13 +1614,34 @@ class TestAICharacterPipelineAndQA(unittest.TestCase):
                     sd.setViseme('ou', 0.72, 0.36);
                     for (let i = 0; i < 12; i++) sd._step(0.03);
                     const stOU = { ...window.__SD_STATE__ };
-                    return { stAA, stOU };
+                    sd.setTalking(false);
+                    sd.setPetting(0.28, 0.2);
+                    for (let i = 0; i < 6; i++) sd._step(0.03);
+                    const stPetLow = { ...window.__SD_STATE__ };
+                    sd.setPetting(0.85, 0.2);
+                    for (let i = 0; i < 6; i++) sd._step(0.03);
+                    const stPetHi = { ...window.__SD_STATE__ };
+                    sd.setPetting(0, 0);
+                    sd._debugBlink = 0.85;
+                    for (let i = 0; i < 4; i++) sd._step(0.03);
+                    const stBlink = { ...window.__SD_STATE__ };
+                    sd._debugBlink = null;
+                    return { stAA, stOU, stPetLow, stPetHi, stBlink };
                 })()"""
             )
             self.assertLess(sd_info["stAA"]["parallaxBackX"], 0, "Back hair must shift opposite to rightward gaze for depth parallax")
             self.assertGreater(sd_info["stAA"]["parallaxHeadX"], 0, "Head stack must shift forward with rightward gaze")
             self.assertGreater(abs(sd_info["stAA"]["hairMeshBendX"]), 0.5, "Curved hair mesh ribbon should bend on head turn")
             self.assertGreater(sd_info["stAA"]["mouthScaleX"], sd_info["stOU"]["mouthScaleX"], "AA vowel should be wider than OU vowel on SD mouth")
+            self.assertFalse(sd_info["stPetLow"]["eyesClosed"])
+            self.assertEqual(sd_info["stPetLow"]["headSmileAlpha"], 0)
+            self.assertTrue(sd_info["stPetLow"]["irisVisible"])
+            self.assertTrue(sd_info["stPetHi"]["showSmile"])
+            self.assertEqual(sd_info["stPetHi"]["headSmileAlpha"], 1)
+            self.assertFalse(sd_info["stPetHi"]["irisVisible"], "Irises must hide when SD smile overlay is active")
+            self.assertTrue(sd_info["stBlink"]["showBlink"])
+            self.assertEqual(sd_info["stBlink"]["headBlinkAlpha"], 1)
+            self.assertFalse(sd_info["stBlink"]["irisVisible"], "Irises must hide when SD blink overlay is active")
 
             # 4) Verify Live2D vowel lip-sync + post-talk mouthForm recovery, petting recovery & 0-lag glasses alignment
             payload_l2d = {

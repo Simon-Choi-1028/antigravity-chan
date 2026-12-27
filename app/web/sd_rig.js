@@ -535,6 +535,8 @@ export class SDChibiController {
       sideLBaseX, sideLBaseY,
       sideRBaseX, sideRBaseY,
       crownBaseX, crownBaseY,
+      mouthBaseX: mouthPx - neckP.x,
+      mouthBaseY: mouthPy - neckP.y,
       baseScale: 1.0,
       rootBaseY: renderH,
     };
@@ -1147,7 +1149,7 @@ export class SDChibiController {
     const blinkAmt = typeof this._debugBlink === "number" ? this._debugBlink : rawBlink;
     const petSt = clamp((pet - 0.15) / 0.33, 0, 1);
     const petSmile = petSt * petSt * (3 - 2 * petSt);
-    const smileAmt = Math.max(petSmile, pose === "cheer" && !isPanic ? 0.85 : 0);
+    const smileAmt = Math.max(petSmile, pose === "cheer" && !isPanic ? 1.0 : 0);
 
     if (this.talking) this.talkPhase += dt * 16.0;
     const fallbackOpen = this.talking ? Math.max(0, Math.sin(this.talkPhase)) * 0.72 : 0;
@@ -1167,10 +1169,24 @@ export class SDChibiController {
     else if (this.viseme === "oh") { mouthScaleX = 0.86; mouthScaleY = 1.14; }
     else if (this.viseme === "ee") { mouthScaleX = 1.14; mouthScaleY = 0.88; }
     else {
-      mouthScaleX = 0.75 + this.visemeWidth * 0.45;
+      mouthScaleX = 0.78 + this.visemeWidth * 0.42;
       mouthScaleY = 0.78 + mouthOpenNorm * 0.38;
     }
 
+    const fm = r.rigMeta.face || { eyeL: [0.46, 0.18], eyeR: [0.54, 0.18], mouth: [0.50, 0.21], center: [0.50, 0.18] };
+    const faceR = fm.faceRadius || 0.075;
+    const warpDX = this.smoothPX * 3.0;
+    const warpDY = this.smoothPY * 1.9;
+    const mU = fm.mouth?.[0] ?? fm.center[0];
+    const mV = fm.mouth?.[1] ?? (fm.center[1] + 0.03);
+    const mGauss = gauss(mU, mV, fm.center[0], fm.center[1], faceR);
+    const mouthWarpX = warpDX * mGauss;
+    const mouthWarpY = warpDY * mGauss;
+
+    let showSmile = false;
+    let showBlink = false;
+    let eyesClosed = false;
+    let showMouthOpen = false;
     if (r.rigMeta.hasLayeredEyes && r.irisLSpr && r.irisRSpr) {
       const el = r.rigMeta.eyeLayer || { maxDX: 5.5, maxDY: 3.4 };
       const sc = r.scale || (r.renderW / (r.rigMeta.width || 720));
@@ -1178,42 +1194,55 @@ export class SDChibiController {
       const saccY = Math.cos(t * 2.0) * 0.22;
       const ix = clamp(this.smoothPX * el.maxDX + saccX, -el.maxDX, el.maxDX) * sc;
       const iy = clamp(this.smoothPY * el.maxDY + saccY, -el.maxDY, el.maxDY) * sc;
-      r.irisLSpr.position.set(-r.neckPx + ix, -r.neckPy + iy);
-      r.irisRSpr.position.set(-r.neckPx + ix, -r.neckPy + iy);
-      r.eyeWhitesSpr.visible = !isPanic;
-      r.irisLSpr.visible = !isPanic;
-      r.irisRSpr.visible = !isPanic;
+
+      // Crisp anime eye-state switching: NEVER draw semi-transparent skin over open irises (prevents zombie/double eyes!)
+      showSmile = !isPanic && Boolean(r.headSmileSpr) && smileAmt >= 0.35;
+      showBlink = !isPanic && !showSmile && Boolean(r.headBlinkSpr) && blinkAmt >= 0.42;
+      eyesClosed = showSmile || showBlink;
+
+      r.eyeWhitesSpr.position.set(-r.neckPx + warpDX, -r.neckPy + warpDY);
+      r.irisLSpr.position.set(-r.neckPx + warpDX + ix, -r.neckPy + warpDY + iy);
+      r.irisRSpr.position.set(-r.neckPx + warpDX + ix, -r.neckPy + warpDY + iy);
+      r.eyeWhitesSpr.visible = !isPanic && !eyesClosed;
+      r.irisLSpr.visible = !isPanic && !eyesClosed;
+      r.irisRSpr.visible = !isPanic && !eyesClosed;
+
+      showMouthOpen = !isPanic && Boolean(r.mouthOpenSpr) && mouthOpenNorm >= 0.12;
       if (r.mouthClosedSpr) {
-        r.mouthClosedSpr.visible = !isPanic;
-        r.mouthClosedSpr.alpha = clamp(1.0 - (mouthOpenNorm - 0.14) / 0.28, 0, 1);
+        r.mouthClosedSpr.position.set(-r.neckPx + mouthWarpX, -r.neckPy + mouthWarpY);
+        r.mouthClosedSpr.visible = !isPanic && !showMouthOpen;
+        r.mouthClosedSpr.alpha = 1.0;
       }
       if (r.mouthOpenSpr) {
-        r.mouthOpenSpr.visible = !isPanic && mouthOpenNorm > 0.08;
-        r.mouthOpenSpr.alpha = clamp((mouthOpenNorm - 0.10) / 0.28, 0, 1);
+        r.mouthOpenSpr.visible = showMouthOpen;
+        r.mouthOpenSpr.alpha = 1.0;
         if (r.mouthOpenPivot) {
-          r.mouthOpenPivot.scale.set(mouthScaleX, mouthScaleY);
+          r.mouthOpenPivot.position.set(r.mouthBaseX + mouthWarpX, r.mouthBaseY + mouthWarpY);
+          const openScaleY = 0.58 + clamp(mouthOpenNorm, 0, 1) * 0.52;
+          r.mouthOpenPivot.scale.set(mouthScaleX, mouthScaleY * openScaleY);
         }
       }
       if (r.headSmileSpr) {
-        r.headSmileSpr.visible = !isPanic && smileAmt > 0.02;
-        r.headSmileSpr.alpha = clamp(smileAmt, 0, 1);
+        r.headSmileSpr.position.set(-r.neckPx + warpDX, -r.neckPy + warpDY);
+        r.headSmileSpr.visible = showSmile;
+        r.headSmileSpr.alpha = showSmile ? 1.0 : 0.0;
       }
       if (r.headBlinkSpr) {
-        r.headBlinkSpr.visible = !isPanic && smileAmt <= 0.18 && blinkAmt > 0.05;
-        r.headBlinkSpr.alpha = clamp((blinkAmt - 0.12) / 0.55, 0, 1);
+        r.headBlinkSpr.position.set(-r.neckPx + warpDX, -r.neckPy + warpDY);
+        r.headBlinkSpr.visible = showBlink;
+        r.headBlinkSpr.alpha = showBlink ? 1.0 : 0.0;
       }
     }
 
-    const fm = r.rigMeta.face || { eyeL: [0.46, 0.18], eyeR: [0.54, 0.18], mouth: [0.50, 0.21], center: [0.50, 0.18] };
-    const faceR = fm.faceRadius || 0.075;
     const buf = r.headMesh.geometry.getBuffer("aVertexPosition");
     const out = buf.data;
     const base = r.headMesh._baseVerts;
     const uvs = r.headMesh._uvs;
     for (let i = 0; i < uvs.length; i += 2) {
       const u = uvs[i], v = uvs[i + 1];
-      out[i] = base[i] + this.smoothPX * 3.0 * gauss(u, v, fm.center[0], fm.center[1], faceR);
-      out[i + 1] = base[i + 1] + this.smoothPY * 1.9 * gauss(u, v, fm.center[0], fm.center[1], faceR);
+      const gW = gauss(u, v, fm.center[0], fm.center[1], faceR);
+      out[i] = base[i] + warpDX * gW;
+      out[i + 1] = base[i + 1] + warpDY * gW;
     }
     buf.update();
 
@@ -1245,6 +1274,13 @@ export class SDChibiController {
       mouthOpen: Math.round(mouthOpenNorm * 1000) / 1000,
       mouthScaleX: Math.round(mouthScaleX * 100) / 100,
       mouthScaleY: Math.round(mouthScaleY * 100) / 100,
+      eyesClosed,
+      showSmile,
+      showBlink,
+      showMouthOpen,
+      irisVisible: Boolean(r.irisLSpr?.visible),
+      headBlinkAlpha: r.headBlinkSpr ? r.headBlinkSpr.alpha : 0,
+      headSmileAlpha: r.headSmileSpr ? r.headSmileSpr.alpha : 0,
     };
   }
 }
