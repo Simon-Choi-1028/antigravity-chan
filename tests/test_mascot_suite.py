@@ -45,7 +45,7 @@ def _install_pyside6_stub_if_missing() -> None:
         def __init__(self, *args, **kwargs) -> None:
             self._slots: list = []
 
-        def connect(self, fn) -> None:
+        def connect(self, fn, *args, **kwargs) -> None:
             self._slots.append(fn)
 
         def emit(self, *args, **kwargs) -> None:
@@ -112,6 +112,16 @@ def _install_pyside6_stub_if_missing() -> None:
 
 
 _install_pyside6_stub_if_missing()
+
+
+def _connect_direct(sig, fn) -> None:
+    """Connect Qt signals with DirectConnection when real PySide6 is loaded without an active event loop."""
+    from PySide6 import QtCore
+    if getattr(QtCore.Signal, "__name__", "") != "_FakeSignal":
+        sig.connect(fn, QtCore.Qt.ConnectionType.DirectConnection)
+    else:
+        sig.connect(fn)
+
 
 import antigravity_stop_hook as stop_hook  # noqa: E402
 import install_hook  # noqa: E402
@@ -378,9 +388,9 @@ class TestSecurityAndCustomModels(unittest.TestCase):
     def test_http_origin_protection(self) -> None:
         sigs = mascot_app.BridgeSignals()
         events: list[tuple[str, dict]] = []
-        sigs.notify_received.connect(lambda p: events.append(("notify", p)))
-        sigs.sync_state_received.connect(lambda p: events.append(("sync_state", p)))
-        sigs.quit_requested.connect(lambda: events.append(("quit", {})))
+        _connect_direct(sigs.notify_received, lambda p: events.append(("notify", p)))
+        _connect_direct(sigs.sync_state_received, lambda p: events.append(("sync_state", p)))
+        _connect_direct(sigs.quit_requested, lambda: events.append(("quit", {})))
 
         old_sig = mascot_app.LocalMascotHTTPHandler.signals
         old_gs = mascot_app.LocalMascotHTTPHandler.get_settings
@@ -485,14 +495,14 @@ class TestHeadlessChromeWebGLE2E(unittest.TestCase):
         js_errors: list[str] = []
 
         sigs = mascot_app.BridgeSignals()
-        sigs.hitmap_received.connect(hitmaps.append)
-        sigs.sync_state_received.connect(sync_states.append)
+        _connect_direct(sigs.hitmap_received, hitmaps.append)
+        _connect_direct(sigs.sync_state_received, sync_states.append)
 
         def _on_dismiss():
             nonlocal dismiss_count
             dismiss_count += 1
 
-        sigs.dismiss_requested.connect(_on_dismiss)
+        _connect_direct(sigs.dismiss_requested, _on_dismiss)
 
         old_sig = mascot_app.LocalMascotHTTPHandler.signals
         old_gm = mascot_app.LocalMascotHTTPHandler.get_models
@@ -673,15 +683,15 @@ class TestHeadlessChromeWebGLE2E(unittest.TestCase):
         hitmaps: list[dict] = []
         focus_events: list[bool] = []
         sigs = mascot_app.BridgeSignals()
-        sigs.hitmap_received.connect(hitmaps.append)
-        sigs.focus_input_requested.connect(focus_events.append)
+        _connect_direct(sigs.hitmap_received, hitmaps.append)
+        _connect_direct(sigs.focus_input_requested, focus_events.append)
 
         present_q: queue.Queue[dict] = queue.Queue()
         reg_models = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))["models"]
         by_id = {m["id"]: m for m in reg_models}
 
         broker = mascot_app.QuestionBroker(on_present=present_q.put)
-        sigs.question_answered.connect(lambda _info: None)
+        _connect_direct(sigs.question_answered, lambda _info: None)
 
         old_sig = mascot_app.LocalMascotHTTPHandler.signals
         old_gm = mascot_app.LocalMascotHTTPHandler.get_models
