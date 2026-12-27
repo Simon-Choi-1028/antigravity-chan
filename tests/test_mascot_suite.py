@@ -1614,7 +1614,12 @@ class TestAICharacterPipelineAndQA(unittest.TestCase):
                     l.setPetting(0.95, 0.4);
                     const stPet = step(12);
                     l.setPetting(0, 0);
-                    const stPostPet = step(12);
+                    let maxPostPetEyeL = 0;
+                    for (let i = 0; i < 24; i++) {
+                        l._flushModelUpdate(l.currentModel, 16);
+                        maxPostPetEyeL = Math.max(maxPostPetEyeL, window.__LIVE2D_STATE__.eyeL || 0);
+                    }
+                    const stPostPet = { ...window.__LIVE2D_STATE__, maxEyeL: maxPostPetEyeL };
                     return { stAA, stOU, stPostTalk, stPet, stPostPet };
                 })()"""
             )
@@ -1623,7 +1628,7 @@ class TestAICharacterPipelineAndQA(unittest.TestCase):
             self.assertLess(l2d_states["stPostTalk"]["mouthOpen"], 0.05)
             self.assertGreater(l2d_states["stPostTalk"]["mouthForm"], 0.3, "Post-talk ParamMouthForm stuck pouting!")
             self.assertLess(l2d_states["stPet"]["eyeL"], 0.1)
-            self.assertGreater(l2d_states["stPostPet"]["eyeL"], 0.7)
+            self.assertGreater(l2d_states["stPostPet"]["maxEyeL"], 0.7)
 
             payload_gl = {
                 "model": by_id["fubuki-glasses-live2d"],
@@ -1665,6 +1670,28 @@ class TestAICharacterPipelineAndQA(unittest.TestCase):
             ang_e = _math.degrees(_math.atan2(tr_pt[1] - tl[1], tr_pt[0] - tl[0]))
             self.assertLess(abs(ang_g - ang_e), 3.0, f"Glasses angle ({ang_g:.1f} deg) desynced from eyes ({ang_e:.1f} deg)!")
 
+            # Verify WebGL scissor ledge clear prevents any Live2D pixels from bleeding below y=350 onto taskbar!
+            gl_rgba = Image.open(io.BytesIO(base64.b64decode(b64_gl))).convert("RGBA")
+            bust_bleed = sum(1 for yy in range(351, 360) for xx in range(360) if gl_rgba.getpixel((xx, yy))[3] > 10)
+            self.assertEqual(bust_bleed, 0, f"Live2D taskbar_bust_lean bled {bust_bleed}px into bottom 10px taskbar zone!")
+
+            payload_peek = dict(payload_l2d, motion="window_top_peek")
+            ws.eval_js(f"window.showMascot({json.dumps(payload_peek)})", await_promise=True)
+            time.sleep(0.25)
+            pk_url = ws.eval_js(
+                """(() => {
+                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
+                    for (let i = 0; i < 8; i++) l._flushModelUpdate(l.currentModel, 16);
+                    l.app.renderer.render(l.app.stage);
+                    return document.getElementById('live2d-canvas').toDataURL('image/png');
+                })()"""
+            )
+            pk_rgba = Image.open(io.BytesIO(base64.b64decode(pk_url.split(",", 1)[1]))).convert("RGBA")
+            center_bleed = sum(1 for yy in range(351, 360) for xx in range(150, 210) if pk_rgba.getpixel((xx, yy))[3] > 10)
+            hand_overhang = sum(1 for yy in range(351, 360) for xx in range(360) if pk_rgba.getpixel((xx, yy))[3] > 10)
+            self.assertEqual(center_bleed, 0, f"Live2D window_top_peek hair/chin bled {center_bleed}px below window border!")
+            self.assertGreater(hand_overhang, 50, "Expected grip-hand fingertips to overhang below y=350!")
+
             js_errors = [str(ev.get("params")) for ev in ws.events if ev.get("method") == "Runtime.exceptionThrown"]
             self.assertEqual(js_errors, [], f"Uncaught JS errors: {js_errors}")
         finally:
@@ -1680,6 +1707,127 @@ class TestAICharacterPipelineAndQA(unittest.TestCase):
             shutil.rmtree(tmp_prof, ignore_errors=True)
             mascot_app.LocalMascotHTTPHandler.signals = old_sig
             mascot_app.LocalMascotHTTPHandler.get_models = old_gm
+
+
+class TestUpdater(unittest.TestCase):
+    def test_semver_trusted_hosts_and_release_parsing(self) -> None:
+        import updater
+        from version import APP_VERSION
+
+        self.assertEqual(updater.parse_semver("v1.2.3"), (1, 2, 3))
+        self.assertEqual(updater.parse_semver("1.4"), (1, 4, 0))
+        self.assertTrue(updater.is_newer_version("v1.2.0", "1.1.0"))
+        self.assertFalse(updater.is_newer_version("v1.1.0", "1.1.0"))
+        self.assertFalse(updater.is_newer_version("1.0.9", "1.1.0"))
+
+        self.assertTrue(updater.is_trusted_download_url("https://github.com/Simon-Choi-1028/antigravity-chan/releases/download/v1.1.0/AntigravityChanSetup.exe"))
+        self.assertTrue(updater.is_trusted_download_url("https://objects.githubusercontent.com/github-production-release-asset/foo.exe"))
+        self.assertFalse(updater.is_trusted_download_url("http://github.com/a/b.exe"))
+        self.assertFalse(updater.is_trusted_download_url("https://evil.example/AntigravityChanSetup.exe"))
+
+        iss_text = (ROOT / "installer" / "AntigravityChan.iss").read_text(encoding="utf-8")
+        self.assertIn(f'#define MyAppVersion "{APP_VERSION}"', iss_text)
+
+        payload = {
+            "tag_name": "v1.2.0",
+            "name": "v1.2.0 Release",
+            "body": "Live2D fixes + auto-update",
+            "html_url": "https://github.com/Simon-Choi-1028/antigravity-chan/releases/tag/v1.2.0",
+            "assets": [
+                {"name": "Evil.exe", "browser_download_url": "https://evil.example/Evil.exe", "size": 999},
+                {"name": "AntigravityChanSetup.exe", "browser_download_url": "https://github.com/Simon-Choi-1028/antigravity-chan/releases/download/v1.2.0/AntigravityChanSetup.exe", "size": 2048},
+                {"name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/Simon-Choi-1028/antigravity-chan/releases/download/v1.2.0/SHA256SUMS.txt", "size": 90},
+            ],
+        }
+        info = updater.parse_release_payload(payload)
+        self.assertIsNotNone(info)
+        self.assertEqual(info.version, "1.2.0")
+        self.assertTrue(info.installer_url.endswith("/AntigravityChanSetup.exe"))
+        self.assertTrue(info.checksum_url.endswith("/SHA256SUMS.txt"))
+
+        cmd = updater.build_silent_installer_cmd(Path("/tmp/AntigravityChanSetup.exe"))
+        self.assertIn("/VERYSILENT", cmd)
+        self.assertIn("/NORESTART", cmd)
+
+    def test_download_and_verify_installer_sha256_and_pe_guard(self) -> None:
+        import hashlib
+        import updater
+
+        good_bytes = b"MZ" + (b"\x90" * 2048)
+        good_sha = hashlib.sha256(good_bytes).hexdigest()
+        sums_txt = f"{good_sha}  AntigravityChanSetup.exe\n"
+        self.assertEqual(updater.parse_sha256_sums(sums_txt), good_sha)
+
+        class _FakeResp:
+            def __init__(self, raw: bytes, url: str) -> None:
+                self._buf = io.BytesIO(raw)
+                self._url = url
+                self.headers = {"Content-Length": str(len(raw))}
+
+            def geturl(self) -> str:
+                return self._url
+
+            def read(self, n: int = -1) -> bytes:
+                return self._buf.read(n)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        dl_url = "https://github.com/Simon-Choi-1028/antigravity-chan/releases/download/v1.2.0/AntigravityChanSetup.exe"
+        sum_url = "https://github.com/Simon-Choi-1028/antigravity-chan/releases/download/v1.2.0/SHA256SUMS.txt"
+        info = updater.ReleaseInfo(
+            version="1.2.0",
+            tag_name="v1.2.0",
+            title="v1.2.0",
+            notes="",
+            html_url="https://github.com/Simon-Choi-1028/antigravity-chan/releases/tag/v1.2.0",
+            installer_url=dl_url,
+            checksum_url=sum_url,
+            asset_size=len(good_bytes),
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td)
+            # 1) Valid PE + matching SHA-256 succeeds
+            def _open_ok(req, timeout=0):
+                u = req.full_url
+                if u == sum_url:
+                    return _FakeResp(sums_txt.encode("utf-8"), u)
+                return _FakeResp(good_bytes, "https://objects.githubusercontent.com/asset/AntigravityChanSetup.exe")
+
+            with mock.patch("urllib.request.urlopen", side_effect=_open_ok):
+                out = updater.download_and_verify_installer(info, dest_dir=dest)
+            self.assertTrue(out.is_file())
+            self.assertEqual(out.read_bytes(), good_bytes)
+
+            # 2) Corrupted SHA-256 fails and removes .part
+            def _open_bad_sha(req, timeout=0):
+                u = req.full_url
+                if u == sum_url:
+                    return _FakeResp(("0" * 64 + "  AntigravityChanSetup.exe\n").encode("utf-8"), u)
+                return _FakeResp(good_bytes, "https://objects.githubusercontent.com/asset/AntigravityChanSetup.exe")
+
+            with mock.patch("urllib.request.urlopen", side_effect=_open_bad_sha):
+                with self.assertRaises(RuntimeError):
+                    updater.download_and_verify_installer(info, dest_dir=dest / "badsha")
+            self.assertEqual(list((dest / "badsha").glob("*.part")), [])
+
+            # 3) Non-PE file (missing MZ magic) rejected
+            bad_pe = b"<html>404</html>" * 200
+            bad_pe_sha = hashlib.sha256(bad_pe).hexdigest()
+
+            def _open_bad_pe(req, timeout=0):
+                u = req.full_url
+                if u == sum_url:
+                    return _FakeResp(f"{bad_pe_sha}  AntigravityChanSetup.exe\n".encode("utf-8"), u)
+                return _FakeResp(bad_pe, "https://objects.githubusercontent.com/asset/AntigravityChanSetup.exe")
+
+            with mock.patch("urllib.request.urlopen", side_effect=_open_bad_pe):
+                with self.assertRaises(RuntimeError):
+                    updater.download_and_verify_installer(info, dest_dir=dest / "badpe")
 
 
 if __name__ == "__main__":

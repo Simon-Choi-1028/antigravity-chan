@@ -1,6 +1,8 @@
 #define MyAppName "안티그래비티-쨩 (Antigravity-chan)"
 #define MyAppShort "Antigravity-chan"
-#define MyAppVersion "1.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.1.0"
+#endif
 #define MyAppPublisher "Simon-Choi-1028"
 #define MyAppURL "https://github.com/Simon-Choi-1028/antigravity-chan"
 #define MyAppExeName "Antigravity-chan.exe"
@@ -27,6 +29,7 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=force
+RestartApplications=yes
 
 [Languages]
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
@@ -50,6 +53,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--panel"; Description: "설치 완료 후 안티그래비티-쨩 제어판 열기"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait runhidden skipifnotsilent
 
 [Code]
 procedure StopRunningDaemon();

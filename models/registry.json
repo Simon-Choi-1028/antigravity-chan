@@ -252,8 +252,8 @@
         "posX": 0,
         "posY": 26,
         "haloAttachToEyes": true,
-        "haloScaleMul": 1.04,
-        "haloEyeOffsetY": 1.5
+        "haloScaleMul": 0.96,
+        "haloEyeOffsetY": 4.2
       },
       "greetings": {
         "happy": ["안경은 정말 만능이랍니다! 👓✨"],

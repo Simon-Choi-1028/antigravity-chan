@@ -45,6 +45,7 @@ import threading
 import time
 import urllib.parse
 import uuid
+import webbrowser
 from typing import Any, Callable
 
 # Ensure sibling modules in app/ are importable regardless of cwd
@@ -53,6 +54,8 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 from notification_watcher import WindowsNotificationWatcher
+import updater
+from version import APP_VERSION
 
 # Enable smooth 120 FPS WebGL for 2D/3D models inside transparent QtWebEngine
 _req_flags = (
@@ -501,6 +504,8 @@ class BridgeSignals(QObject):
     question_answered = Signal(dict)
     question_expired = Signal(str)
     focus_input_requested = Signal(bool)
+    update_checked = Signal(object, bool, str)
+    update_install_done = Signal(bool, str)
 
 
 def _normalize_question_options(raw_opts: Any) -> list[dict[str, str]]:
@@ -1867,6 +1872,7 @@ class MascotOverlayWindow(QMainWindow):
             "mouse_tracking": True,  # Global desktop gaze tracking
             "head_patting": True,  # Head-patting reaction + hearts
             "bubble_reply": True,  # Interactive agent question/approval reply inside speech bubble
+            "auto_update_check": True,  # Check GitHub Releases automatically on startup
             "monitor_mode": "all",  # "primary" or "all"
             "duration_ms": 12000,  # 0 = manual close
             "sources": dict(DEFAULT_SOURCES),
@@ -2441,16 +2447,23 @@ class AntigravityTrayApp:
         self.watcher.start()
 
         self.tray = QSystemTrayIcon(make_tray_icon(), self.app)
-        self.tray.setToolTip("안티그래비티-쨩 (클릭: 제어판 열기)")
+        self.tray.setToolTip(f"안티그래비티-쨩 v{APP_VERSION} (클릭: 제어판 열기)")
+        self._available_update: updater.ReleaseInfo | None = None
+        self._update_busy: bool = False
         self.panel = self._create_panel()
         self.signals.open_panel_requested.connect(self.open_panel)
         self.signals.quit_requested.connect(self._quit)
+        self.signals.update_checked.connect(self._on_update_checked)
+        self.signals.update_install_done.connect(self._on_update_install_done)
         self._build_menu()
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
 
         if "--panel" in sys.argv:
             QTimer.singleShot(300, self.open_panel)
+
+        if bool(self.window.settings.get("auto_update_check", True)):
+            QTimer.singleShot(6000, lambda: self.check_for_updates(manual=False))
 
         # Optional startup greeting if --greet flag passed
         if "--greet" in sys.argv:
@@ -2462,6 +2475,130 @@ class AntigravityTrayApp:
                         "summary": "안티그래비티-쨩이 시스템 트레이에서 대기 중이에요!\nAntigravity 작업이 완료되면 무작위 위치에서 뿅 등장해 설명해드릴게요 ✨",
                     }
                 ),
+            )
+
+    def check_for_updates(self, manual: bool = True) -> None:
+        if self._update_busy:
+            return
+        if manual and self._available_update is not None:
+            self._prompt_install_update(self._available_update)
+            return
+        self._update_busy = True
+
+        def _worker() -> None:
+            try:
+                info = updater.check_for_update(APP_VERSION)
+                self.signals.update_checked.emit(info, manual, "")
+            except Exception as exc:
+                self.signals.update_checked.emit(None, manual, str(exc))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_update_checked(self, info: Any, manual: bool, err: str) -> None:
+        self._update_busy = False
+        if err:
+            if manual:
+                from PySide6.QtWidgets import QMessageBox
+                QMessageBox.warning(self.panel if self.panel.isVisible() else None, "업데이트 확인", f"업데이트 확인 실패:\n{err}")
+            if hasattr(self, "panel"):
+                self.panel.set_update_available(self._available_update.version if self._available_update else None)
+            return
+
+        if info is not None:
+            self._available_update = info
+            if hasattr(self, "panel"):
+                self.panel.set_update_available(info.version)
+            self._build_menu()
+            if manual:
+                self._prompt_install_update(info)
+            else:
+                self.window.handle_notification(
+                    {
+                        "mood": "happy",
+                        "force": True,
+                        "summary": f"새 버전 v{info.version}가 출시되었어요!\n제어판 우측 상단의 [⬆️ v{info.version} 업데이트] 버튼으로 바로 적용할 수 있어요 ✨",
+                    }
+                )
+        else:
+            self._available_update = None
+            if hasattr(self, "panel"):
+                self.panel.set_update_available(None)
+            self._build_menu()
+            if manual:
+                from PySide6.QtWidgets import QMessageBox
+                QMessageBox.information(
+                    self.panel if self.panel.isVisible() else None,
+                    "업데이트 확인",
+                    f"이미 최신 버전(v{APP_VERSION})을 사용 중이에요! ✨",
+                )
+
+    def _prompt_install_update(self, info: updater.ReleaseInfo) -> None:
+        from PySide6.QtWidgets import QMessageBox
+        notes_preview = (info.notes[:280] + "…") if len(info.notes) > 280 else info.notes
+        can_silent = bool(IS_FROZEN and info.installer_url and sys.platform == "win32")
+        can_git = bool((not IS_FROZEN) and (ROOT_DIR / ".git").exists())
+        mode_hint = (
+            "확인 시 최신 설치파일을 다운로드해 자동으로 덮어쓰기 업데이트 후 재실행합니다."
+            if can_silent
+            else ("확인 시 git pull --ff-only로 최신 코드를 내려받습니다." if can_git else "확인 시 GitHub Releases 다운로드 페이지를 엽니다.")
+        )
+        msg = f"새 버전 v{info.version} (현재 v{APP_VERSION})가 준비되었습니다.\n\n{mode_hint}"
+        if notes_preview:
+            msg += f"\n\n변경사항:\n{notes_preview}"
+        ans = QMessageBox.question(
+            self.panel if self.panel.isVisible() else None,
+            f"안티그래비티-쨩 v{info.version} 업데이트",
+            msg,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        self._start_update_install(info, can_silent=can_silent, can_git=can_git)
+
+    def _start_update_install(self, info: updater.ReleaseInfo, *, can_silent: bool, can_git: bool) -> None:
+        if not can_silent and not can_git:
+            webbrowser.open(info.html_url)
+            return
+        self._update_busy = True
+        if hasattr(self, "panel"):
+            self.panel.btn_update.setEnabled(False)
+            self.panel.btn_update.setText("⬇️ 업데이트 중...")
+
+        def _worker() -> None:
+            try:
+                if can_silent:
+                    installer_path = updater.download_and_verify_installer(info)
+                    updater.launch_windows_installer(installer_path)
+                    self.signals.update_install_done.emit(True, "__QUIT_FOR_INSTALLER__")
+                else:
+                    ok, detail = updater.run_git_pull_update(ROOT_DIR)
+                    self.signals.update_install_done.emit(ok, detail)
+            except Exception as exc:
+                self.signals.update_install_done.emit(False, str(exc))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_update_install_done(self, ok: bool, detail: str) -> None:
+        self._update_busy = False
+        if hasattr(self, "panel"):
+            self.panel.btn_update.setEnabled(True)
+            self.panel.set_update_available(self._available_update.version if self._available_update else None)
+        if ok and detail == "__QUIT_FOR_INSTALLER__":
+            self._quit()
+            return
+        from PySide6.QtWidgets import QMessageBox
+        if ok:
+            QMessageBox.information(
+                self.panel if self.panel.isVisible() else None,
+                "업데이트 완료",
+                f"최신 코드로 업데이트되었습니다!\n앱을 재실행하면 새 버전이 적용됩니다.\n\n{detail}",
+            )
+        else:
+            QMessageBox.warning(
+                self.panel if self.panel.isVisible() else None,
+                "업데이트 실패",
+                f"자동 업데이트 중 오류가 발생했습니다:\n{detail}",
             )
 
     def _can_accept_question(self, persona: str | None, force: bool, via: str) -> bool:
@@ -2525,6 +2662,8 @@ class AntigravityTrayApp:
             autostart_cmd=autostart_cmd,
             app_icon=make_tray_icon(),
             on_install_hooks=self._install_hooks_from_panel,
+            app_version=APP_VERSION,
+            on_check_update=self.check_for_updates,
         )
 
     def open_panel(self) -> None:
@@ -2708,6 +2847,15 @@ class AntigravityTrayApp:
         act_open_dir.triggered.connect(self._open_models_folder)
         menu.addAction(act_open_dir)
 
+        upd_label = (
+            f"⬆️ 새 버전 v{self._available_update.version} 업데이트..."
+            if self._available_update is not None
+            else f"🔄 업데이트 확인... (v{APP_VERSION})"
+        )
+        act_update = QAction(upd_label, menu)
+        act_update.triggered.connect(lambda: self.check_for_updates(manual=True))
+        menu.addAction(act_update)
+
         menu.addSeparator()
 
         act_quit = QAction("❌ 종료", menu)
@@ -2747,9 +2895,9 @@ class AntigravityTrayApp:
                 elif nk in DEFAULT_SOURCES:
                     sources[nk] = bool(v)
             self.window.settings["sources"] = sources
-        for key in ("model_mode", "motion_mode", "framing_mode", "click_through", "mouse_tracking", "head_patting", "bubble_reply", "monitor_mode", "duration_ms"):
+        for key in ("model_mode", "motion_mode", "framing_mode", "click_through", "mouse_tracking", "head_patting", "bubble_reply", "auto_update_check", "monitor_mode", "duration_ms"):
             if key in patch:
-                self.window.settings[key] = bool(patch[key]) if key in ("click_through", "mouse_tracking", "head_patting", "bubble_reply") else patch[key]
+                self.window.settings[key] = bool(patch[key]) if key in ("click_through", "mouse_tracking", "head_patting", "bubble_reply", "auto_update_check") else patch[key]
         self.window.save_settings()
         self._sync_ui_views()
 

@@ -41,6 +41,8 @@ a = Analysis(
     hiddenimports=[
         "control_panel",
         "notification_watcher",
+        "updater",
+        "version",
         "antigravity_stop_hook",
         "install_hook",
         "winreg",

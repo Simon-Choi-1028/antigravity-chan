@@ -457,6 +457,8 @@ class ControlPanelWindow(QMainWindow):
         autostart_cmd: str,
         app_icon: QIcon | None = None,
         on_install_hooks: Callable[[], str] | None = None,
+        app_version: str = "1.1.0",
+        on_check_update: Callable[[bool], None] | None = None,
     ) -> None:
         super().__init__()
         self._get_models = get_models
@@ -471,12 +473,14 @@ class ControlPanelWindow(QMainWindow):
         self._source_items = source_items
         self._autostart_cmd = autostart_cmd
         self._on_install_hooks = on_install_hooks
+        self._app_version = app_version
+        self._on_check_update = on_check_update
 
         self._cards: list[ModelCard] = []
         self._src_checks: dict[str, QCheckBox] = {}
         self._building = False
 
-        self.setWindowTitle("안티그래비티-쨩 제어판")
+        self.setWindowTitle(f"안티그래비티-쨩 제어판 v{app_version}")
         self.resize(880, 650)
         if app_icon and not app_icon.isNull():
             self.setWindowIcon(app_icon)
@@ -494,7 +498,7 @@ class ControlPanelWindow(QMainWindow):
         header.setObjectName("header")
         h_lay = QHBoxLayout(header)
         h_lay.setContentsMargins(20, 14, 20, 14)
-        title = QLabel("✨ 안티그래비티-쨩 제어판")
+        title = QLabel(f"✨ 안티그래비티-쨩 제어판  v{app_version}")
         title.setObjectName("title")
         h_lay.addWidget(title)
         h_lay.addSpacing(10)
@@ -502,6 +506,9 @@ class ControlPanelWindow(QMainWindow):
         self.status_pill.setObjectName("status-pill")
         h_lay.addWidget(self.status_pill)
         h_lay.addStretch()
+        self.btn_update = QPushButton("🔄 업데이트 확인")
+        self.btn_update.clicked.connect(self._handle_check_update)
+        h_lay.addWidget(self.btn_update)
         btn_test = QPushButton("👁️ 지금 테스트 등장")
         btn_test.setObjectName("cta")
         btn_test.clicked.connect(lambda: self._emit_test(None, "happy"))
@@ -656,6 +663,10 @@ class ControlPanelWindow(QMainWindow):
         self.chk_autostart = QCheckBox("🚀 Windows 시작 시 트레이에 자동 실행")
         self.chk_autostart.toggled.connect(self._on_autostart_toggled)
         i_lay.addWidget(self.chk_autostart)
+
+        self.chk_auto_update = QCheckBox("🔄 시작 시 자동 업데이트 확인 (GitHub Releases)")
+        self.chk_auto_update.toggled.connect(lambda c: self._patch_if_ready({"auto_update_check": bool(c)}))
+        i_lay.addWidget(self.chk_auto_update)
         outer.addWidget(sec_int)
 
         # Display options
@@ -742,6 +753,7 @@ class ControlPanelWindow(QMainWindow):
             self.chk_bubble_reply.setChecked(bool(s.get("bubble_reply", True)))
             self.chk_click_through.setChecked(bool(s.get("click_through", False)))
             self.chk_autostart.setChecked(_is_autostart_enabled())
+            self.chk_auto_update.setChecked(bool(s.get("auto_update_check", True)))
 
             def set_combo(cmb: QComboBox, val: Any) -> None:
                 i = cmb.findData(val)
@@ -815,6 +827,24 @@ class ControlPanelWindow(QMainWindow):
             return
         msg = self._on_install_hooks()
         QMessageBox.information(self, "AI 에이전트 훅 설치", msg)
+
+    def set_update_available(self, latest_version: str | None) -> None:
+        if latest_version:
+            self.btn_update.setText(f"⬆️ v{latest_version} 업데이트")
+            self.btn_update.setStyleSheet("background-color:#059669; color:#ffffff; border:1px solid #34d399; padding:7px 14px;")
+        else:
+            self.btn_update.setText("🔄 업데이트 확인")
+            self.btn_update.setStyleSheet("")
+
+    def _handle_check_update(self) -> None:
+        if self._on_check_update is None:
+            return
+        self.btn_update.setEnabled(False)
+        self.btn_update.setText("⏳ 확인 중...")
+        try:
+            self._on_check_update(True)
+        finally:
+            self.btn_update.setEnabled(True)
 
     def _emit_test(self, model_id: str | None, mood: str) -> None:
         payload: dict[str, Any] = {

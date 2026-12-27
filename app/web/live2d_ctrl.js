@@ -45,6 +45,8 @@ export class Live2DController {
     this.activeGripHandL = null;
     this.activeGripHandR = null;
     this.ledgeMask = null;
+    this.ledgeClearOverlay = null;
+    this.clipBottomCssPx = 0;
     this.peekMode = "none";
     this._lastDtSec = 1 / 120;
     this.active = false;
@@ -101,10 +103,60 @@ export class Live2DController {
       });
       this.app.ticker.maxFPS = 120;
       this.viewH = viewH;
+
+      // Live2DModel (Cubism 4) renders directly via gl.drawElements and ignores Pixi stencil masks.
+      // This lightweight pass clears the bottom 10px ledge overhang AFTER model+halo and BEFORE grip hands!
+      const ctrl = this;
+      const clearNode = new PIXI.Container();
+      clearNode.render = function (renderer) {
+        const cutCss = ctrl.clipBottomCssPx || 0;
+        if (!ctrl.active || cutCss <= 0) return;
+        if (renderer.batch && typeof renderer.batch.flush === "function") {
+          renderer.batch.flush();
+        }
+        const gl = renderer.gl;
+        if (!gl) return;
+        const fbW = gl.drawingBufferWidth || renderer.width;
+        const fbH = gl.drawingBufferHeight || renderer.height;
+        const vh = Math.max(1, ctrl.viewH || SIZE);
+        const cutPx = Math.max(1, Math.round(cutCss * (fbH / vh)));
+        const wasScissor = gl.isEnabled(gl.SCISSOR_TEST);
+        const prevBox = gl.getParameter(gl.SCISSOR_BOX);
+        const prevClear = gl.getParameter(gl.COLOR_CLEAR_VALUE);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, 0, fbW, cutPx);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        if (prevClear && prevClear.length === 4) {
+          gl.clearColor(prevClear[0], prevClear[1], prevClear[2], prevClear[3]);
+        }
+        if (prevBox && prevBox.length === 4) {
+          gl.scissor(prevBox[0], prevBox[1], prevBox[2], prevBox[3]);
+        }
+        if (!wasScissor) gl.disable(gl.SCISSOR_TEST);
+      };
+      this.ledgeClearOverlay = clearNode;
+      this.app.stage.addChild(clearNode);
     } else if (this.viewH !== viewH || Math.abs((this.app.renderer.resolution || 1) - targetRes) > 0.01) {
       this.viewH = viewH;
       this.app.renderer.resolution = targetRes;
       this.app.renderer.resize(SIZE, viewH);
+    }
+  }
+
+  _syncStageOrder() {
+    if (!this.app) return;
+    const st = this.app.stage;
+    // Strict draw order: model -> halo/glasses -> ledgeClearOverlay -> gripHands (L/R)
+    const ordered = [
+      this.currentModel,
+      this.activeHalo,
+      this.ledgeClearOverlay,
+      this.activeGripHandL,
+      this.activeGripHandR,
+    ].filter((obj) => obj && obj.parent === st);
+    for (let i = 0; i < ordered.length; i++) {
+      try { st.setChildIndex(ordered[i], st.children.length - ordered.length + i); } catch {}
     }
   }
 
@@ -210,20 +262,25 @@ export class Live2DController {
           const dy = rightPt.y - leftPt.y;
           const eyeDist = Math.hypot(dx, dy);
           if (Number.isFinite(eyeDist) && eyeDist > 12) {
-            const mx = 0.5 * (leftPt.x + rightPt.x);
-            const my = 0.5 * (leftPt.y + rightPt.y) + (this.currentFraming.haloEyeOffsetY ?? 1.5);
-            const scaleMul = this.currentFraming.haloScaleMul ?? 1.04;
+            const rot = Math.atan2(dy, dx);
+            const eyeOpenAvg = 0.5 * ((rp.eyeL ?? 1) + (rp.eyeR ?? 1));
+            const closedDrop = clamp((0.6 - eyeOpenAvg) / 0.6, 0, 1) * 1.8;
+            const scaleRatio = eyeDist / 68.0;
+            const localDown = ((this.currentFraming.haloEyeOffsetY ?? 4.2) + closedDrop) * scaleRatio;
+            const mx = 0.5 * (leftPt.x + rightPt.x) - Math.sin(rot) * localDown;
+            const my = 0.5 * (leftPt.y + rightPt.y) + Math.cos(rot) * localDown;
+            const scaleMul = this.currentFraming.haloScaleMul ?? 0.96;
             const tw = Math.max(1, halo.texture?.orig?.width || halo.texture?.width || 360);
             const th = Math.max(1, halo.texture?.orig?.height || halo.texture?.height || 128);
             const targetW = (eyeDist / 0.4778) * scaleMul;
             const targetH = ((190 * Math.abs(model.scale.y || 1) / 0.4778) * (th / tw)) * scaleMul;
             halo.scale.set(targetW / tw, targetH / th);
             halo.position.set(mx, my);
-            halo.rotation = Math.atan2(dy, dx);
+            halo.rotation = rot;
             halo.alpha = 1.0;
             halo.visible = true;
             if (halo.parent && this.app) {
-              this.app.stage.setChildIndex(halo, this.app.stage.children.length - 1);
+              this._syncStageOrder();
               // Recompute worldTransform IMMEDIATELY so this render pass draws glasses at frame N (0-frame lag!)
               halo.updateTransform();
             }
@@ -265,7 +322,7 @@ export class Live2DController {
     halo.alpha = rigid ? 1.0 : (0.90 + 0.10 * Math.sin(this.totalTime * 4.2));
     halo.visible = true;
     if (halo.parent && this.app) {
-      this.app.stage.setChildIndex(halo, this.app.stage.children.length - 1);
+      this._syncStageOrder();
       halo.updateTransform();
     }
     window.__LAST_HALO_DEBUG__ = {
@@ -567,7 +624,7 @@ export class Live2DController {
     }
     this.activeHalo = sprite;
     if (!sprite.parent) this.app.stage.addChild(sprite);
-    this.app.stage.setChildIndex(sprite, this.app.stage.children.length - 1);
+    this._syncStageOrder();
     sprite.visible = true;
   }
 
@@ -689,10 +746,13 @@ export class Live2DController {
       || motion === "edge_peek_left"
       || motion === "edge_hang_top"
     );
+    const clipLedge = isEyePeek || motion === "taskbar_bust_lean";
+    this.clipBottomCssPx = clipLedge ? 10 : 0;
     this.peekMode = isEyePeek
       ? (motion === "edge_peek_right" ? "side_right" : (motion === "edge_peek_left" ? "side_left" : (motion === "edge_hang_top" ? "top" : "eye")))
       : "none";
     this.ledgeMask.clear();
+    model.mask = null;
     const ledgeY = viewH - 10;
 
     if (isEyePeek) {
@@ -782,8 +842,6 @@ export class Live2DController {
         this.activeGripHandR = sprR;
         this.app.stage.addChild(sprL);
         this.app.stage.addChild(sprR);
-        this.app.stage.setChildIndex(sprL, this.app.stage.children.length - 2);
-        this.app.stage.setChildIndex(sprR, this.app.stage.children.length - 1);
         window.__LIVE2D_PEEK_DEBUG__ = {
           eyeDist: Math.round(eyeDist * 10) / 10,
           eyeMidX: Math.round(eyeMidX * 10) / 10,
@@ -795,19 +853,10 @@ export class Live2DController {
       } catch (err) {
         console.warn("[Live2D] shared hands load failed:", err);
       }
-
-      this.ledgeMask.beginFill(0xffffff, 1);
-      this.ledgeMask.drawRect(0, 0, SIZE, ledgeY);
-      this.ledgeMask.endFill();
-      model.mask = this.ledgeMask;
-    } else {
-      model.mask = null;
     }
 
     await this._ensureHalo(modelSpec.haloUrl || null);
-    if (this.activeHalo && this.activeHalo.parent) {
-      this.app.stage.setChildIndex(this.activeHalo, this.app.stage.children.length - 1);
-    }
+    this._syncStageOrder();
 
     if (model.internalModel?.physics && model.internalModel?.coreModel) {
       this._applyPhysicsOptions(model, this.totalTime, 1.0, false);
@@ -931,6 +980,7 @@ export class Live2DController {
   stop() {
     this.active = false;
     this.talking = false;
+    this.clipBottomCssPx = 0;
     this.visemeOpen = 0;
     this.visemeForm = 0;
     this.smoothMouthOpen = 0;
