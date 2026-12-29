@@ -1,11 +1,17 @@
 """
-Windows Notification Watcher for Antigravity-chan.
+Universal Windows Notification Watcher for Antigravity-chan (Fubuki Notification Hub).
 
 Monitors (read-only, zero external dependencies):
 1. Windows Action Center / Toast DB (%LOCALAPPDATA%\\Microsoft\\Windows\\Notifications\\wpndatabase.db + -wal)
-   - Windows 휴대폰과의 연결 (Phone Link: SMS, mobile KakaoTalk, Discord, Telegram, Instagram, FileTransfer, etc.)
-   - PC Messengers (Discord, Slack, Telegram, Teams, LINE, WhatsApp, Signal, browser web-messengers)
-   - AI Agents (Antigravity, Claude, ChatGPT, Codex, Cursor, Windsurf, Copilot)
+   - Messengers & Chat (KakaoTalk, Discord, Slack, Telegram, Teams, LINE, WhatsApp, Signal, Web messengers)
+   - Windows Phone Link (SMS, mobile KakaoTalk, mobile apps, FileTransfer)
+   - Mail & Calendar (Outlook, Windows Mail/Calendar, Thunderbird, Gmail, Google Calendar, Notion)
+   - Browsers & Downloads (Chrome, Edge, Firefox, Brave, Whale, Vivaldi web push & downloads)
+   - Developer Tools & Terminals (VS Code, Visual Studio, JetBrains, Windows Terminal, PowerShell, Docker, WSL)
+   - Media & Games (Steam, Xbox, Epic Games, Spotify, OBS, Discord Game/Overlay, YouTube, Twitch)
+   - Windows System & Security (Windows Update, Defender/Security, Storage, Bluetooth/USB, Power)
+   - Other Windows Apps (any third-party Windows toast notification!)
+   - Optional AI Coding Agents (Antigravity, Claude Code, Codex, Cursor, Windsurf, GitHub Copilot)
 2. KakaoTalk PC custom popup windows (topmost EVA_Window_Dblclk popups outside the main KakaoTalk window rect)
 """
 from __future__ import annotations
@@ -35,6 +41,7 @@ PHONE_APP_MAP: list[tuple[str, str]] = [
     ("filetransfer", "휴대폰 파일"),
 ]
 
+# Note: bare ".line" is intentionally excluded so "com.example.command.line" never false-matches LINE!
 MESSENGER_PID_MAP: list[tuple[str, str]] = [
     ("discord", "Discord"),
     ("kakao", "카카오톡"),
@@ -54,7 +61,42 @@ MESSENGER_PID_MAP: list[tuple[str, str]] = [
     ("nateon", "네이트온"),
 ]
 
-BROWSER_KEYS = ("chrome", "msedge", "microsoftedge", "microsoft.edge", "brave", "firefox", "whale", "vivaldi")
+MAIL_CALENDAR_MAP: list[tuple[str, str]] = [
+    ("outlook", "Outlook"),
+    ("hxoutlook", "Windows 메일"),
+    ("windowscommunicationsapps", "메일 · 일정"),
+    ("hxcalendar", "Windows 일정"),
+    ("thunderbird", "Thunderbird"),
+    ("mailspring", "Mailspring"),
+    ("sparkdesktop", "Spark Mail"),
+    ("notion", "Notion"),
+    ("todo", "Microsoft To Do"),
+    ("onenote", "OneNote"),
+]
+
+WEB_MAIL_CALENDAR_MAP: list[tuple[str, str]] = [
+    ("mail.google.com", "Gmail"),
+    ("calendar.google.com", "Google 캘린더"),
+    ("outlook.live.com", "Outlook 웹"),
+    ("outlook.office.com", "Outlook 웹"),
+    ("mail.naver.com", "네이버 메일"),
+    ("calendar.naver.com", "네이버 캘린더"),
+    ("mail.daum.net", "다음 메일"),
+    ("notion.so", "Notion"),
+]
+
+BROWSER_MAP: list[tuple[str, str]] = [
+    ("whale", "네이버 웨일"),
+    ("vivaldi", "Vivaldi"),
+    ("brave", "Brave"),
+    ("firefox", "Firefox"),
+    ("msedge", "Microsoft Edge"),
+    ("microsoftedge", "Microsoft Edge"),
+    ("microsoft.edge", "Microsoft Edge"),
+    ("chrome", "Google Chrome"),
+]
+BROWSER_KEYS = tuple(k for k, _ in BROWSER_MAP)
+
 WEB_MESSENGER_MAP: list[tuple[str, str]] = [
     ("discord.com", "Discord"),
     ("slack.com", "Slack"),
@@ -67,17 +109,82 @@ WEB_MESSENGER_MAP: list[tuple[str, str]] = [
     ("talk.kakao.com", "카카오톡"),
 ]
 
-AI_AGENT_PID_MAP: list[tuple[str, str]] = [
-    ("antigravity", "Antigravity"),
-    ("claude", "Claude"),
-    ("anthropic", "Claude"),
-    ("chatgpt", "ChatGPT"),
-    ("openai", "OpenAI"),
-    ("codex", "Codex"),
-    ("cursor", "Cursor"),
-    ("windsurf", "Windsurf"),
-    ("copilot", "Copilot"),
+DEV_TOOLS_MAP: list[tuple[str, str]] = [
+    ("windowsterminal", "Windows 터미널"),
+    ("powershell", "PowerShell"),
+    ("cmd.exe", "명령 프롬프트"),
+    ("vscode", "VS Code"),
+    ("visualstudiocode", "VS Code"),
+    ("microsoft.visualstudio", "Visual Studio"),
+    ("jetbrains", "JetBrains IDE"),
+    ("pycharm", "PyCharm"),
+    ("intellij", "IntelliJ IDEA"),
+    ("webstorm", "WebStorm"),
+    ("goland", "GoLand"),
+    ("clion", "CLion"),
+    ("rider", "Rider"),
+    ("androidstudio", "Android Studio"),
+    ("docker", "Docker"),
+    ("githubdesktop", "GitHub Desktop"),
+    ("gitkraken", "GitKraken"),
+    ("wsl", "WSL"),
 ]
+
+MEDIA_GAMES_MAP: list[tuple[str, str]] = [
+    ("steam", "Steam"),
+    ("epicgames", "Epic Games"),
+    ("gamingapp", "Xbox"),
+    ("xbox", "Xbox"),
+    ("battle.net", "Battle.net"),
+    ("riot", "Riot Client"),
+    ("spotify", "Spotify"),
+    ("itunes", "Apple Music"),
+    ("applemusic", "Apple Music"),
+    ("obs64", "OBS Studio"),
+    ("obs-studio", "OBS Studio"),
+    ("vlc", "VLC"),
+    ("potplayer", "PotPlayer"),
+]
+
+WEB_MEDIA_MAP: list[tuple[str, str]] = [
+    ("youtube.com", "YouTube"),
+    ("music.youtube.com", "YouTube Music"),
+    ("twitch.tv", "Twitch"),
+    ("chzzk.naver.com", "치지직"),
+    ("sooplive.co.kr", "SOOP"),
+]
+
+SYSTEM_APP_MAP: list[tuple[str, str]] = [
+    ("windows.defender", "Windows 보안"),
+    ("sechealthui", "Windows 보안"),
+    ("securitycenter", "Windows 보안"),
+    ("windowsupdate", "Windows 업데이트"),
+    ("usoclient", "Windows 업데이트"),
+    ("immersivecontrolpanel", "Windows 설정"),
+    ("windows.systemtoast", "Windows 시스템"),
+    ("microsoft.windows.explorer", "파일 탐색기"),
+    ("microsoft.windows.shell", "Windows 시스템"),
+    ("microsoft.ScreenSketch", "캡처 도구"),
+    ("screensketch", "캡처 도구"),
+    ("snippingtool", "캡처 도구"),
+    ("onedrive", "OneDrive"),
+    ("bluetooth", "Bluetooth"),
+    ("print", "프린터"),
+    ("autoplay", "장치 연결"),
+]
+
+SILENT_NOISE_PIDS = (
+    "yourphonedevicestatus",
+    "yourphonesetup",
+    "microsoft.windows.cortana",
+    "windows.CBSPreview",
+)
+
+PANIC_KEYWORDS_RE = re.compile(
+    r"(?:오류|에러|실패|충돌|경고|위험|차단됨|부족|중단|심각|연결\s*끊김|"
+    r"\b(?:error|failed|failure|crash|critical|threat|malware|low\s+battery|disk\s+full)\b)",
+    re.IGNORECASE,
+)
 
 
 def parse_toast_xml(payload: bytes | str) -> tuple[list[str], str]:
@@ -103,6 +210,36 @@ def parse_toast_xml(payload: bytes | str) -> tuple[list[str], str]:
     return texts, attrib
 
 
+def _clean_app_display_name(primary_id: str, display_name: str, attrib: str) -> str:
+    disp = (display_name or "").strip()
+    if disp and not disp.lower().startswith("ms-resource:"):
+        return disp
+    att = (attrib or "").strip()
+    if att and "." not in att and len(att) <= 28:
+        return att
+    raw = (primary_id or "").strip()
+    if not raw:
+        return "Windows 앱"
+    # Strip UWP publisher suffix like `_8wekyb3d8bbwe!App`
+    raw = raw.split("!")[0]
+    raw = re.sub(r"_[a-z0-9]{10,16}$", "", raw, flags=re.IGNORECASE)
+    # Strip path or reverse-DNS prefix
+    raw = raw.replace("\\", "/").split("/")[-1]
+    raw = re.sub(r"\.(?:exe|lnk|app)$", "", raw, flags=re.IGNORECASE)
+    parts = [p for p in raw.split(".") if p and p.lower() not in ("com", "org", "net", "app", "microsoft", "windows", "desktop", "client")]
+    label = parts[-1] if parts else raw
+    return label[:28].strip() or "Windows 앱"
+
+
+def detect_toast_mood(texts: list[str], category: str, persona: str | None) -> str:
+    joined = " ".join(t for t in texts if t).strip()
+    if joined and PANIC_KEYWORDS_RE.search(joined):
+        return "panic"
+    if persona is not None or category in ("mail_calendar", "dev_tools", "system"):
+        return "explain"
+    return "happy"
+
+
 def classify_toast(
     primary_id: str,
     display_name: str,
@@ -110,14 +247,26 @@ def classify_toast(
     attrib: str,
     raw_xml: str,
 ) -> tuple[str, str, str | None] | None:
-    pid_low = (primary_id or "").lower()
+    """
+    Classify any Windows Toast notification into `(category, clean_label, persona)`.
+
+    Returns `None` only for empty silent OS telemetry pings or promotional Windows Copilot nag toasts.
+    """
+    pid_low = (primary_id or "").lower().strip()
     disp = (display_name or "").strip()
     haystack = f"{pid_low} {disp} {attrib} {' '.join(texts)} {raw_xml}".lower()
 
+    if any(n in pid_low for n in SILENT_NOISE_PIDS) and not texts:
+        return None
+    if not any(str(t).strip() for t in texts):
+        return None
+
+    # Ignore consumer Windows Copilot promotional nag cards
+    if "microsoft.copilot" in pid_low or "windows.copilot" in pid_low:
+        return None
+
     # Rule 1: Windows Phone Link (휴대폰과 연결 / CrossDevice)
     if "yourphone" in pid_low or "crossdevice" in pid_low:
-        if ("yourphonedevicestatus" in pid_low or "yourphonesetup" in pid_low) and not texts:
-            return None
         app_label = ""
         if disp and disp not in ("설정", "휴대폰과 연결"):
             app_label = disp
@@ -128,42 +277,78 @@ def classify_toast(
                     break
         if not app_label:
             app_label = "휴대폰"
-        return ("phone_link", f"📱 {app_label}", None)
+        return ("phone_link", app_label, None)
 
-    # Rule 2: Native PC Messengers
+    # Rule 2: Native PC Messengers (require word/segment boundary for generic tokens like 'line')
     for key, label in MESSENGER_PID_MAP:
         if key in pid_low:
-            return ("messengers", f"💬 {label}", None)
+            return ("messengers", label, None)
 
-    # Rule 2b: Browser Web-Messenger Toasts
-    if any(b in pid_low for b in BROWSER_KEYS):
+    # Rule 3: Browser Web Toasts (sub-classify web messengers, web mail/calendar, web AI, web media, else browsers!)
+    matched_browser_label = None
+    for b_key, b_label in BROWSER_MAP:
+        if b_key in pid_low:
+            matched_browser_label = b_label
+            break
+
+    if matched_browser_label is not None:
         for domain, label in WEB_MESSENGER_MAP:
             if domain in haystack:
-                return ("messengers", f"💬 {label}", None)
-
-    # Rule 3: AI Agent Persona Routing (match app identity or known browser AI domains — never unrelated body text!)
-    app_identity = f"{pid_low} {disp} {attrib}".lower()
-    is_browser = any(b in pid_low for b in BROWSER_KEYS)
-    if is_browser:
-        if any(d in haystack for d in ("claude.ai",)):
-            return ("claude", "🟠 Claude Code", "claude")
+                return ("messengers", label, None)
+        for domain, label in WEB_MAIL_CALENDAR_MAP:
+            if domain in haystack:
+                return ("mail_calendar", label, None)
+        if "claude.ai" in haystack:
+            return ("claude", "Claude", "claude")
         if any(d in haystack for d in ("chatgpt.com", "chat.openai.com", "platform.openai.com")):
-            return ("codex", "🟢 Codex", "codex")
+            return ("codex", "ChatGPT · Codex", "codex")
         if any(d in haystack for d in ("gemini.google.com", "aistudio.google.com")):
-            return ("antigravity", "✨ Antigravity", "antigravity")
+            return ("antigravity", "Gemini", "antigravity")
+        for domain, label in WEB_MEDIA_MAP:
+            if domain in haystack:
+                return ("media_games", label, None)
+        attrib_clean = (attrib or "").strip()
+        web_lbl = f"{matched_browser_label} ({attrib_clean})" if (attrib_clean and len(attrib_clean) <= 24) else matched_browser_label
+        return ("browsers", web_lbl, None)
 
+    # Rule 4: Mail & Calendar Apps (checked BEFORE AI agents so an email about OpenAI/Claude stays Mail!)
+    for key, label in MAIL_CALENDAR_MAP:
+        if key in pid_low or key in disp.lower():
+            return ("mail_calendar", label, None)
+
+    # Rule 5: Optional AI Coding Agent Persona Routing (strictly match app identity, never body text!)
+    app_identity = f"{pid_low} {disp} {attrib}".lower()
     if any(k in app_identity for k in ("claude", "anthropic", "클로드")):
-        return ("claude", "🟠 Claude Code", "claude")
+        return ("claude", "Claude Code", "claude")
     if any(k in app_identity for k in ("codex", "openai", "chatgpt", "코덱스")):
-        return ("codex", "🟢 Codex", "codex")
-    is_ms_copilot_promo = ("microsoft.copilot" in pid_low or "windows.copilot" in pid_low)
+        return ("codex", "Codex", "codex")
     has_cursor_token = bool(re.search(r"(?:^|[^a-z0-9])cursor(?:$|[^a-z0-9])", app_identity))
     has_ag_token = any(k in app_identity for k in ("antigravity", "gemini", "windsurf", "안티그래비티"))
-    has_ide_copilot = ("github.copilot" in app_identity or "copilot" in app_identity) and not is_ms_copilot_promo
+    has_ide_copilot = ("github.copilot" in app_identity or "copilot" in app_identity)
     if has_ag_token or has_cursor_token or has_ide_copilot:
-        return ("antigravity", "✨ Antigravity", "antigravity")
+        return ("antigravity", "Antigravity", "antigravity")
 
-    return None
+    # Rule 6: Developer Tools & Terminals
+    for key, label in DEV_TOOLS_MAP:
+        if key in pid_low or key in disp.lower():
+            return ("dev_tools", label, None)
+
+    # Rule 7: Media & Games
+    for key, label in MEDIA_GAMES_MAP:
+        if key in pid_low or key in disp.lower():
+            return ("media_games", label, None)
+
+    # Rule 8: Windows System, Security & Hardware
+    for key, label in SYSTEM_APP_MAP:
+        if key.lower() in pid_low or key.lower() in disp.lower():
+            return ("system", label, None)
+    if pid_low.startswith("windows.immersive") or pid_low.startswith("microsoft.windows."):
+        return ("system", _clean_app_display_name(primary_id, disp, attrib), None)
+
+    # Rule 9: Any other Windows Desktop / UWP Application!
+    if not texts and not disp:
+        return None
+    return ("other_apps", _clean_app_display_name(primary_id, disp, attrib), None)
 
 
 def _detect_toast_question(prefix_label: str, persona: str, texts: list[str]) -> dict[str, Any] | None:
@@ -198,14 +383,19 @@ def _detect_toast_question(prefix_label: str, persona: str, texts: list[str]) ->
     }
 
 
-def format_bubble_summary(prefix_label: str, texts: list[str], max_chars: int = 62) -> str:
+def format_bubble_summary(prefix_label: str, texts: list[str], max_chars: int = 72) -> str:
     cleaned = [re.sub(r"\s+", " ", t).strip() for t in texts if t and t.strip()]
+    clean_prefix = re.sub(r"^[^\w가-힣]+", "", prefix_label or "").strip()
     if len(cleaned) >= 2:
-        summary = f"{prefix_label} · {cleaned[0]}: {cleaned[1]}"
+        # Avoid repeating app name if first text line equals the app name
+        if clean_prefix and cleaned[0].lower() == clean_prefix.lower():
+            summary = cleaned[1]
+        else:
+            summary = f"{cleaned[0]}: {cleaned[1]}"
     elif len(cleaned) == 1:
-        summary = f"{prefix_label} · {cleaned[0]}"
+        summary = cleaned[0]
     else:
-        summary = f"{prefix_label} · 새 알림이 도착했어요!"
+        summary = f"{clean_prefix or '새'} 알림이 도착했어요!"
     if len(summary) > max_chars:
         summary = summary[: max_chars - 1].rstrip() + "…"
     return summary
@@ -346,29 +536,33 @@ class WindowsNotificationWatcher:
                 )
                 if not classified:
                     continue
-                category, prefix_label, persona = classified
+                category, app_label, persona = classified
                 if not self.is_source_enabled(category):
                     continue
-                matched.append((category, prefix_label, persona, str(primary_id or ""), texts))
+                matched.append((category, app_label, persona, str(primary_id or ""), texts))
 
             if matched:
-                category, prefix_label, persona, app_id, texts = matched[-1]
+                category, app_label, persona, app_id, texts = matched[-1]
                 extra_cnt = len(matched) - 1
                 suffix = f" (외 {extra_cnt}건)" if extra_cnt > 0 else ""
-                summary = format_bubble_summary(prefix_label, texts, max_chars=max(24, 62 - len(suffix)))
+                summary = format_bubble_summary(app_label, texts, max_chars=max(24, 72 - len(suffix)))
                 if suffix:
                     summary = f"{summary}{suffix}"
-                mood = "explain" if persona is not None else "happy"
+                mood = detect_toast_mood(texts, category, persona)
+                title_txt = texts[0].strip() if texts and texts[0].strip() else app_label
                 notify_obj: dict[str, Any] = {
                     "source": category,
+                    "source_label": app_label,
+                    "app_name": app_label,
                     "persona": persona,
                     "via": "toast",
                     "app_id": app_id,
+                    "title_text": title_txt,
                     "mood": mood,
                     "summary": summary,
                 }
                 if persona is not None:
-                    q_spec = _detect_toast_question(prefix_label, persona, texts)
+                    q_spec = _detect_toast_question(app_label, persona, texts)
                     if q_spec is not None:
                         notify_obj["question"] = q_spec
                 self.on_notify(notify_obj)
@@ -459,9 +653,12 @@ class WindowsNotificationWatcher:
             self.on_notify(
                 {
                     "source": "messengers",
+                    "source_label": "카카오톡",
+                    "app_name": "카카오톡",
                     "via": "kakaotalk_popup",
                     "app_id": "KakaoTalk.Popup",
+                    "title_text": "카카오톡",
                     "mood": "happy",
-                    "summary": "💬 카카오톡 · 새 메시지가 도착했어요!",
+                    "summary": "새 카카오톡 메시지가 도착했어요!",
                 }
             )

@@ -30,7 +30,7 @@
     height: 100%;
     overflow: hidden;
     background: transparent !important;
-    font-family: "Malgun Gothic", "Pretendard", "Segoe UI", sans-serif;
+    font-family: "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", "Pretendard", sans-serif;
   }
 
   /* Flush edge/corner/taskbar stage — 0px padding on the anchored straight edge! */
@@ -276,24 +276,37 @@
   }
 
   /* =========================================================
-     ULTRA-CLEAN MINIMAL SPEECH BUBBLE (NO BADGES/FOOTERS/BARS)
+     WINDOWS 11 FLUENT TOAST FLYOUT BUBBLE
      ========================================================= */
   #bubble {
+    --b-accent: #0067c0;
     position: relative;
-    max-width: 240px;
-    min-width: 118px;
-    padding: 12px 16px;
+    max-width: 256px;
+    min-width: 156px;
+    padding: 11px 28px 11px 15px;
     margin-bottom: 196px;
     margin-top: 0;
-    background: #ffffff;
-    color: #1f2433;
-    border-radius: 18px;
-    border: 1.5px solid #e2e8f0;
-    box-shadow: 0 10px 26px rgba(15, 23, 42, 0.22), 0 2px 6px rgba(15, 23, 42, 0.10);
+    background: rgba(255, 255, 255, 0.98);
+    color: #18181b;
+    border-radius: 12px;
+    border: 1px solid #d1d5db;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18), 0 1px 4px rgba(15, 23, 42, 0.08);
     letter-spacing: -0.01em;
     cursor: grab;
     opacity: 0;
     transform-origin: bottom center;
+  }
+  /* Vertical 3px Fluent accent indicator (uses ::before so ::after tail stays crisp 1px) */
+  #bubble::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 10px;
+    bottom: 10px;
+    width: 3px;
+    border-radius: 0 2px 2px 0;
+    background: var(--b-accent);
+    pointer-events: none;
   }
   #stage.anchor-top #bubble {
     margin-bottom: 0;
@@ -309,10 +322,10 @@
   #bubble:active { cursor: grabbing; }
 
   #bubble.pop-in {
-    animation: bubble-pop 0.24s cubic-bezier(0.22, 1.35, 0.36, 1) 0.22s forwards;
+    animation: bubble-pop 0.22s cubic-bezier(0.16, 1, 0.3, 1) 0.22s forwards;
   }
   @keyframes bubble-pop {
-    0%   { opacity: 0; transform: scale(0.72) translateY(8px); }
+    0%   { opacity: 0; transform: scale(0.92) translateY(6px); }
     100% { opacity: 1; transform: scale(1) translateY(0); }
   }
 
@@ -321,8 +334,8 @@
     content: "";
     position: absolute;
     bottom: 18px;
-    width: 12px;
-    height: 12px;
+    width: 11px;
+    height: 11px;
     background: inherit;
     border: inherit;
     transform: rotate(45deg);
@@ -334,42 +347,45 @@
     margin-top: -6px;
   }
   #mascot-bundle.bubble-left #bubble::after {
-    right: -7px;
+    right: -6px;
     border-left: none;
     border-bottom: none;
   }
   #mascot-bundle.bubble-right #bubble::after {
-    left: -7px;
+    left: -6px;
     border-right: none;
     border-top: none;
   }
 
-  /* Subtle persona border accents */
+  /* Subtle variant accent colors matching Windows 11 Fluent surfaces */
   #bubble[data-persona="codex"]:not(.theme-pixel) {
-    border-color: #6ee7b7;
+    --b-accent: #10b981;
   }
   #bubble[data-persona="claude"]:not(.theme-pixel) {
-    border-color: #fdba74;
+    --b-accent: #f97316;
   }
   #bubble[data-persona="hisui"]:not(.theme-pixel) {
-    border-color: #2dd4bf;
+    --b-accent: #14b8a6;
   }
   #bubble[data-persona="fubuki"]:not(.theme-pixel) {
-    border-color: #38bdf8;
+    --b-accent: #0ea5e9;
   }
   #bubble[data-variant="shirakami"]:not(.theme-pixel) {
-    border-color: #38bdf8;
-    box-shadow: 0 10px 26px rgba(14, 165, 233, 0.22), 0 2px 6px rgba(15, 23, 42, 0.10);
+    --b-accent: #0ea5e9;
+    border-color: #cbd5e1;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16), 0 1px 4px rgba(14, 165, 233, 0.10);
   }
   #bubble[data-variant="glasses"]:not(.theme-pixel) {
-    border-color: #f87171;
-    box-shadow: 0 10px 26px rgba(220, 38, 38, 0.18), 0 2px 6px rgba(15, 23, 42, 0.10);
+    --b-accent: #e11d48;
+    border-color: #cbd5e1;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16), 0 1px 4px rgba(225, 29, 72, 0.10);
   }
   #bubble[data-variant="kurokami"]:not(.theme-pixel) {
-    background: #141722;
+    --b-accent: #ef4444;
+    background: #202020;
     color: #f8fafc;
-    border-color: #ef4444;
-    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(239, 68, 68, 0.22);
+    border-color: #3a3a3a;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.35);
   }
 
   /* Authentic stepped pixel-art speech balloon (inspired by dotpict!) */
@@ -378,7 +394,7 @@
     color: #161a36;
     border: none;
     border-radius: 0;
-    padding: 11px 15px;
+    padding: 11px 28px 11px 15px;
     box-shadow:
       0 -3px 0 0 #161a36,
       0  3px 0 0 #161a36,
@@ -387,6 +403,7 @@
       0 -3px 0 0 #dce4f7 inset,
       6px  6px 0 0 rgba(22, 26, 54, 0.22);
   }
+  #bubble.theme-pixel::before { display: none; }
   #bubble.theme-pixel::after {
     content: "";
     position: absolute;
@@ -430,32 +447,64 @@
        3px  6px 0 0 #161a36;
   }
 
+  /* Compact Windows 11 notification metadata row (source + HH:MM) */
+  #notif-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+    font-size: 11px;
+    line-height: 1.25;
+    color: #64748b;
+  }
+  #notif-meta[hidden],
+  #bubble.has-question #notif-meta {
+    display: none !important;
+  }
+  #notif-source {
+    font-weight: 700;
+    color: var(--b-accent);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #notif-time {
+    flex-shrink: 0;
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.8;
+  }
+  #bubble[data-variant="kurokami"]:not(.theme-pixel) #notif-meta {
+    color: #a1a1aa;
+  }
+
   #summary-text {
-    font-size: 13.5px;
-    font-weight: 600;
-    line-height: 1.48;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.46;
     word-break: keep-all;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
   }
 
-  /* Subtle close button — hidden until hovering bubble */
+  /* Embedded top-right close button (Windows 11 toast style) */
   #btn-close {
     position: absolute;
-    top: -8px;
-    right: -8px;
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-    border: 1.5px solid #cbd5e1;
-    background: #ffffff;
-    color: #475569;
-    font-size: 12px;
-    font-weight: 700;
+    top: 5px;
+    right: 5px;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: #64748b;
+    font-size: 13px;
+    font-weight: 600;
     line-height: 1;
     cursor: pointer;
     opacity: 0;
-    transition: opacity 0.16s ease, transform 0.16s ease;
+    transition: opacity 0.14s ease, background-color 0.14s ease, color 0.14s ease;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -464,7 +513,9 @@
   #bubble:hover #btn-close,
   #bubble:focus-within #btn-close,
   #bubble.has-question #btn-close { opacity: 0.92; }
-  #btn-close:hover { transform: scale(1.12); background: #f1f5f9; }
+  #btn-close:hover { background: rgba(15, 23, 42, 0.08); color: #0f172a; }
+  #bubble[data-variant="kurokami"]:not(.theme-pixel) #btn-close { color: #a1a1aa; }
+  #bubble[data-variant="kurokami"]:not(.theme-pixel) #btn-close:hover { background: rgba(255, 255, 255, 0.12); color: #f8fafc; }
 
   /* =========================================================
      INTERACTIVE AGENT QUESTION / PERMISSION PANEL
@@ -853,6 +904,10 @@
 
     <div id="bubble" class="theme-anime">
       <button id="btn-close" title="닫기">×</button>
+      <div id="notif-meta" hidden>
+        <span id="notif-source"></span>
+        <span id="notif-time"></span>
+      </div>
       <div id="question-badge" hidden></div>
       <div id="summary-text"></div>
       <div id="question-panel" hidden>
@@ -977,6 +1032,9 @@ const bundle = document.getElementById("mascot-bundle");
 const charSlot = document.getElementById("char-slot");
 const petFx = document.getElementById("pet-fx");
 const bubble = document.getElementById("bubble");
+const notifMeta = document.getElementById("notif-meta");
+const notifSource = document.getElementById("notif-source");
+const notifTime = document.getElementById("notif-time");
 const summaryText = document.getElementById("summary-text");
 const questionBadge = document.getElementById("question-badge");
 const questionPanel = document.getElementById("question-panel");
@@ -1446,6 +1504,9 @@ async function preloadAllModels() {
 function hideQuestionUI() {
   sendInputFocus(false);
   bubble.classList.remove("has-question");
+  notifMeta.hidden = true;
+  notifSource.textContent = "";
+  notifTime.textContent = "";
   questionBadge.hidden = true;
   questionBadge.textContent = "";
   questionPanel.hidden = true;
@@ -1902,8 +1963,23 @@ window.showMascot = async function(payload) {
     questionAnswers = {};
     questionSelected.clear();
     questionSubmitted = false;
+    notifMeta.hidden = true;
+    notifSource.textContent = "";
+    notifTime.textContent = "";
     summaryText.textContent = text;
     renderQuestionStep();
+  } else {
+    const sLabel = String(payload.source_label || "").trim();
+    const sTime = String(payload.timestamp || "").trim();
+    if (sLabel) {
+      notifSource.textContent = sLabel;
+      notifTime.textContent = sTime;
+      notifMeta.hidden = false;
+    } else {
+      notifMeta.hidden = true;
+      notifSource.textContent = "";
+      notifTime.textContent = "";
+    }
   }
 
   // Double-rAF sync so WebGL frame 0 is committed BEFORE CSS slide-in begins!

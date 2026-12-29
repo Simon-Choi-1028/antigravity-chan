@@ -29,7 +29,9 @@ a = Analysis(
     datas=datas,
     hiddenimports=[
         "control_panel",
+        "notification_hub",
         "notification_watcher",
+        "cli_runner",
         "updater",
         "version",
         "antigravity_stop_hook",

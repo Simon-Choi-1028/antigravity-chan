@@ -26,6 +26,7 @@ from unittest import mock
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 if str(ROOT / "app") not in sys.path:
@@ -81,9 +82,23 @@ def _install_pyside6_stub_if_missing() -> None:
     qtcore.QTimer = _Dummy
     qtcore.QUrl = _Dummy
     qtcore.Signal = _FakeSignal
+    qtcore.Property = lambda _t, fget=None, fset=None, *a, **kw: property(fget, fset)
+    for nm in ("QEasingCurve", "QPointF", "QPropertyAnimation", "QRectF", "QSize"):
+        setattr(qtcore, nm, _Dummy)
 
     qtgui = types.ModuleType("PySide6.QtGui")
-    for nm in ("QAction", "QActionGroup", "QCursor", "QGuiApplication", "QIcon", "QPixmap"):
+    for nm in (
+        "QAction",
+        "QActionGroup",
+        "QColor",
+        "QCursor",
+        "QGuiApplication",
+        "QIcon",
+        "QPainter",
+        "QPainterPath",
+        "QPen",
+        "QPixmap",
+    ):
         setattr(qtgui, nm, _Dummy)
 
     qtwebcore = types.ModuleType("PySide6.QtWebEngineCore")
@@ -93,7 +108,30 @@ def _install_pyside6_stub_if_missing() -> None:
     qtwebwidgets.QWebEngineView = _Dummy
 
     qtwidgets = types.ModuleType("PySide6.QtWidgets")
-    for nm in ("QApplication", "QMainWindow", "QMenu", "QSystemTrayIcon"):
+    for nm in (
+        "QAbstractButton",
+        "QApplication",
+        "QCheckBox",
+        "QComboBox",
+        "QFrame",
+        "QGridLayout",
+        "QHBoxLayout",
+        "QLabel",
+        "QLineEdit",
+        "QMainWindow",
+        "QMenu",
+        "QMessageBox",
+        "QPushButton",
+        "QScrollArea",
+        "QSizePolicy",
+        "QSlider",
+        "QSpinBox",
+        "QStackedWidget",
+        "QSystemTrayIcon",
+        "QTabWidget",
+        "QVBoxLayout",
+        "QWidget",
+    ):
         setattr(qtwidgets, nm, _Dummy)
 
     root_mod = types.ModuleType("PySide6")
@@ -308,19 +346,33 @@ class TestStopHookAndInstaller(unittest.TestCase):
 class TestNotificationWatcher(unittest.TestCase):
     def test_classify_toast_precision(self) -> None:
         # Must NOT false-match arbitrary .line apps as LINE messenger
-        self.assertIsNone(nw.classify_toast("com.example.command.line", "CLI", ["Done"], "", ""))
-        # Real LINE desktop matches
+        c_cli = nw.classify_toast("com.example.command.line", "CLI", ["Done"], "", "")
+        self.assertEqual(c_cli, ("other_apps", "CLI", None))
+        # Real LINE desktop matches messengers
         c_line = nw.classify_toast("JP.NAVER.LINE.Desktop", "LINE", ["안녕"], "", "")
         self.assertIsNotNone(c_line)
         self.assertEqual(c_line[0], "messengers")
 
-        # Body text mentioning AI terms inside unrelated apps must NOT false-trigger
-        self.assertIsNone(
-            nw.classify_toast("com.microsoft.outlook", "Outlook", ["Review OpenAI invoice"], "", "<toast><text>Move the cursor and ask Claude</text></toast>")
+        # Body text mentioning AI terms inside unrelated apps must stay mail_calendar (never AI agent)
+        c_out = nw.classify_toast(
+            "com.microsoft.outlook",
+            "Outlook",
+            ["Review OpenAI invoice"],
+            "",
+            "<toast><text>Move the cursor and ask Claude</text></toast>",
         )
+        self.assertEqual(c_out, ("mail_calendar", "Outlook", None))
+        # Copilot promo nags & empty silent toasts are ignored
         self.assertIsNone(
             nw.classify_toast("Microsoft.Copilot_8wekyb3d8bbwe", "Copilot", ["Try Copilot"], "", "")
         )
+        self.assertIsNone(nw.classify_toast("com.example.silent", "Silent", [], "", ""))
+
+        # Universal categories (browsers, dev_tools, media_games, system)
+        self.assertEqual(nw.classify_toast("Google.Chrome", "Chrome", ["Download finished"], "", "https://example.com")[0], "browsers")
+        self.assertEqual(nw.classify_toast("Microsoft.VisualStudioCode", "VS Code", ["Build finished"], "", "")[0], "dev_tools")
+        self.assertEqual(nw.classify_toast("Valve.Steam", "Steam", ["Update complete"], "", "")[0], "media_games")
+        self.assertEqual(nw.classify_toast("Windows.Defender.SecurityCenter", "Security", ["Scan done"], "", "")[0], "system")
 
         # Real AI agent apps & browser AI domains DO match
         self.assertEqual(nw.classify_toast("Anthropic.ClaudeCode", "Claude Code", ["Done"], "", "")[0], "claude")
@@ -329,6 +381,9 @@ class TestNotificationWatcher(unittest.TestCase):
         self.assertEqual(nw.classify_toast("Google.Chrome", "Chrome", ["Reply ready"], "", "https://claude.ai/chat/1")[0], "claude")
         self.assertEqual(nw.classify_toast("Microsoft.Edge", "Edge", ["Done"], "", "https://chatgpt.com/c/1")[0], "codex")
         self.assertEqual(nw.classify_toast("Google.Chrome", "Chrome", ["Done"], "", "https://gemini.google.com/app")[0], "antigravity")
+
+        # Error mood detection
+        self.assertEqual(nw.detect_toast_mood(["Build failed: fatal error"], "dev_tools", None), "panic")
 
     def test_wpn_burst_coalescing(self) -> None:
         import sqlite3
@@ -702,7 +757,48 @@ class TestHeadlessChromeWebGLE2E(unittest.TestCase):
                 "({ v: document.getElementById('bubble').dataset.variant, bg: getComputedStyle(document.getElementById('bubble')).backgroundColor })"
             )
             self.assertEqual(kuro_info["v"], "kurokami")
-            self.assertEqual(kuro_info["bg"], "rgb(20, 23, 34)", f"Expected Kurokami dark bg, got {kuro_info}")
+            self.assertEqual(kuro_info["bg"], "rgb(32, 32, 32)", f"Expected Win11 Kurokami dark bg (#202020), got {kuro_info}")
+
+            # 2b) Fluent toast #notif-meta header shows source_label & timestamp on normal toast, hides on question
+            meta_normal = ws.eval_js(
+                """(async () => {
+                    await window.showMascot({
+                        model: """ + json.dumps(by_id["fubuki-live2d"]) + """,
+                        mood: 'happy', motion: 'taskbar_bust_lean', framing_mode: 'bust',
+                        bubble_side: 'left', anchor: 'bottom', summary: '테스트 알림',
+                        source_label: 'Discord', timestamp: '14:32', duration_ms: 0, play_voice: false
+                    });
+                    const m = document.getElementById('notif-meta');
+                    return {
+                        hidden: m.hidden,
+                        display: getComputedStyle(m).display,
+                        src: document.getElementById('notif-source').textContent,
+                        time: document.getElementById('notif-time').textContent
+                    };
+                })()""",
+                await_promise=True,
+            )
+            self.assertFalse(meta_normal["hidden"])
+            self.assertNotEqual(meta_normal["display"], "none")
+            self.assertEqual(meta_normal["src"], "Discord")
+            self.assertEqual(meta_normal["time"], "14:32")
+
+            meta_q = ws.eval_js(
+                """(async () => {
+                    await window.showMascot({
+                        model: """ + json.dumps(by_id["fubuki-live2d"]) + """,
+                        mood: 'explain', motion: 'taskbar_bust_lean', framing_mode: 'bust',
+                        bubble_side: 'left', anchor: 'bottom', summary: '질문입니다',
+                        source_label: 'Discord', timestamp: '14:33', duration_ms: 0, play_voice: false,
+                        question: { kind: 'choice', agent: '알림 허브', badge: '테스트', questions: [{ question: '질문입니다', options: [{ label: '예' }] }] }
+                    });
+                    const m = document.getElementById('notif-meta');
+                    return { hidden: m.hidden, display: getComputedStyle(m).display, hasQ: document.getElementById('bubble').classList.contains('has-question') };
+                })()""",
+                await_promise=True,
+            )
+            self.assertTrue(meta_q["hasQ"])
+            self.assertTrue(meta_q["hidden"] or meta_q["display"] == "none")
 
             # 3) Live2D shared model parameter reset:
             #    fubuki-live2d's true .moc3 default for ParamHairpinVisible is 1.0.
@@ -1900,6 +1996,396 @@ class TestUpdater(unittest.TestCase):
             with mock.patch("urllib.request.urlopen", side_effect=_open_bad_pe):
                 with self.assertRaises(RuntimeError):
                     updater.download_and_verify_installer(info, dest_dir=dest / "badpe")
+
+
+class TestNotificationHubAndCLI(unittest.TestCase):
+    def test_duration_quiet_hours_and_gate(self) -> None:
+        import datetime as dt
+        import notification_hub as nh
+
+        self.assertEqual(nh.parse_duration_spec("10m"), 600)
+        self.assertEqual(nh.parse_duration_spec("90s"), 90)
+        self.assertEqual(nh.parse_duration_spec("1h30m"), 5400)
+        self.assertEqual(nh.parse_duration_spec("25:00"), 1500)
+        self.assertEqual(nh.parse_duration_spec(45), 45)
+
+        self.assertTrue(nh.is_in_quiet_hours(dt.time(23, 30), "23:00", "08:00"))
+        self.assertTrue(nh.is_in_quiet_hours(dt.time(6, 15), "23:00", "08:00"))
+        self.assertFalse(nh.is_in_quiet_hours(dt.time(12, 0), "23:00", "08:00"))
+        self.assertTrue(nh.is_in_quiet_hours(dt.time(10, 0), "09:00", "17:00"))
+        self.assertFalse(nh.is_in_quiet_hours(dt.time(18, 0), "09:00", "17:00"))
+
+        base_cfg = {
+            "dnd_enabled": False,
+            "dnd_until_epoch": 0.0,
+            "dnd_fullscreen": True,
+            "quiet_hours_enabled": False,
+            "quiet_hours_start": "23:00",
+            "quiet_hours_end": "08:00",
+            "muted_apps": ["NoisyApp"],
+            "muted_keywords": ["광고"],
+            "priority_keywords": ["긴급"],
+        }
+        self.assertEqual(
+            nh.evaluate_notification_gate({"app_name": "NoisyApp", "summary": "hi"}, base_cfg, fullscreen_checker=lambda: False),
+            (False, "muted_app"),
+        )
+        self.assertEqual(
+            nh.evaluate_notification_gate({"app_name": "Chat", "summary": "특가 광고입니다"}, base_cfg, fullscreen_checker=lambda: False),
+            (False, "muted_keyword"),
+        )
+        dnd_cfg = dict(base_cfg, dnd_enabled=True)
+        self.assertEqual(
+            nh.evaluate_notification_gate({"app_name": "Chat", "summary": "안녕"}, dnd_cfg, fullscreen_checker=lambda: False),
+            (False, "dnd"),
+        )
+        self.assertEqual(
+            nh.evaluate_notification_gate({"app_name": "Ops", "summary": "긴급 장애 발생"}, dnd_cfg, fullscreen_checker=lambda: False),
+            (True, "priority"),
+        )
+        self.assertEqual(
+            nh.evaluate_notification_gate({"app_name": "Ops", "summary": "info", "priority": True}, dnd_cfg, fullscreen_checker=lambda: False),
+            (True, "priority"),
+        )
+        qh_cfg = dict(base_cfg, quiet_hours_enabled=True)
+        self.assertEqual(
+            nh.evaluate_notification_gate(
+                {"app_name": "Chat", "summary": "hi"},
+                qh_cfg,
+                now_dt=dt.datetime(2026, 12, 29, 2, 0),
+                fullscreen_checker=lambda: False,
+            ),
+            (False, "quiet_hours"),
+        )
+        self.assertEqual(
+            nh.evaluate_notification_gate({"app_name": "Chat", "summary": "hi", "source": "messengers"}, base_cfg, fullscreen_checker=lambda: True),
+            (False, "fullscreen"),
+        )
+        self.assertEqual(
+            nh.evaluate_notification_gate({"app_name": "Timer", "summary": "done", "source": "timers"}, base_cfg, fullscreen_checker=lambda: True),
+            (True, ""),
+        )
+
+    def test_history_store_and_scheduler(self) -> None:
+        import datetime as dt
+        import notification_hub as nh
+
+        with tempfile.TemporaryDirectory() as td:
+            hpath = Path(td) / "history.json"
+            store = nh.NotificationHistoryStore(hpath, max_items=3)
+            store.record({"source": "messengers", "app_name": "Discord", "summary": "m1"})
+            store.record({"source": "mail_calendar", "app_name": "Outlook", "summary": "m2"}, suppressed=True, reason="dnd")
+            store.record({"source": "timers", "app_name": "타이머", "summary": "m3"})
+            store.record({"source": "dev_tools", "app_name": "VS Code", "summary": "m4"})
+
+            reloaded = nh.NotificationHistoryStore(hpath, max_items=3)
+            items = reloaded.list_items()
+            self.assertEqual([it["summary"] for it in items], ["m4", "m3", "m2"])
+            self.assertTrue(items[2]["suppressed"])
+            self.assertEqual(items[2]["suppress_reason"], "dnd")
+            self.assertEqual(len(reloaded.list_items(source="timers")), 1)
+            self.assertEqual(len(reloaded.list_items(query="outlook")), 1)
+            reloaded.clear()
+            self.assertEqual(reloaded.list_items(), [])
+
+        events: list[dict] = []
+        patches: list[dict] = []
+        settings: dict = {
+            "sources": dict(nh.DEFAULT_HUB_SOURCES),
+            "monitor_battery": True,
+            "battery_threshold": 20,
+            "watched_processes": ["blender.exe"],
+            "alarms": [{"id": "a1", "time": "09:30", "label": "스탠드업", "repeat": "once", "enabled": True}],
+        }
+        proc_state = {"procs": {"blender.exe", "python3"}}
+        bat_state = {"val": {"percent": 15, "charging": False}}
+
+        def _patch(p: dict) -> None:
+            patches.append(p)
+            settings.update(p)
+
+        sched = nh.HubScheduler(
+            on_notify=events.append,
+            get_settings=lambda: dict(settings),
+            on_patch_settings=_patch,
+            process_lister=lambda: set(proc_state["procs"]),
+            battery_reader=lambda: bat_state["val"],
+            ram_reader=lambda: 50.0,
+            disk_reader=lambda: 100.0,
+        )
+        # Seed watched process, trigger low battery & alarm
+        sched.tick(now_dt=dt.datetime(2026, 12, 29, 9, 30), force_sys_check=True)
+        self.assertTrue(any(e["source"] == "timers" and "스탠드업" in e["summary"] for e in events))
+        self.assertTrue(any(e["source"] == "pc_monitor" and "배터리 15%" in e["title_text"] for e in events))
+        self.assertFalse(settings["alarms"][0]["enabled"])
+
+        # Watched process exit
+        events.clear()
+        proc_state["procs"] = {"python3"}
+        sched.tick(now_dt=dt.datetime(2026, 12, 29, 9, 31), force_sys_check=True)
+        self.assertTrue(any("blender.exe" in e["summary"] for e in events))
+
+        # Countdown timer completion
+        events.clear()
+        sched.start_timer(1, "테스트 타이머")
+        with sched._lock:
+            sched._timer_last_mono -= 2.0
+        sched.tick(now_dt=dt.datetime(2026, 12, 29, 9, 32))
+        self.assertTrue(any("테스트 타이머" in e["summary"] for e in events))
+
+        # Pomodoro focus -> break transition with auto_dnd patch
+        events.clear()
+        patches.clear()
+        sched.start_pomodoro(25, 5, auto_dnd=True)
+        self.assertTrue(any(p.get("dnd_enabled") is True for p in patches))
+        with sched._lock:
+            sched._pomo_last_mono -= (25 * 60 + 2.0)
+        sched.tick(now_dt=dt.datetime(2026, 12, 29, 9, 33))
+        self.assertEqual(sched.get_state()["pomodoro"]["phase"], "break")
+        self.assertTrue(any(p.get("dnd_enabled") is False for p in patches))
+        self.assertTrue(any("쉬어요" in e["summary"] for e in events))
+
+    def test_http_webhook_timers_history_and_cli_runner(self) -> None:
+        import cli_runner
+        import notification_hub as nh
+
+        sigs = mascot_app.BridgeSignals()
+        events: list[dict] = []
+        patches: list[dict] = []
+        _connect_direct(sigs.notify_received, events.append)
+        _connect_direct(sigs.settings_changed, patches.append)
+
+        with tempfile.TemporaryDirectory() as td:
+            store = nh.NotificationHistoryStore(Path(td) / "hist.json")
+            store.record({"source": "cli_webhook", "app_name": "CI", "summary": "seeded"})
+            sched = nh.HubScheduler(on_notify=events.append, get_settings=lambda: {"sources": dict(nh.DEFAULT_HUB_SOURCES)})
+
+            old_sig = mascot_app.LocalMascotHTTPHandler.signals
+            old_hist = mascot_app.LocalMascotHTTPHandler.history
+            old_sched = mascot_app.LocalMascotHTTPHandler.scheduler
+            old_gs = mascot_app.LocalMascotHTTPHandler.get_settings
+            mascot_app.LocalMascotHTTPHandler.signals = sigs
+            mascot_app.LocalMascotHTTPHandler.history = store
+            mascot_app.LocalMascotHTTPHandler.scheduler = sched
+            mascot_app.LocalMascotHTTPHandler.get_settings = lambda: {"sources": dict(nh.DEFAULT_HUB_SOURCES), "alarms": []}
+
+            srv = mascot_app.ReusableThreadingHTTPServer(("127.0.0.1", 0), mascot_app.LocalMascotHTTPHandler)
+            port = srv.server_address[1]
+            base = f"http://127.0.0.1:{port}"
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                # 1) Cross-origin webhook blocked with 403
+                bad_req = urllib.request.Request(
+                    f"{base}/api/webhook",
+                    data=b'{"summary":"evil"}',
+                    headers={"Content-Type": "application/json", "Origin": "https://evil.example"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(bad_req, timeout=2)
+                self.assertEqual(ctx.exception.code, 403)
+
+                # 2) Valid JSON webhook + plain text webhook
+                r1 = urllib.request.urlopen(
+                    urllib.request.Request(
+                        f"{base}/api/webhook",
+                        data=json.dumps({"app": "Deploy", "summary": "성공"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    ),
+                    timeout=2,
+                )
+                self.assertEqual(r1.status, 200)
+                r2 = urllib.request.urlopen(
+                    urllib.request.Request(
+                        f"{base}/api/webhook",
+                        data="간단 텍스트 알림".encode("utf-8"),
+                        headers={"Content-Type": "text/plain"},
+                        method="POST",
+                    ),
+                    timeout=2,
+                )
+                self.assertEqual(r2.status, 200)
+                self.assertEqual(events[0]["app_name"], "Deploy")
+                self.assertEqual(events[1]["summary"], "간단 텍스트 알림")
+
+                # 3) /api/timers start + GET + cancel
+                tr = json.loads(
+                    urllib.request.urlopen(
+                        urllib.request.Request(
+                            f"{base}/api/timers",
+                            data=json.dumps({"action": "start_timer", "duration": "2m", "label": "컵라면"}).encode("utf-8"),
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        ),
+                        timeout=2,
+                    ).read().decode("utf-8")
+                )
+                self.assertTrue(tr["timer"]["active"])
+                self.assertEqual(tr["timer"]["label"], "컵라면")
+                tg = json.loads(urllib.request.urlopen(f"{base}/api/timers", timeout=2).read().decode("utf-8"))
+                self.assertTrue(tg["timer"]["active"])
+
+                # 4) /api/history + clear
+                hg = json.loads(urllib.request.urlopen(f"{base}/api/history", timeout=2).read().decode("utf-8"))
+                self.assertEqual(len(hg["items"]), 1)
+                urllib.request.urlopen(urllib.request.Request(f"{base}/api/history/clear", data=b"{}", method="POST"), timeout=2)
+                self.assertEqual(store.list_items(), [])
+
+                # 5) cli_runner commands
+                events.clear()
+                patches.clear()
+                self.assertEqual(cli_runner.run_cli(["--notify", "CLI 테스트", "--app", "Script"], root_dir=ROOT, base_url=base, auto_spawn=False), 0)
+                self.assertEqual(events[-1]["summary"], "CLI 테스트")
+                self.assertEqual(cli_runner.run_cli(["--timer", "3m", "--label", "휴식"], root_dir=ROOT, base_url=base, auto_spawn=False), 0)
+                self.assertEqual(sched.get_state()["timer"]["label"], "휴식")
+                self.assertEqual(cli_runner.run_cli(["--dnd", "30m"], root_dir=ROOT, base_url=base, auto_spawn=False), 0)
+                self.assertTrue(patches[-1]["dnd_enabled"])
+
+                # 6) cli_runner --run exit 0 vs exit 2
+                events.clear()
+                rc_ok = cli_runner.run_cli(
+                    ["--run", "--label", "성공작업", "--", sys.executable, "-c", "import sys; sys.exit(0)"],
+                    root_dir=ROOT,
+                    base_url=base,
+                    auto_spawn=False,
+                )
+                self.assertEqual(rc_ok, 0)
+                self.assertEqual(events[-1]["mood"], "happy")
+                rc_fail = cli_runner.run_cli(
+                    ["--run", "--label", "실패작업", "--", sys.executable, "-c", "import sys; sys.exit(2)"],
+                    root_dir=ROOT,
+                    base_url=base,
+                    auto_spawn=False,
+                )
+                self.assertEqual(rc_fail, 2)
+                self.assertEqual(events[-1]["mood"], "panic")
+                self.assertIn("코드 2", events[-1]["summary"])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                mascot_app.LocalMascotHTTPHandler.signals = old_sig
+                mascot_app.LocalMascotHTTPHandler.history = old_hist
+                mascot_app.LocalMascotHTTPHandler.scheduler = old_sched
+                mascot_app.LocalMascotHTTPHandler.get_settings = old_gs
+
+
+class TestFluentControlPanel(unittest.TestCase):
+    def test_theme_helpers_and_qss(self) -> None:
+        import control_panel as cp
+
+        self.assertEqual(cp.resolve_effective_theme("dark"), "dark")
+        self.assertEqual(cp.resolve_effective_theme("light"), "light")
+        self.assertIn(cp.resolve_effective_theme("system"), ("dark", "light"))
+
+        qss_dark = cp.build_fluent_qss("dark", "#60CDFF")
+        self.assertIn("#202020", qss_dark)
+        self.assertIn("#2B2B2B", qss_dark)
+        self.assertIn("#60CDFF", qss_dark)
+
+        qss_light = cp.build_fluent_qss("light", "#0067C0")
+        self.assertIn("#F3F3F3", qss_light)
+        self.assertIn("#FBFBFB", qss_light)
+        self.assertIn("#0067C0", qss_light)
+
+        self.assertFalse(cp.apply_win11_window_chrome(0, True))
+
+    def test_offscreen_control_panel_widgets(self) -> None:
+        from PySide6 import QtCore
+        if getattr(QtCore.Signal, "__name__", "") == "_FakeSignal":
+            self.skipTest("Real PySide6 not installed in this environment")
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        import control_panel as cp
+        import notification_hub as nh
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+        settings: dict = {
+            "theme_mode": "dark",
+            "model_mode": "random",
+            "framing_mode": "bust",
+            "motion_mode": "random",
+            "monitor_mode": "all",
+            "duration_ms": 12000,
+            "voice_enabled": True,
+            "voice_volume": 75,
+            "dnd_enabled": False,
+            "dnd_until_epoch": 0.0,
+            "dnd_fullscreen": True,
+            "quiet_hours_enabled": False,
+            "quiet_hours_start": "23:00",
+            "quiet_hours_end": "08:00",
+            "muted_apps": [],
+            "muted_keywords": [],
+            "priority_keywords": ["긴급"],
+            "alarms": [],
+            "monitor_battery": True,
+            "battery_threshold": 20,
+            "monitor_resources": False,
+            "ram_threshold": 92,
+            "disk_threshold_gb": 5,
+            "watched_processes": [],
+            "sources": dict(nh.DEFAULT_HUB_SOURCES),
+        }
+        models = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))["models"]
+        with tempfile.TemporaryDirectory() as td:
+            store = nh.NotificationHistoryStore(Path(td) / "hist.json")
+            store.record({"source": "messengers", "app_name": "Slack", "summary": "안녕하세요"})
+            sched = nh.HubScheduler(on_notify=lambda _p: None, get_settings=lambda: dict(settings))
+            panel = cp.ControlPanelWindow(
+                get_models=lambda: models,
+                get_settings=lambda: dict(settings),
+                on_patch_settings=lambda p: settings.update(p),
+                on_trigger=lambda _p: None,
+                on_reload_models=lambda: None,
+                root_dir=ROOT,
+                models_dir=ROOT / "models",
+                motions=mascot_app.MOTIONS,
+                source_items=mascot_app.SOURCE_MENU_ITEMS,
+                autostart_cmd="python mascot_app.py",
+                app_version="1.3.0",
+                history_store=store,
+                scheduler=sched,
+            )
+            try:
+                self.assertFalse(cp.draw_fluent_icon("bell", "#60CDFF").isNull())
+                for idx in range(6):
+                    panel.open_page(idx)
+                    self.assertEqual(panel.stack.currentIndex(), idx)
+
+                panel.sw_dnd.setChecked(True)
+                self.assertTrue(panel.sw_dnd.isChecked())
+
+                panel.open_page("timers")
+                panel.txt_alarm_time.setText("09:00")
+                panel.txt_alarm_label.setText("회의")
+                panel._add_alarm()
+                self.assertEqual(len(settings["alarms"]), 1)
+                panel._delete_alarm(settings["alarms"][0]["id"])
+                self.assertEqual(len(settings["alarms"]), 0)
+
+                panel._start_quick_timer(60, "테스트")
+                self.assertTrue(sched.get_state()["timer"]["active"])
+                panel._cancel_timer()
+                self.assertFalse(sched.get_state()["timer"]["active"])
+
+                settings["theme_mode"] = "light"
+                panel.apply_theme()
+                self.assertEqual(panel._current_theme, "light")
+                settings["theme_mode"] = "dark"
+                panel.apply_theme()
+                self.assertEqual(panel._current_theme, "dark")
+
+                panel.set_update_available("2.0.0")
+                self.assertIn("2.0.0", panel.btn_update.text())
+                panel.set_update_available(None)
+                self.assertEqual(panel.btn_update.text(), "업데이트 확인")
+            finally:
+                panel.close()
+                panel.deleteLater()
 
 
 if __name__ == "__main__":

@@ -1,15 +1,45 @@
-# 안티그래비티-쨩 (Antigravity-chan) — Hololive Shirakami Fubuki Edition
+# 알림 허브 · 후부키 에디션 (Antigravity-chan)
 
-Desktop Mate 스타일의 투명 오버레이 **홀로라이브 시라카미 후부키 전용 Live2D 데스크톱 마스코트**입니다.  
-**3종 Live2D 모델(백여우 · 만능 안경 · 쿠로카미)**, **큐레이션 보이스 팩 39종 & 실시간 WebAudio 립싱크**, **전용 제어판 GUI**, **Windows 자동 업데이트 & 설치파일(`AntigravityChanSetup.exe`)**, **픽셀 단위 클릭 통과(`WS_EX_TRANSPARENT`)**, **전역 마우스 시선 트래킹 & 머리 쓰다듬기**, **말풍선 에이전트 질문/승인 응답**을 지원합니다.
+Windows 11 기본 유틸리티(`설정` · `시계`) 감성의 **네이티브 Fluent UI 범용 알림 허브**입니다.  
+Windows의 모든 앱 알림, 타이머·알람·뽀모도로, CLI/로컬 웹훅, PC 상태 감시를 한곳에 모으고, **홀로라이브 시라카미 후부키 Live2D 3종 & 큐레이션 보이스 팩 39종**과 **Windows 11 Fluent Toast 말풍선**으로 자연스럽게 알려줍니다.
 
 ---
 
 ## 설치파일로 바로 설치 (Windows 64-bit)
 
 [Releases](https://github.com/Simon-Choi-1028/antigravity-chan/releases) 페이지에서 **`AntigravityChanSetup.exe`** 를 받아 실행하세요 (관리자 권한 불필요 · Python 불필요).
-- 기존 `v1.1.0` / `v1.1.1` 사용자는 제어판 우측 상단 또는 트레이의 **`업데이트 확인`**으로 바로 `v1.2.0` 자동 업데이트가 가능합니다.
-- 시작 메뉴 / 바탕화면에 **`안티그래비티-쨩 제어판`** 바로가기가 생성되며, 트레이 아이콘 좌클릭/더블클릭으로 언제든 열 수 있습니다.
+- 기존 `v1.1.x` / `v1.2.0` 사용자는 트레이 메뉴 또는 **`앱 설정 · 정보` → `업데이트 확인`** 으로 `v1.3.0` 자동 업데이트가 가능합니다 (`AppId` · 설치 경로 · 실행 파일명 유지).
+- 시작 메뉴 / 바탕화면에 **`알림 허브 열기`** 바로가기가 생성되며, 트레이 아이콘 좌클릭/더블클릭으로 언제든 열 수 있습니다.
+
+---
+
+## 주요 기능 (`v1.3.0`)
+
+### 1. 범용 Windows 11 알림 허브
+- **전체 앱 알림 분류**: 메신저·채팅(카카오톡, Discord, Slack, Teams, Telegram, LINE), 휴대폰과 연결, 메일·캘린더(Outlook, Gmail, Notion), 웹 브라우저(Chrome, Edge, 웨일, Firefox), 개발 도구·터미널, 미디어·게임(Steam, Xbox, Spotify, OBS), Windows 시스템, 기타 모든 앱 알림을 자동 분류합니다. (`Microsoft.Copilot` 프로모션 알림 제외)
+- **방해 금지 · 집중 규칙**: 수동/시간제 방해 금지(`30분` / `1시간` / `2시간` / 해제할 때까지), 전체 화면(게임·영상·발표) 자동 방해 금지, 야간 방해 금지 시간대(`23:00~08:00` 등).
+- **앱 · 키워드 필터**: 차단 앱/키워드는 기록과 팝업 모두 생략하며, 긴급 통과 키워드(`긴급`, `장애`, `배터리` 등)는 방해 금지 중에도 즉시 표시합니다.
+- **알림 기록 (`history.json`)**: 최근 200건 저장, 검색·카테고리 필터, 놓친 알림 **`다시 표시`**, 원클릭 **`앱 차단`**.
+
+### 2. 타이머 · 집중 세션 · 예약 알람
+- **뽀모도로 집중 세션**: 집중/휴식 분 설정, 회차 카운터, 집중 중 자동 방해 금지 연동.
+- **빠른 카운트다운 타이머**: `1분` / `5분` / `10분` / `30분` 프리셋 및 `15m`, `90s`, `1:30` 자유 형식 지원.
+- **예약 알람 · 리마인더**: `HH:MM` 지정, `매일` / `평일` / `한 번만` 반복 지원.
+
+### 3. CLI · 로컬 웹훅 · PC 상태 모니터
+- **빠른 Pre-Qt CLI** (`Antigravity-chan.exe`):
+  - 즉시 알림: `Antigravity-chan.exe --notify "작업이 끝났어요!" --app "스크립트"`
+  - 명령 완료 감지: `Antigravity-chan.exe --run --label "빌드" -- npm run build` (성공/실패 자동 분류 & 종료 코드 그대로 반환)
+  - 타이머 시작: `Antigravity-chan.exe --timer 10m --label "휴식"`
+  - 방해 금지 제어: `Antigravity-chan.exe --dnd 30m` / `--dnd off` / `--dnd on`
+- **로컬 웹훅 API**: `POST http://127.0.0.1:47821/api/webhook` (JSON / form-urlencoded / plain text / query string 지원, Origin 보안 검증).
+- **PC 상태 모니터**: 배터리 부족 경고, 메모리(RAM)·디스크 여유 공간 경고(30분 쿨다운), 지정 프로세스(`blender.exe`, `ffmpeg.exe` 등) 종료 감지.
+- **AI 코딩 에이전트 훅 (선택 사항)**: `자동화 · 시스템` 페이지에서 Antigravity / Claude Code / Codex 훅을 필요 시에만 연동할 수 있습니다.
+
+### 4. Windows 11 네이티브 Fluent UI & 후부키 Live2D
+- **제어판 UI (`app/control_panel.py`)**: Win32 DWM 몰입형 다크 모드·둥근 모서리·Mica 힌트, Windows Light/Dark 테마 및 Accent 색상 실시간 동기화, `QPainter` 벡터 라인 아이콘, 애니메이션 토글 스위치, 220px 좌측 NavigationView + 6개 페이지(`알림 및 집중`, `알림 기록`, `타이머 · 집중 세션`, `자동화 · 시스템`, `마스코트 · 음성`, `앱 설정 · 정보`).
+- **Fluent Toast 말풍선 (`app/web/index.html`)**: 3px 세로 액센트 바, 상단 소스/시각 헤더, 우상단 내장 닫기 버튼, 쿠로카미 다크 `#202020` 서피스.
+- **후부키 Live2D 3종 & 보이스 팩 39종**: `fubuki-live2d`(백여우), `fubuki-glasses-live2d`(만능 안경), `fubuki-kurokami-live2d`(쿠로카미) + WebAudio `AnalyserNode` 실시간 립싱크, 픽셀 단위 클릭 통과, 전역 마우스 시선 트래킹 & 머리 쓰다듬기.
 
 ---
 
@@ -17,26 +47,15 @@ Desktop Mate 스타일의 투명 오버레이 **홀로라이브 시라카미 후
 
 | ID | 이름 | 엔진 | 특징 | 보이스 프로필 |
 | :--- | :--- | :--- | :--- | :---: |
-| `fubuki-live2d` | 시라카미 후부키 (기본 백여우 🌽) | Live2D Cubism 4 | 여우귀 더블 트위치 · 목도리 물리 · 스카이 시안 말풍선 · 🌽/🦊 파티클 | `shirakami` |
-| `fubuki-glasses-live2d` | 시라카미 후부키 (만능 안경 👓) | Live2D Cubism 4 | 0-lag 눈 위치 추적 안경 · 크림슨 레드 말풍선 · 👓/🌽 파티클 | `glasses` |
-| `fubuki-kurokami-live2d` | 쿠로카미 후부키 (흑여우 얼터 🖤) | Live2D Cubism 4 | 다크 옵시디언 말풍선 · 츤데레 `ParamPout` 쓰다듬기 · 🖤/⚡/💢 파티클 | `kurokami` |
-
----
-
-## 주요 기능 (`v1.2.0`)
-
-- **전용 큐레이션 보이스 팩 (`models/voices/`, 39 클립 · 2.08 MB)**: `shirakami` / `glasses` / `kurokami` 프로필 × 6 카테고리(`happy`, `explain`, `question`, `panic`, `pet`, `tap`)를 내장하고 `app/web/fubuki_voice.js`의 WebAudio `AnalyserNode` + OneEuro 필터로 실시간 립싱크를 구동합니다. (오디오 장치 없음/무음 환경에서는 텍스트 비짐으로 자동 폴백)
-- **후부키 맞춤형 Live2D 안무 (`app/web/live2d_ctrl.js`)**: 여우귀 쫑긋/더블 트위치, 질문 시 갸우뚱 귀 반응, 패닉(`ParamFright`) 떨림, 목도리 바람 물리(`ParamScarfPullL/R`), 안경 0-lag 눈 추적, `ParamHairpinVisible` 초기화, 변형별 쓰다듬기(백여우/안경 행복 vs 쿠로카미 츤데레 뾰루퉁).
-- **6종 빼꼼 모션 & 창 추적**: 작업표시줄/열린 창 상단 손만 빼꼼, 상반신 내밀기, 좌·우 베젤 빼꼼, 화면 상단 거꾸로 빼꼼 (`gl.scissor` 하단 10px 컷으로 베젤 누출 0px).
-- **전용 제어판 GUI (`app/control_panel.py`)**: 3종 고해상도 WebGL 썸네일 카드 그리드, 보이스 ON/OFF · 볼륨 슬라이더(0–100%) · 미리듣기 버튼, 알림 소스 토글, AI 에이전트 훅 자동 설치, 자동 업데이트 확인, 빠른 테스트 바.
-- **말풍선 에이전트 Q&A**: Antigravity / Claude Code / Codex의 질문·권한 요청·계획 승인을 말풍선에서 직접 클릭/입력해 응답합니다.
-- **픽셀 단위 클릭 통과 & 전역 시선/쓰다듬기**: 투명 여백은 클릭을 통과시키고 실제 캐릭터/말풍선 픽셀만 인터랙션하며, 120 FPS 스프링 물리로 눈과 고개가 커서를 따라갑니다.
+| `fubuki-live2d` | 시라카미 후부키 (기본 백여우) | Live2D Cubism 4 | 여우귀 더블 트위치 · 목도리 물리 · 스카이 시안 액센트 | `shirakami` |
+| `fubuki-glasses-live2d` | 시라카미 후부키 (만능 안경) | Live2D Cubism 4 | 0-lag 눈 위치 추적 안경 · 크림슨 레드 액센트 | `glasses` |
+| `fubuki-kurokami-live2d` | 쿠로카미 후부키 (흑여우 얼터) | Live2D Cubism 4 | Win11 다크(`#202020`) 토스트 · 츤데레 `ParamPout` 쓰다듬기 | `kurokami` |
 
 ---
 
 ## 커스텀 모델 추가 (선택)
 
-제어판 → **`📂 모델 폴더 열기`**에 폴더를 넣고 **`🔄 모델 다시 스캔`**을 누르면 Live2D(`*.model3.json`), MMD(`*.pmx`/`*.pmd`+`*.vmd`), VRM/GLB, 2D PNG 커스텀 모델을 자동 인식합니다.
+`앱 설정 · 정보` → **`폴더 열기`** 에 모델 폴더를 넣고 **`다시 스캔`** 을 누르면 Live2D(`*.model3.json`) 커스텀 모델을 자동 인식합니다.
 
 ---
 
@@ -49,11 +68,16 @@ cd antigravity-chan
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 
-# AI 에이전트 훅 등록 (Antigravity + Claude Code + Codex)
-.venv\Scripts\python install_hook.py --all
-
-# 제어판과 함께 실행
+# 알림 허브 열기
 .venv\Scripts\python app\mascot_app.py --panel
+
+# 테스트 헬퍼 CLI
+.venv\Scripts\python tools\trigger_test.py --summary "빌드 완료!" --app "CI"
+.venv\Scripts\python tools\trigger_test.py --timer 10m --title "휴식"
+.venv\Scripts\python tools\trigger_test.py --dnd 30m
+
+# 선택 사항: AI 에이전트 훅 등록 (Antigravity + Claude Code + Codex)
+.venv\Scripts\python install_hook.py --all
 
 # 단위 테스트 + 헤드리스 Chrome WebGL E2E 테스트
 .venv\Scripts\python -m unittest discover -s tests -v

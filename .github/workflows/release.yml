@@ -36,10 +36,13 @@ jobs:
         run: |
           python -m unittest -v `
             tests.test_mascot_suite.TestStopHookAndInstaller `
+            tests.test_mascot_suite.TestNotificationWatcher `
             tests.test_mascot_suite.TestSecurityAndCustomModels `
             tests.test_mascot_suite.TestFubukiVoiceAndTuning `
             tests.test_mascot_suite.TestQuestionBrokerAndSecurity `
             tests.test_mascot_suite.TestInteractiveQuestionHooks `
+            tests.test_mascot_suite.TestNotificationHubAndCLI `
+            tests.test_mascot_suite.TestFluentControlPanel `
             tests.test_mascot_suite.TestUpdater
 
       - name: Ensure Inno Setup 6 is installed
@@ -81,7 +84,7 @@ jobs:
             gh release create $tag `
               dist\AntigravityChanSetup.exe `
               dist\SHA256SUMS.txt `
-              --title "Antigravity-chan $tag (Hololive Fubuki Dedicated Edition + Voice Pack)" `
+              --title "Antigravity-chan $tag (Windows 11 Notification Hub · Fubuki Edition)" `
               --generate-notes
           } else {
             gh release upload $tag `

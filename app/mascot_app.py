@@ -31,6 +31,15 @@ if "--quit" in sys.argv:
         pass
     sys.exit(0)
 
+# Ultra-fast pre-Qt CLI entry point (`--notify`, `--run`, `--timer`, `--dnd`)
+if any(fl in sys.argv[1:] for fl in ("--notify", "--run", "--timer", "--dnd")):
+    _bundle = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    _app_dir = str(_bundle / "app")
+    if _app_dir not in sys.path:
+        sys.path.insert(0, _app_dir)
+    import cli_runner
+    sys.exit(cli_runner.run_cli(sys.argv[1:], root_dir=_bundle))
+
 import ctypes
 from ctypes import wintypes
 import functools
@@ -53,6 +62,15 @@ APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
+from notification_hub import (
+    DEFAULT_HUB_SOURCES,
+    HubScheduler,
+    NotificationHistoryStore,
+    SOURCE_DISPLAY_LABELS,
+    evaluate_notification_gate,
+    list_running_process_names,
+    parse_duration_spec,
+)
 from notification_watcher import WindowsNotificationWatcher
 import updater
 from version import APP_VERSION
@@ -82,6 +100,7 @@ MODELS_DIR = ROOT_DIR / "models"
 CUSTOM_MODELS_DIR = USER_DATA_DIR / "custom_models" if IS_FROZEN else MODELS_DIR
 REGISTRY_PATH = MODELS_DIR / "registry.json"
 SETTINGS_PATH = USER_DATA_DIR / "settings.json"
+HISTORY_PATH = USER_DATA_DIR / "history.json"
 WEB_CONSOLE_LOG = USER_DATA_DIR / "hooks" / "web_console.log"
 APP_ERROR_LOG = USER_DATA_DIR / "hooks" / "app_error.log"
 HOST = "127.0.0.1"
@@ -149,14 +168,42 @@ def _warm_asset_cache() -> None:
         except Exception:
             pass
 
-DEFAULT_SOURCES: dict[str, bool] = {
-    "antigravity": True,
-    "codex": True,
-    "claude": True,
-    "messengers": True,
-    "phone_link": True,
-}
+DEFAULT_SOURCES: dict[str, bool] = dict(DEFAULT_HUB_SOURCES)
 SOURCE_ALIASES: dict[str, str] = {
+    "messenger": "messengers",
+    "messengers": "messengers",
+    "chat": "messengers",
+    "phone": "phone_link",
+    "phone_link": "phone_link",
+    "mail": "mail_calendar",
+    "calendar": "mail_calendar",
+    "mail_calendar": "mail_calendar",
+    "browser": "browsers",
+    "browsers": "browsers",
+    "web": "browsers",
+    "dev": "dev_tools",
+    "terminal": "dev_tools",
+    "dev_tools": "dev_tools",
+    "media": "media_games",
+    "game": "media_games",
+    "games": "media_games",
+    "media_games": "media_games",
+    "sys": "system",
+    "system": "system",
+    "windows": "system",
+    "other": "other_apps",
+    "other_apps": "other_apps",
+    "timer": "timers",
+    "timers": "timers",
+    "alarm": "timers",
+    "pomodoro": "timers",
+    "cli": "cli_webhook",
+    "webhook": "cli_webhook",
+    "cli_webhook": "cli_webhook",
+    "monitor": "pc_monitor",
+    "battery": "pc_monitor",
+    "process": "pc_monitor",
+    "pc_monitor": "pc_monitor",
     "antigravity": "antigravity",
     "gemini": "antigravity",
     "codex": "codex",
@@ -166,18 +213,21 @@ SOURCE_ALIASES: dict[str, str] = {
     "anthropic": "claude",
     "ai_agent": "ai_agents",
     "ai_agents": "ai_agents",
-    "messenger": "messengers",
-    "messengers": "messengers",
-    "phone": "phone_link",
-    "phone_link": "phone_link",
 }
 AI_PERSONA_KEYS: tuple[str, ...] = ("antigravity", "codex", "claude")
 SOURCE_MENU_ITEMS: list[tuple[str, str, str]] = [
-    ("antigravity", "✨ Antigravity / Gemini 알림", "Antigravity"),
-    ("codex", "🟢 Codex / OpenAI 알림", "Codex"),
-    ("claude", "🟠 Claude Code 알림", "Claude Code"),
-    ("messengers", "💬 메신저 알림 (카카오톡 · Discord · Slack · Telegram)", "메신저"),
-    ("phone_link", "📱 Windows 휴대폰과 연결 (문자 · 모바일 카톡 · 앱)", "휴대폰과 연결"),
+    ("messengers", "메신저 · 채팅 (카카오톡 · Discord · Slack · Teams · Telegram)", "메신저"),
+    ("phone_link", "휴대폰과 연결 (문자 · 모바일 카톡 · 모바일 앱)", "휴대폰과 연결"),
+    ("mail_calendar", "메일 · 캘린더 · 일정 (Outlook · Gmail · Notion · 일정)", "메일 · 캘린더"),
+    ("browsers", "웹 브라우저 · 다운로드 (Chrome · Edge · 웨일 · Firefox)", "브라우저"),
+    ("dev_tools", "개발 도구 · 터미널 (VS Code · 터미널 · Docker · IDE)", "개발 도구"),
+    ("media_games", "미디어 · 게임 (Steam · Xbox · Spotify · YouTube · OBS)", "미디어 · 게임"),
+    ("system", "Windows 시스템 · 보안 (업데이트 · 보안 · 장치 · 저장소)", "Windows 시스템"),
+    ("other_apps", "기타 모든 Windows 앱 알림", "기타 앱"),
+    ("timers", "내장 타이머 · 알람 · 뽀모도로", "타이머 · 알람"),
+    ("cli_webhook", "CLI 명령 완료 · 로컬 웹훅 API", "명령어 · 웹훅"),
+    ("pc_monitor", "PC 상태 모니터 (배터리 · 리소스 · 프로세스 종료 감지)", "PC 상태 모니터"),
+    ("ai_agents", "AI 코딩 에이전트 훅 (부가 연동 · Antigravity / Claude / Codex)", "AI 에이전트"),
 ]
 
 MOTIONS: list[tuple[str, str]] = [
@@ -507,6 +557,7 @@ class BridgeSignals(QObject):
     focus_input_requested = Signal(bool)
     update_checked = Signal(object, bool, str)
     update_install_done = Signal(bool, str)
+    history_updated = Signal()
 
 
 def _normalize_question_options(raw_opts: Any) -> list[dict[str, str]]:
@@ -896,6 +947,8 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
     get_settings: Callable[[], dict[str, Any]] | None = None
     get_models: Callable[[], list[dict[str, Any]]] | None = None
     broker: QuestionBroker | None = None
+    history: NotificationHistoryStore | None = None
+    scheduler: HubScheduler | None = None
 
     def log_message(self, format: str, *args: Any) -> None:
         return  # Keep console clean
@@ -997,7 +1050,7 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         if req_path.startswith("/api/") and not self._check_origin():
             return
         if req_path == "/health":
-            self._send_json(200, {"status": "ok", "app": "antigravity-chan"})
+            self._send_json(200, {"status": "ok", "app": "antigravity-chan", "version": APP_VERSION})
             return
         if req_path == "/api/settings":
             cur = LocalMascotHTTPHandler.get_settings() if LocalMascotHTTPHandler.get_settings else {"sources": dict(DEFAULT_SOURCES)}
@@ -1006,6 +1059,30 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         if req_path == "/api/models":
             ms = LocalMascotHTTPHandler.get_models() if LocalMascotHTTPHandler.get_models else []
             self._send_json(200, {"models": ms})
+            return
+        if req_path == "/api/history":
+            qs = urllib.parse.parse_qs(parsed.query)
+            src = qs.get("source", [None])[0]
+            q = qs.get("q", [""])[0]
+            try:
+                lim = max(1, min(200, int(qs.get("limit", ["100"])[0])))
+            except Exception:
+                lim = 100
+            store = LocalMascotHTTPHandler.history
+            items = store.list_items(source=src, query=q, limit=lim) if store else []
+            today_cnt = store.today_count() if store else 0
+            self._send_json(200, {"items": items, "today_count": today_cnt})
+            return
+        if req_path == "/api/timers":
+            sched = LocalMascotHTTPHandler.scheduler
+            st = sched.get_state() if sched else {"timer": {"active": False}, "pomodoro": {"active": False}}
+            cur = LocalMascotHTTPHandler.get_settings() if LocalMascotHTTPHandler.get_settings else {}
+            st["alarms"] = cur.get("alarms") if isinstance(cur.get("alarms"), list) else []
+            self._send_json(200, st)
+            return
+        if req_path == "/api/processes":
+            procs = sorted(list_running_process_names())[:150]
+            self._send_json(200, {"processes": procs})
             return
         if req_path == "/api/question/active":
             active = LocalMascotHTTPHandler.broker.active_question() if LocalMascotHTTPHandler.broker else None
@@ -1053,6 +1130,101 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"status": "queued"})
             return
 
+        if req_path == "/api/webhook":
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            qs = urllib.parse.parse_qs(parsed.query)
+            ctype = (self.headers.get("Content-Type") or "").lower()
+            data: dict[str, Any] = {}
+            if raw_body:
+                text_body = raw_body.decode("utf-8", errors="ignore").strip()
+                if "application/x-www-form-urlencoded" in ctype:
+                    for fk, fv in urllib.parse.parse_qs(text_body).items():
+                        if fv:
+                            data[fk] = fv[0]
+                elif text_body.startswith("{"):
+                    try:
+                        parsed_json = json.loads(text_body)
+                        if isinstance(parsed_json, dict):
+                            data.update(parsed_json)
+                    except Exception as exc:
+                        self._send_json(400, {"error": f"Invalid JSON: {exc}"})
+                        return
+                elif text_body:
+                    data["summary"] = text_body
+            for qk in ("title", "message", "summary", "text", "app", "mood", "priority"):
+                if qk in qs and qs[qk] and qk not in data:
+                    data[qk] = qs[qk][0]
+            app_lbl = str(data.get("app") or data.get("app_name") or data.get("source_label") or "웹훅 알림").strip()
+            title_txt = str(data.get("title") or app_lbl).strip()
+            msg_txt = str(data.get("summary") or data.get("message") or data.get("text") or title_txt or "웹훅 알림이 도착했어요!").strip()
+            prio_val = data.get("priority")
+            prio = prio_val in (True, 1, "1", "true", "yes")
+            wh_payload: dict[str, Any] = {
+                "source": "cli_webhook",
+                "source_label": app_lbl,
+                "app_name": app_lbl,
+                "app_id": "HTTP.Webhook",
+                "title_text": title_txt,
+                "mood": str(data.get("mood") or "happy"),
+                "priority": prio,
+                "summary": msg_txt,
+            }
+            if self.signals:
+                self.signals.notify_received.emit(wh_payload)
+            self._send_json(200, {"ok": True, "status": "queued"})
+            return
+
+        if req_path == "/api/history/clear":
+            if LocalMascotHTTPHandler.history is not None:
+                LocalMascotHTTPHandler.history.clear()
+            if self.signals:
+                self.signals.history_updated.emit()
+            self._send_json(200, {"ok": True})
+            return
+
+        if req_path == "/api/timers":
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            body = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                payload = json.loads(body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("JSON body must be an object")
+            except Exception as exc:
+                self._send_json(400, {"error": f"Invalid JSON: {exc}"})
+                return
+            sched = LocalMascotHTTPHandler.scheduler
+            if sched is None:
+                self._send_json(503, {"error": "Scheduler unavailable"})
+                return
+            act = str(payload.get("action") or "start_timer").strip().lower()
+            try:
+                if act == "start_timer":
+                    sec = parse_duration_spec(payload.get("seconds") or payload.get("duration") or 60)
+                    st = sched.start_timer(sec, str(payload.get("label") or "타이머"))
+                elif act == "pause_timer":
+                    st = sched.pause_timer(payload.get("paused"))
+                elif act == "cancel_timer":
+                    st = sched.cancel_timer()
+                elif act == "start_pomodoro":
+                    st = sched.start_pomodoro(
+                        int(payload.get("focus_min") or 25),
+                        int(payload.get("break_min") or 5),
+                        bool(payload.get("auto_dnd", False)),
+                    )
+                elif act == "pause_pomodoro":
+                    st = sched.pause_pomodoro(payload.get("paused"))
+                elif act == "stop_pomodoro":
+                    st = sched.stop_pomodoro()
+                else:
+                    self._send_json(400, {"error": f"Unknown timer action: {act}"})
+                    return
+            except Exception as exc:
+                self._send_json(400, {"error": str(exc)})
+                return
+            self._send_json(200, {"ok": True, **st})
+            return
+
         if req_path == "/api/settings":
             length = int(self.headers.get("Content-Length", "0"))
             body = self.rfile.read(length) if length > 0 else b"{}"
@@ -1068,11 +1240,12 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
             cur = LocalMascotHTTPHandler.get_settings() if LocalMascotHTTPHandler.get_settings else {}
             merged_sources = dict(DEFAULT_SOURCES)
             if isinstance(cur.get("sources"), dict):
-                merged_sources.update({k: bool(v) for k, v in cur["sources"].items()})
+                merged_sources.update({k: bool(v) for k, v in cur["sources"].items() if k in DEFAULT_SOURCES})
             if isinstance(payload.get("sources"), dict):
                 for k, v in payload["sources"].items():
                     nk = SOURCE_ALIASES.get(str(k), str(k))
                     if nk == "ai_agents":
+                        merged_sources["ai_agents"] = bool(v)
                         for pk in AI_PERSONA_KEYS:
                             merged_sources[pk] = bool(v)
                     elif nk in DEFAULT_SOURCES:
@@ -1262,6 +1435,7 @@ class MascotOverlayWindow(QMainWindow):
         self._input_focused: bool = False
         self._active_question_id: str | None = None
         self.broker: QuestionBroker | None = None
+        self.history: NotificationHistoryStore | None = None
 
         self.setWindowTitle("Antigravity-chan")
         self.setFixedSize(WINDOW_W, WINDOW_H_BUST)
@@ -1515,7 +1689,7 @@ class MascotOverlayWindow(QMainWindow):
             ly0 = cur.y() - self.y()
             in_b0, in_c0 = self._point_hits_ui(lx0, ly0)
             b = self._hitmap.get("bubble")
-            on_close = isinstance(b, (list, tuple)) and len(b) == 4 and lx0 >= (b[0] + b[2] - 24) and ly0 <= (b[1] + 22)
+            on_close = isinstance(b, (list, tuple)) and len(b) == 4 and lx0 >= (b[0] + b[2] - 30) and ly0 <= (b[1] + 28)
             on_interactive = self._point_in_no_drag(lx0, ly0)
             if (in_b0 and not on_close and not on_interactive) or in_c0:
                 self._press_global = (cur.x(), cur.y())
@@ -1873,12 +2047,29 @@ class MascotOverlayWindow(QMainWindow):
             "click_through": False,  # True = always pass all clicks through
             "mouse_tracking": True,  # Global desktop gaze tracking
             "head_patting": True,  # Head-patting reaction + particles
-            "bubble_reply": True,  # Interactive agent question/approval reply inside speech bubble
+            "bubble_reply": True,  # Interactive quick reply inside speech bubble
             "voice_enabled": True,  # Authentic Fubuki voice pack playback + WebAudio lip-sync
             "voice_volume": 75,  # 0..100 playback volume
             "auto_update_check": True,  # Check GitHub Releases automatically on startup
             "monitor_mode": "all",  # "primary" or "all"
             "duration_ms": 12000,  # 0 = manual close
+            "theme_mode": "system",  # "system" | "dark" | "light"
+            "dnd_enabled": False,
+            "dnd_until_epoch": 0.0,
+            "dnd_fullscreen": True,
+            "quiet_hours_enabled": False,
+            "quiet_hours_start": "23:00",
+            "quiet_hours_end": "08:00",
+            "muted_apps": [],
+            "muted_keywords": [],
+            "priority_keywords": ["긴급", "장애", "배터리"],
+            "alarms": [],
+            "monitor_battery": True,
+            "battery_threshold": 20,
+            "monitor_resources": False,
+            "ram_threshold": 92,
+            "disk_threshold_gb": 5,
+            "watched_processes": [],
             "sources": dict(DEFAULT_SOURCES),
         }
         if SETTINGS_PATH.exists():
@@ -1891,8 +2082,14 @@ class MascotOverlayWindow(QMainWindow):
                     if isinstance(saved_sources, dict):
                         for k, v in saved_sources.items():
                             nk = SOURCE_ALIASES.get(str(k), str(k))
-                            if nk in DEFAULT_SOURCES:
+                            if nk == "ai_agents":
+                                merged["ai_agents"] = bool(v)
+                                for pk in AI_PERSONA_KEYS:
+                                    merged[pk] = bool(v)
+                            elif nk in DEFAULT_SOURCES:
                                 merged[nk] = bool(v)
+                        if "ai_agents" not in saved_sources:
+                            merged["ai_agents"] = any(bool(merged.get(pk, True)) for pk in AI_PERSONA_KEYS)
                     defaults["sources"] = merged
             except Exception:
                 pass
@@ -1903,6 +2100,22 @@ class MascotOverlayWindow(QMainWindow):
         except Exception:
             defaults["voice_volume"] = 75
         defaults["voice_enabled"] = bool(defaults.get("voice_enabled", True))
+        if defaults.get("theme_mode") not in ("system", "dark", "light"):
+            defaults["theme_mode"] = "system"
+        try:
+            defaults["dnd_until_epoch"] = max(0.0, float(defaults.get("dnd_until_epoch") or 0.0))
+        except Exception:
+            defaults["dnd_until_epoch"] = 0.0
+        for lk in ("muted_apps", "muted_keywords", "priority_keywords", "watched_processes"):
+            raw_list = defaults.get(lk)
+            if isinstance(raw_list, list):
+                defaults[lk] = [str(x).strip() for x in raw_list if str(x).strip()]
+            else:
+                defaults[lk] = []
+        if not isinstance(defaults.get("alarms"), list):
+            defaults["alarms"] = []
+        else:
+            defaults["alarms"] = [dict(a) for a in defaults["alarms"] if isinstance(a, dict)]
         return defaults
 
     def is_source_enabled(self, source: str) -> bool:
@@ -1911,7 +2124,9 @@ class MascotOverlayWindow(QMainWindow):
         if not isinstance(sources, dict):
             return True
         if key == "ai_agents":
-            return any(bool(sources.get(pk, True)) for pk in AI_PERSONA_KEYS)
+            return bool(sources.get("ai_agents", True)) and any(bool(sources.get(pk, True)) for pk in AI_PERSONA_KEYS)
+        if key in AI_PERSONA_KEYS:
+            return bool(sources.get("ai_agents", True)) and bool(sources.get(key, True))
         return bool(sources.get(key, True))
 
     def save_settings(self) -> None:
@@ -2085,11 +2300,12 @@ class MascotOverlayWindow(QMainWindow):
 
     def handle_notification(self, raw: dict[str, Any]) -> None:
         raw_src = str(raw.get("source") or "").strip().lower()
-        src = SOURCE_ALIASES.get(raw_src, raw_src)
+        src = SOURCE_ALIASES.get(raw_src, raw_src) or "manual"
         raw_persona = str(raw.get("persona") or "").strip().lower()
         persona = SOURCE_ALIASES.get(raw_persona, raw_persona) if raw_persona else (src if src in AI_PERSONA_KEYS else None)
         via = str(raw.get("via") or "").strip().lower()
         force = bool(raw.get("force", False))
+        skip_history = bool(raw.get("skip_history", False)) or bool(raw.get("is_demo", False))
 
         if src in DEFAULT_SOURCES or src == "ai_agents":
             if not force and not self.is_source_enabled(src):
@@ -2108,8 +2324,30 @@ class MascotOverlayWindow(QMainWindow):
                     if last_ts and (time.monotonic() - last_ts) < 6.0:
                         return
 
+        allowed, gate_reason = evaluate_notification_gate(raw, self.settings)
+        if gate_reason in ("muted_app", "muted_keyword"):
+            return
+
+        if not skip_history and self.history is not None:
+            hist_item = dict(raw)
+            hist_item["source"] = "ai_agents" if src in AI_PERSONA_KEYS else src
+            self.history.record(
+                hist_item,
+                suppressed=not allowed,
+                reason="" if allowed else gate_reason,
+            )
+            try:
+                self.signals.history_updated.emit()
+            except Exception:
+                pass
+
+        if not allowed:
+            return
+
         if not self.page_ready:
-            self.pending_payload = raw
+            pending_copy = dict(raw)
+            pending_copy["skip_history"] = True
+            self.pending_payload = pending_copy
             return
 
         question_spec = raw.get("question") if isinstance(raw.get("question"), dict) else None
@@ -2197,6 +2435,11 @@ class MascotOverlayWindow(QMainWindow):
         if duration_ms is None:
             duration_ms = self.settings.get("duration_ms", 12000)
 
+        source_label = str(
+            raw.get("source_label")
+            or raw.get("app_name")
+            or SOURCE_DISPLAY_LABELS.get(src, "")
+        ).strip()
         js_payload: dict[str, Any] = {
             "model": model,
             "mood": mood,
@@ -2207,6 +2450,9 @@ class MascotOverlayWindow(QMainWindow):
             "anchor": anchor,
             "greeting": greeting,
             "summary": summary,
+            "source": src,
+            "source_label": source_label,
+            "timestamp": time.strftime("%H:%M"),
             "duration_ms": duration_ms,
             "voice_enabled": bool(self.settings.get("voice_enabled", True)),
             "voice_volume": max(0, min(100, int(self.settings.get("voice_volume", 75)))),
@@ -2307,31 +2553,31 @@ class MascotOverlayWindow(QMainWindow):
 
     def trigger_demo_question(self) -> None:
         demo_payload = {
-            "source": "antigravity",
-            "persona": "antigravity",
+            "source": "manual",
+            "source_label": "빠른 응답 테스트",
             "via": "demo",
             "mood": "explain",
             "force": True,
             "is_demo": True,
-            "summary": "테스트 작업을 어떤 방식으로 진행할까요?",
+            "skip_history": True,
+            "summary": "집중 세션을 시작하기 전에 알림 모드를 어떻게 설정할까요?",
             "question": {
                 "kind": "choice",
-                "agent": "Antigravity",
-                "persona": "antigravity",
-                "badge": "질문 테스트",
+                "agent": "알림 허브",
+                "badge": "빠른 응답 테스트",
                 "is_demo": True,
                 "questions": [
                     {
-                        "question": "테스트 작업을 어떤 방식으로 진행할까요?",
-                        "header": "방식",
+                        "question": "집중 세션을 시작하기 전에 알림 모드를 어떻게 설정할까요?",
+                        "header": "알림 모드",
                         "options": [
-                            {"label": "자동 실행", "description": "변경 사항 적용 후 테스트"},
-                            {"label": "미리보기", "description": "수정 계획 먼저 확인"},
-                            {"label": "건너뛰기", "description": "지금은 보류"},
+                            {"label": "중요 알림만 허용", "description": "긴급 키워드·타이머만 표시"},
+                            {"label": "모든 알림 유지", "description": "현재 카테고리 설정 유지"},
+                            {"label": "30분 방해 금지", "description": "30분 동안 팝업 숨김"},
                         ],
                         "multi_select": False,
                         "allow_text": True,
-                        "placeholder": "직접 답변 입력…",
+                        "placeholder": "직접 메모 입력…",
                     }
                 ],
             },
@@ -2414,7 +2660,9 @@ class AntigravityTrayApp:
         self.signals = BridgeSignals()
         LocalMascotHTTPHandler.signals = self.signals
 
+        self.history = NotificationHistoryStore(HISTORY_PATH)
         self.window = MascotOverlayWindow(self.signals)
+        self.window.history = self.history
         self.broker = QuestionBroker(
             on_present=lambda payload: self.signals.question_received.emit(payload),
             on_expired=lambda qid: self.signals.question_expired.emit(qid),
@@ -2422,9 +2670,18 @@ class AntigravityTrayApp:
         )
         self.window.broker = self.broker
         LocalMascotHTTPHandler.broker = self.broker
+        LocalMascotHTTPHandler.history = self.history
         LocalMascotHTTPHandler.get_settings = lambda: dict(self.window.settings)
         LocalMascotHTTPHandler.get_models = lambda: list(self.window.models)
+        self.scheduler = HubScheduler(
+            on_notify=lambda payload: self.signals.notify_received.emit(payload),
+            get_settings=lambda: dict(self.window.settings),
+            on_patch_settings=lambda patch: self.signals.settings_changed.emit(patch),
+        )
+        LocalMascotHTTPHandler.scheduler = self.scheduler
         self.signals.settings_changed.connect(self._apply_settings_patch)
+        self.signals.history_updated.connect(self._on_history_updated)
+        self.scheduler.start()
 
         # Pre-warm static model assets into RAM in background
         threading.Thread(target=_warm_asset_cache, daemon=True).start()
@@ -2446,7 +2703,7 @@ class AntigravityTrayApp:
         self.watcher.start()
 
         self.tray = QSystemTrayIcon(make_tray_icon(), self.app)
-        self.tray.setToolTip(f"시라카미 후부키 마스코트 v{APP_VERSION} (클릭: 제어판 열기)")
+        self.tray.setToolTip(f"알림 허브 v{APP_VERSION}")
         self._available_update: updater.ReleaseInfo | None = None
         self._update_busy: bool = False
         self.panel = self._create_panel()
@@ -2513,9 +2770,12 @@ class AntigravityTrayApp:
             else:
                 self.window.handle_notification(
                     {
+                        "source": "system",
+                        "source_label": "업데이트",
                         "mood": "happy",
                         "force": True,
-                        "summary": f"새 버전 v{info.version}가 출시되었어요!\n제어판 우측 상단의 [⬆️ v{info.version} 업데이트] 버튼으로 바로 적용할 수 있어요 ✨",
+                        "skip_history": True,
+                        "summary": f"새 버전 v{info.version}가 준비되었어요. 설정의 [v{info.version} 업데이트] 버튼에서 적용할 수 있어요.",
                     }
                 )
         else:
@@ -2528,7 +2788,7 @@ class AntigravityTrayApp:
                 QMessageBox.information(
                     self.panel if self.panel.isVisible() else None,
                     "업데이트 확인",
-                    f"이미 최신 버전(v{APP_VERSION})을 사용 중이에요! ✨",
+                    f"이미 최신 버전(v{APP_VERSION})을 사용 중입니다.",
                 )
 
     def _prompt_install_update(self, info: updater.ReleaseInfo) -> None:
@@ -2562,7 +2822,7 @@ class AntigravityTrayApp:
         self._update_busy = True
         if hasattr(self, "panel"):
             self.panel.btn_update.setEnabled(False)
-            self.panel.btn_update.setText("⬇️ 업데이트 중...")
+            self.panel.btn_update.setText("업데이트 중...")
 
         def _worker() -> None:
             try:
@@ -2689,9 +2949,13 @@ class AntigravityTrayApp:
             app_version=APP_VERSION,
             on_check_update=self.check_for_updates,
             on_preview_voice=self._preview_voice,
+            history_store=self.history,
+            scheduler=self.scheduler,
         )
 
-    def open_panel(self) -> None:
+    def open_panel(self, page: int | str | None = None) -> None:
+        if page is not None and hasattr(self.panel, "open_page"):
+            self.panel.open_page(page)
         self.panel.refresh_all()
         self.panel.show()
         self.panel.raise_()
@@ -2704,68 +2968,146 @@ class AntigravityTrayApp:
         ):
             self.open_panel()
 
+    def _quick_set_dnd(self, minutes: int | None) -> None:
+        if minutes is None:
+            self._apply_settings_patch({"dnd_enabled": False, "dnd_until_epoch": 0.0})
+            msg = "방해 금지 모드를 해제했어요."
+        elif minutes <= 0:
+            self._apply_settings_patch({"dnd_enabled": True, "dnd_until_epoch": 0.0})
+            msg = "방해 금지 모드를 켰어요. 해제할 때까지 팝업을 숨기고 기록만 남깁니다."
+        else:
+            until_ep = time.time() + (minutes * 60)
+            self._apply_settings_patch({"dnd_enabled": True, "dnd_until_epoch": until_ep})
+            msg = f"{minutes}분 동안 방해 금지 모드를 켰어요."
+        self.window.handle_notification(
+            {
+                "source": "system",
+                "source_label": "방해 금지",
+                "mood": "explain" if minutes is not None else "happy",
+                "summary": msg,
+                "duration_ms": 3500,
+                "force": True,
+                "skip_history": True,
+            }
+        )
+
+    def _quick_start_timer(self, seconds: int, label: str) -> None:
+        self.scheduler.start_timer(seconds, label)
+        self.window.handle_notification(
+            {
+                "source": "timers",
+                "source_label": "타이머",
+                "mood": "happy",
+                "summary": f"{label}을(를) 시작했어요.",
+                "duration_ms": 3500,
+                "force": True,
+                "skip_history": True,
+            }
+        )
+
+    def _quick_start_pomodoro(self) -> None:
+        self.scheduler.start_pomodoro(25, 5, auto_dnd=True)
+        self._build_menu()
+        self.window.handle_notification(
+            {
+                "source": "timers",
+                "source_label": "집중 세션",
+                "mood": "explain",
+                "summary": "25분 집중 세션(뽀모도로)을 시작했어요. 집중 중에는 방해 금지가 자동으로 켜집니다.",
+                "duration_ms": 4000,
+                "force": True,
+                "skip_history": True,
+            }
+        )
+
+    def _quick_cancel_timers(self) -> None:
+        self.scheduler.cancel_timer()
+        self.scheduler.stop_pomodoro()
+        self._build_menu()
+        self.window.handle_notification(
+            {
+                "source": "timers",
+                "source_label": "타이머",
+                "mood": "explain",
+                "summary": "실행 중인 타이머와 집중 세션을 취소했어요.",
+                "duration_ms": 3000,
+                "force": True,
+                "skip_history": True,
+            }
+        )
+
     def _trigger_demo(self, model_id: str | None = None) -> None:
         samples = [
-            "콘콘키츠네~! 코드 리팩토링이랑 테스트 전부 통과했어요! 🌽✨",
-            "빌드 에러 제로~! 빼꼼 대기 중인 후부키가 알려드려요!",
-            "문서 정리랑 검증까지 깔끔하게 끝났어요! 바로 확인해 보세요!",
+            "새 알림이 정상적으로 표시되고 있어요.",
+            "타이머, 메신저, 시스템 상태 알림을 한곳에서 확인할 수 있어요.",
+            "알림 기록 탭에서 놓친 알림을 언제든 다시 볼 수 있어요.",
         ]
         self.window.handle_notification(
             {
+                "source": "manual",
+                "source_label": "테스트 알림",
+                "app_name": "알림 허브",
                 "model_id": model_id,
                 "mood": random.choice(["happy", "explain"]),
                 "summary": random.choice(samples),
+                "force": True,
             }
         )
 
     def _build_menu(self) -> None:
         menu = QMenu()
 
-        act_panel = QAction("⚙️ 후부키 제어판 열기 (모델 · 보이스 · 설정)", menu)
-        act_panel.triggered.connect(self.open_panel)
+        act_panel = QAction("알림 허브 열기", menu)
+        act_panel.triggered.connect(lambda: self.open_panel(0))
         menu.addAction(act_panel)
+
+        today_cnt = self.history.today_count() if hasattr(self, "history") and self.history is not None else 0
+        hist_lbl = f"알림 기록 보기 ({today_cnt}건)" if today_cnt else "알림 기록 보기"
+        act_hist = QAction(hist_lbl, menu)
+        act_hist.triggered.connect(lambda: self.open_panel(1))
+        menu.addAction(act_hist)
         menu.addSeparator()
 
-        act_test = QAction("✨ 랜덤 후부키로 테스트 등장", menu)
+        # Do Not Disturb Submenu
+        dnd_on = bool(self.window.settings.get("dnd_enabled", False))
+        dnd_until = float(self.window.settings.get("dnd_until_epoch") or 0.0)
+        dnd_title = "방해 금지 모드 (켜짐)" if (dnd_on and (dnd_until <= 0.0 or dnd_until > time.time())) else "방해 금지 모드"
+        dnd_menu = QMenu(dnd_title, menu)
+        for mins, lbl in ((None, "끄기"), (30, "30분 동안 켜기"), (60, "1시간 동안 켜기"), (0, "계속 켜기")):
+            act = QAction(lbl, dnd_menu)
+            act.triggered.connect(functools.partial(self._quick_set_dnd, mins))
+            dnd_menu.addAction(act)
+        menu.addMenu(dnd_menu)
+
+        # Quick Timer / Focus Session Submenu
+        timer_menu = QMenu("빠른 타이머 · 집중", menu)
+        for secs, lbl in ((300, "5분 타이머"), (600, "10분 타이머"), (1800, "30분 타이머")):
+            act = QAction(lbl, timer_menu)
+            act.triggered.connect(functools.partial(self._quick_start_timer, secs, lbl))
+            timer_menu.addAction(act)
+        timer_menu.addSeparator()
+        act_pomo = QAction("25분 집중 세션 (뽀모도로)", timer_menu)
+        act_pomo.triggered.connect(self._quick_start_pomodoro)
+        timer_menu.addAction(act_pomo)
+        act_cancel_t = QAction("실행 중인 타이머 취소", timer_menu)
+        act_cancel_t.triggered.connect(self._quick_cancel_timers)
+        timer_menu.addAction(act_cancel_t)
+        menu.addMenu(timer_menu)
+
+        menu.addSeparator()
+
+        act_test = QAction("테스트 알림 보내기", menu)
         act_test.triggered.connect(lambda: self._trigger_demo())
         menu.addAction(act_test)
 
-        act_fb_w = QAction("🌽 기본 백여우 후부키", menu)
-        act_fb_w.triggered.connect(lambda: self.window.handle_notification({"model_id": "fubuki-live2d", "mood": "happy", "summary": "콘콘키츠네~! 백여우 후부키 등장! 🌽✨"}))
-        menu.addAction(act_fb_w)
-
-        act_fb_g = QAction("👓 만능 안경 후부키", menu)
-        act_fb_g.triggered.connect(lambda: self.window.handle_notification({"model_id": "fubuki-glasses-live2d", "mood": "explain", "summary": "안경은 정말 만능이에요! 설명해 드릴게요 👓"}))
-        menu.addAction(act_fb_g)
-
-        act_fb_k = QAction("🖤 쿠로카미 후부키", menu)
-        act_fb_k.triggered.connect(lambda: self.window.handle_notification({"model_id": "fubuki-kurokami-live2d", "mood": "happy", "summary": "흥, 끝났으니까 빨리 확인해 보라고. 🖤"}))
-        menu.addAction(act_fb_k)
-
-        act_panic = QAction("💦 야바이(패닉) 연출 테스트", menu)
-        act_panic.triggered.connect(
-            lambda: self.window.handle_notification(
-                {
-                    "mood": "panic",
-                    "summary": "야바이~! 테스트용 에러 알림이에요!\n실제 오류가 나면 귀를 접고 깜짝 놀라며 알려드려요 💦",
-                }
-            )
-        )
-        menu.addAction(act_panic)
-
-        act_qtest = QAction("❓ 질문 말풍선 테스트", menu)
+        act_qtest = QAction("빠른 응답 말풍선 테스트", menu)
         act_qtest.triggered.connect(self.window.trigger_demo_question)
         menu.addAction(act_qtest)
 
-        act_voice = QAction("🔊 후부키 음성 켜기", menu, checkable=True)
-        act_voice.setChecked(bool(self.window.settings.get("voice_enabled", True)))
-        act_voice.triggered.connect(lambda checked: self._apply_settings_patch({"voice_enabled": bool(checked)}))
-        menu.addAction(act_voice)
-
         menu.addSeparator()
 
-        # Notification Source Toggles (AI Agents + Messengers + Windows Phone Link)
-        src_menu = QMenu("🔔 알림 소스 켜기 / 끄기", menu)
+        # Notification Source Categories Submenu
+        src_menu = QMenu("알림 카테고리", menu)
         cur_sources = self.window.settings.get("sources", DEFAULT_SOURCES)
         for key, label, _short in SOURCE_MENU_ITEMS:
             act = QAction(label, src_menu, checkable=True)
@@ -2774,15 +3116,13 @@ class AntigravityTrayApp:
             src_menu.addAction(act)
         menu.addMenu(src_menu)
 
-        menu.addSeparator()
-
         # Model / Style Submenu
-        style_menu = QMenu("🎭 후부키 모델 선택", menu)
+        style_menu = QMenu("마스코트 모델", menu)
         style_group = QActionGroup(style_menu)
         style_group.setExclusive(True)
 
         cur_model = self.window.settings.get("model_mode", "random")
-        act_rand_m = QAction("🎲 매번 랜덤 후부키 (기본)", style_menu, checkable=True)
+        act_rand_m = QAction("매번 자동 순환 (기본)", style_menu, checkable=True)
         act_rand_m.setChecked(cur_model == "random")
         act_rand_m.triggered.connect(lambda: self._set_setting("model_mode", "random"))
         style_group.addAction(act_rand_m)
@@ -2797,94 +3137,23 @@ class AntigravityTrayApp:
             style_menu.addAction(act)
         menu.addMenu(style_menu)
 
-        # Framing Mode Submenu (Bust / Full-body)
-        frame_menu = QMenu("📏 표시 크기 (상반신 / 확대)", menu)
-        frame_group = QActionGroup(frame_menu)
-        frame_group.setExclusive(True)
-        cur_frame = self.window.settings.get("framing_mode", "bust")
-        for val, lbl in (("bust", "상반신 모드 (권장)"), ("full", "확대 모드")):
-            act = QAction(lbl, frame_menu, checkable=True)
-            act.setChecked(cur_frame == val)
-            act.triggered.connect(functools.partial(self._set_framing_and_preview, val))
-            frame_group.addAction(act)
-            frame_menu.addAction(act)
-        menu.addMenu(frame_menu)
-
-        # Click-through toggle
-        act_ct = QAction("🖱️ 완전 클릭 통과 모드 (캐릭터/말풍선 포함)", menu, checkable=True)
-        act_ct.setChecked(bool(self.window.settings.get("click_through", False)))
-        act_ct.triggered.connect(self._toggle_click_through)
-        menu.addAction(act_ct)
-
-        # Motion Submenu
-        motion_menu = QMenu("🎬 등장 모션 선택", menu)
-        motion_group = QActionGroup(motion_menu)
-        motion_group.setExclusive(True)
-
-        cur_motion = self.window.settings.get("motion_mode", "random")
-        act_rand_mo = QAction("🎲 매번 랜덤 모션 (기본)", motion_menu, checkable=True)
-        act_rand_mo.setChecked(cur_motion == "random")
-        act_rand_mo.triggered.connect(lambda: self._set_setting("motion_mode", "random"))
-        motion_group.addAction(act_rand_mo)
-        motion_menu.addAction(act_rand_mo)
-        motion_menu.addSeparator()
-
-        for key, label in MOTIONS:
-            act = QAction(label, motion_menu, checkable=True)
-            act.setChecked(cur_motion == key)
-            act.triggered.connect(functools.partial(self._set_setting, "motion_mode", key))
-            motion_group.addAction(act)
-            motion_menu.addAction(act)
-        menu.addMenu(motion_menu)
-
-        # Monitor Mode Submenu
-        mon_menu = QMenu("🖥️ 등장 모니터 범위", menu)
-        mon_group = QActionGroup(mon_menu)
-        mon_group.setExclusive(True)
-        cur_mon = self.window.settings.get("monitor_mode", "all")
-        for val, lbl in (("all", "모든 모니터 무작위"), ("primary", "주 모니터만")):
-            act = QAction(lbl, mon_menu, checkable=True)
-            act.setChecked(cur_mon == val)
-            act.triggered.connect(functools.partial(self._set_setting, "monitor_mode", val))
-            mon_group.addAction(act)
-            mon_menu.addAction(act)
-        menu.addMenu(mon_menu)
-
-        # Duration Submenu
-        dur_menu = QMenu("⏱️ 말풍선 유지 시간", menu)
-        dur_group = QActionGroup(dur_menu)
-        dur_group.setExclusive(True)
-        cur_dur = self.window.settings.get("duration_ms", 12000)
-        for ms, lbl in ((8000, "8초"), (12000, "12초 (기본)"), (18000, "18초"), (0, "수동으로 닫을 때까지")):
-            act = QAction(lbl, dur_menu, checkable=True)
-            act.setChecked(cur_dur == ms)
-            act.triggered.connect(functools.partial(self._set_setting, "duration_ms", ms))
-            dur_group.addAction(act)
-            dur_menu.addAction(act)
-        menu.addMenu(dur_menu)
+        act_voice = QAction("음성 사용", menu, checkable=True)
+        act_voice.setChecked(bool(self.window.settings.get("voice_enabled", True)))
+        act_voice.triggered.connect(lambda checked: self._apply_settings_patch({"voice_enabled": bool(checked)}))
+        menu.addAction(act_voice)
 
         menu.addSeparator()
 
-        act_reload = QAction("🔄 커스텀 모델 다시 스캔", menu)
-        act_reload.triggered.connect(self._reload_models)
-        menu.addAction(act_reload)
-
-        act_open_dir = QAction("📂 models 폴더 열기", menu)
-        act_open_dir.triggered.connect(self._open_models_folder)
-        menu.addAction(act_open_dir)
-
         upd_label = (
-            f"⬆️ 새 버전 v{self._available_update.version} 업데이트..."
+            f"새 버전 v{self._available_update.version} 업데이트..."
             if self._available_update is not None
-            else f"🔄 업데이트 확인... (v{APP_VERSION})"
+            else f"업데이트 확인... (v{APP_VERSION})"
         )
         act_update = QAction(upd_label, menu)
         act_update.triggered.connect(lambda: self.check_for_updates(manual=True))
         menu.addAction(act_update)
 
-        menu.addSeparator()
-
-        act_quit = QAction("❌ 종료", menu)
+        act_quit = QAction("종료", menu)
         act_quit.triggered.connect(self._quit)
         menu.addAction(act_quit)
 
@@ -2905,6 +3174,13 @@ class AntigravityTrayApp:
         self.window.save_settings()
         self._sync_ui_views()
 
+    def _on_history_updated(self) -> None:
+        if hasattr(self, "panel") and self.panel.isVisible() and hasattr(self.panel, "refresh_history"):
+            try:
+                self.panel.refresh_history()
+            except Exception:
+                pass
+
     def _apply_settings_patch(self, patch: dict[str, Any]) -> None:
         if not isinstance(patch, dict):
             return
@@ -2916,23 +3192,67 @@ class AntigravityTrayApp:
             for k, v in patch["sources"].items():
                 nk = SOURCE_ALIASES.get(str(k), str(k))
                 if nk == "ai_agents":
+                    sources["ai_agents"] = bool(v)
                     for pk in AI_PERSONA_KEYS:
                         sources[pk] = bool(v)
                 elif nk in DEFAULT_SOURCES:
                     sources[nk] = bool(v)
+                    if nk in AI_PERSONA_KEYS:
+                        sources["ai_agents"] = any(bool(sources.get(pk, True)) for pk in AI_PERSONA_KEYS)
             self.window.settings["sources"] = sources
-        bool_keys = ("click_through", "mouse_tracking", "head_patting", "bubble_reply", "auto_update_check", "voice_enabled")
-        for key in ("model_mode", "motion_mode", "framing_mode", "monitor_mode", "duration_ms", "voice_volume", *bool_keys):
+        bool_keys = (
+            "click_through",
+            "mouse_tracking",
+            "head_patting",
+            "bubble_reply",
+            "auto_update_check",
+            "voice_enabled",
+            "dnd_enabled",
+            "dnd_fullscreen",
+            "quiet_hours_enabled",
+            "monitor_battery",
+            "monitor_resources",
+        )
+        str_keys = ("model_mode", "motion_mode", "framing_mode", "monitor_mode", "theme_mode", "quiet_hours_start", "quiet_hours_end")
+        int_clamp_keys = {
+            "voice_volume": (0, 100, 75),
+            "battery_threshold": (5, 90, 20),
+            "ram_threshold": (60, 99, 92),
+            "disk_threshold_gb": (1, 100, 5),
+        }
+        list_str_keys = ("muted_apps", "muted_keywords", "priority_keywords", "watched_processes")
+        for key in (*str_keys, "duration_ms", "dnd_until_epoch", *int_clamp_keys.keys(), *bool_keys):
             if key in patch:
                 if key in bool_keys:
                     self.window.settings[key] = bool(patch[key])
-                elif key == "voice_volume":
+                elif key in int_clamp_keys:
+                    lo, hi, fallback = int_clamp_keys[key]
                     try:
-                        self.window.settings[key] = max(0, min(100, int(patch[key])))
+                        self.window.settings[key] = max(lo, min(hi, int(patch[key])))
                     except Exception:
-                        pass
+                        self.window.settings[key] = fallback
+                elif key == "dnd_until_epoch":
+                    try:
+                        self.window.settings[key] = max(0.0, float(patch[key] or 0.0))
+                    except Exception:
+                        self.window.settings[key] = 0.0
+                elif key == "theme_mode":
+                    val = str(patch[key] or "system").strip().lower()
+                    self.window.settings[key] = val if val in ("system", "dark", "light") else "system"
+                elif key in str_keys:
+                    self.window.settings[key] = str(patch[key])
                 else:
                     self.window.settings[key] = patch[key]
+        for lk in list_str_keys:
+            if lk in patch and isinstance(patch[lk], list):
+                cleaned: list[str] = []
+                for item in patch[lk]:
+                    s = str(item or "").strip()
+                    if s and s not in cleaned:
+                        cleaned.append(s)
+                self.window.settings[lk] = cleaned
+        if "alarms" in patch and isinstance(patch["alarms"], list):
+            self.window.settings["alarms"] = [dict(a) for a in patch["alarms"] if isinstance(a, dict)]
         if "voice_enabled" in patch or "voice_volume" in patch:
             ve = bool(self.window.settings.get("voice_enabled", True))
             vv = max(0, min(100, int(self.window.settings.get("voice_volume", 75))))
@@ -2960,9 +3280,10 @@ class AntigravityTrayApp:
                 "framing_mode": mode,
                 "motion": "taskbar_walk" if (mode == "full" and _is_3d_walking_model(target_m)) else ("taskbar_bust_lean" if mode == "bust" else "taskbar_eye_peek"),
                 "mood": "happy",
-                "summary": "확대 모드로 전환했어요! ✨" if mode == "full" else "상반신 모드로 전환했어요! ✨",
+                "summary": "확대 모드로 전환했어요!" if mode == "full" else "상반신 모드로 전환했어요!",
                 "duration_ms": 4500,
                 "force": True,
+                "skip_history": True,
             }
         )
 
@@ -2977,17 +3298,23 @@ class AntigravityTrayApp:
         if isinstance(cur, dict):
             sources.update({k: bool(v) for k, v in cur.items() if k in DEFAULT_SOURCES})
         sources[key] = bool(checked)
+        if key == "ai_agents":
+            for pk in AI_PERSONA_KEYS:
+                sources[pk] = bool(checked)
+        elif key in AI_PERSONA_KEYS:
+            sources["ai_agents"] = any(bool(sources.get(pk, True)) for pk in AI_PERSONA_KEYS)
         self.window.settings["sources"] = sources
         self.window.save_settings()
         self._sync_ui_views()
         short_label = dict((k, s) for k, _, s in SOURCE_MENU_ITEMS).get(key, key)
-        msg = f"{short_label} 알림을 켰어요! ✨" if checked else f"🔕 {short_label} 알림을 껐어요."
+        msg = f"{short_label} 알림을 켰어요." if checked else f"{short_label} 알림을 껐어요."
         self.window.handle_notification(
             {
                 "mood": "happy" if checked else "explain",
                 "summary": msg,
                 "duration_ms": 3500,
                 "force": True,
+                "skip_history": True,
             }
         )
 
@@ -3002,10 +3329,15 @@ class AntigravityTrayApp:
             {
                 "mood": "happy",
                 "summary": f"모델 폴더를 다시 스캔했어요! 현재 총 {len(self.window.models)}개의 스타일을 사용할 수 있습니다.",
+                "skip_history": True,
             }
         )
 
     def _quit(self) -> None:
+        try:
+            self.scheduler.stop()
+        except Exception:
+            pass
         try:
             self.broker.clear_all_skip()
         except Exception:

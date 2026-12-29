@@ -1,8 +1,11 @@
 """
-CLI helper to trigger Antigravity-chan, run a multi-style showcase, or toggle notification sources.
+CLI helper to trigger Antigravity-chan Notification Hub, run a multi-style showcase,
+toggle notification categories, set DND, or start timers.
 
 Examples:
-  python tools/trigger_test.py --summary "빌드 완료! 에러 0건!"
+  python tools/trigger_test.py --summary "빌드 완료! 에러 0건!" --app "빌드 스크립트"
+  python tools/trigger_test.py --timer 10m --title "휴식 타이머"
+  python tools/trigger_test.py --dnd 30m
   python tools/trigger_test.py --status
   python tools/trigger_test.py --disable phone_link
   python tools/trigger_test.py --enable all
@@ -19,10 +22,16 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+APP_DIR = ROOT / "app"
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
+
+from notification_hub import DEFAULT_HUB_SOURCES, parse_duration_spec
+
 LAUNCH_VBS = ROOT / "launch_daemon_silent.vbs"
 SETTINGS_PATH = ROOT / "settings.json"
 DAEMON_BASE = "http://127.0.0.1:47821"
-SOURCE_KEYS = ("antigravity", "codex", "claude", "messengers", "phone_link")
+SOURCE_KEYS = tuple(DEFAULT_HUB_SOURCES.keys())
 
 
 def ensure_daemon() -> bool:
@@ -101,7 +110,7 @@ def send(payload: dict) -> None:
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Trigger Antigravity-chan desktop mascot & toggle notification sources")
+    p = argparse.ArgumentParser(description="Trigger Antigravity-chan Notification Hub & configure sources/DND/timers")
     p.add_argument(
         "--model",
         default=None,
@@ -116,14 +125,17 @@ def main() -> None:
     p.add_argument("--set-framing", default=None, choices=["bust", "full"], help="Persist default framing_mode (bust or full)")
     p.add_argument("--mood", default="happy", choices=["happy", "explain", "panic"])
     p.add_argument("--persona", default=None, choices=["antigravity", "codex", "claude"], help="Route notification by AI agent persona")
-    p.add_argument("--source", default="manual", choices=["manual", "ai_agents", "antigravity", "codex", "claude", "messengers", "phone_link"], help="Notification source category for gating tests")
-    p.add_argument("--title", default=None, help="Custom greeting line")
-    p.add_argument("--summary", default="콘콘키츠네~! 테스트 작업이 완료되었어요! 🌽✨")
+    p.add_argument("--source", default="manual", choices=["manual", *SOURCE_KEYS], help="Notification source category")
+    p.add_argument("--app", dest="app_name", default=None, help="Display app/source label shown in the Fluent toast header")
+    p.add_argument("--title", default=None, help="Custom greeting line / timer label")
+    p.add_argument("--summary", default="알림 허브 테스트 메시지입니다.")
     p.add_argument("--duration", type=int, default=12000, help="Duration in ms (0 = manual close)")
+    p.add_argument("--timer", default=None, help="Start a countdown timer (e.g. 10m, 90s, 1h30m, 25:00)")
+    p.add_argument("--dnd", default=None, help="Set Do-Not-Disturb mode (on, off, 30m, 1h, ...)")
     p.add_argument("--showcase", action="store_true", help="Cycle through all 3 Fubuki Live2D variants across all 6 peek/lean motions")
-    p.add_argument("--status", action="store_true", help="Print current notification source settings")
-    p.add_argument("--enable", choices=[*SOURCE_KEYS, "ai_agents", "all"], default=None, help="Enable a notification source")
-    p.add_argument("--disable", choices=[*SOURCE_KEYS, "ai_agents", "all"], default=None, help="Disable a notification source")
+    p.add_argument("--status", action="store_true", help="Print current notification hub settings")
+    p.add_argument("--enable", choices=[*SOURCE_KEYS, "all"], default=None, help="Enable a notification source")
+    p.add_argument("--disable", choices=[*SOURCE_KEYS, "all"], default=None, help="Disable a notification source")
     args = p.parse_args()
 
     if args.set_framing:
@@ -137,21 +149,40 @@ def main() -> None:
             print(json.dumps({"ok": True, "offline": True, "framing_mode": args.set_framing}, ensure_ascii=False, indent=2))
         return
 
-    if args.enable or args.disable:
-        patch: dict[str, bool] = {}
-        if args.enable:
-            targets = SOURCE_KEYS if args.enable == "all" else (("antigravity", "codex", "claude") if args.enable == "ai_agents" else (args.enable,))
-            for k in targets:
-                patch[k] = True
-        if args.disable:
-            targets = SOURCE_KEYS if args.disable == "all" else (("antigravity", "codex", "claude") if args.disable == "ai_agents" else (args.disable,))
-            for k in targets:
-                patch[k] = False
+    if args.dnd is not None:
+        raw_dnd = str(args.dnd).strip().lower()
+        if raw_dnd in ("off", "0", "false", "disable"):
+            patch = {"dnd_enabled": False, "dnd_until_epoch": 0.0}
+        elif raw_dnd in ("on", "true", "enable"):
+            patch = {"dnd_enabled": True, "dnd_until_epoch": 0.0}
+        else:
+            secs = parse_duration_spec(raw_dnd)
+            patch = {"dnd_enabled": True, "dnd_until_epoch": time.time() + secs}
         try:
-            res = _http_json("/api/settings", "POST", {"sources": patch})
+            res = _http_json("/api/settings", "POST", patch)
             print(json.dumps(res, ensure_ascii=False, indent=2))
         except Exception:
-            res = _update_local_settings(patch)
+            data = _read_local_settings()
+            data.update(patch)
+            SETTINGS_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(json.dumps({"ok": True, "offline": True, **patch}, ensure_ascii=False, indent=2))
+        return
+
+    if args.enable or args.disable:
+        patch_src: dict[str, bool] = {}
+        if args.enable:
+            targets = SOURCE_KEYS if args.enable == "all" else (("ai_agents", "antigravity", "codex", "claude") if args.enable == "ai_agents" else (args.enable,))
+            for k in targets:
+                patch_src[k] = True
+        if args.disable:
+            targets = SOURCE_KEYS if args.disable == "all" else (("ai_agents", "antigravity", "codex", "claude") if args.disable == "ai_agents" else (args.disable,))
+            for k in targets:
+                patch_src[k] = False
+        try:
+            res = _http_json("/api/settings", "POST", {"sources": patch_src})
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        except Exception:
+            res = _update_local_settings(patch_src)
             print(json.dumps({"ok": True, "offline": True, "sources": res["sources"]}, ensure_ascii=False, indent=2))
         return
 
@@ -168,6 +199,12 @@ def main() -> None:
         print("[ERROR] Could not start Antigravity-chan daemon.")
         sys.exit(1)
 
+    if args.timer:
+        secs = parse_duration_spec(args.timer)
+        res = _http_json("/api/timers", "POST", {"action": "start_timer", "seconds": secs, "label": args.title or "타이머"})
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return
+
     if args.showcase:
         demos = [
             ("fubuki-live2d", "taskbar_bust_lean", "happy", "bust", "콘콘키츠네~! 작업표시줄 기대기! 🌽"),
@@ -178,12 +215,15 @@ def main() -> None:
             ("fubuki-kurokami-live2d", "edge_hang_top", "panic", "bust", "칫… 반중력 빼꼼이잖아! ⚡"),
         ]
         for mid, mot, mood, frm, text in demos:
-            send({"model_id": mid, "motion": mot, "mood": mood, "framing_mode": frm, "summary": text, "duration_ms": 5500, "force": True})
+            send({"model_id": mid, "motion": mot, "mood": mood, "framing_mode": frm, "source_label": "쇼케이스", "summary": text, "duration_ms": 5500, "force": True})
             time.sleep(6.0)
     else:
-        payload = {"mood": args.mood, "summary": args.summary, "duration_ms": args.duration}
+        payload: dict = {"mood": args.mood, "summary": args.summary, "duration_ms": args.duration}
         if args.source != "manual":
             payload["source"] = args.source
+        if args.app_name:
+            payload["app_name"] = args.app_name
+            payload["source_label"] = args.app_name
         if args.persona:
             payload["persona"] = args.persona
         if args.model:
