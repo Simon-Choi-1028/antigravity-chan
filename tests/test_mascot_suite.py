@@ -558,9 +558,7 @@ class TestFubukiVoiceAndTuning(unittest.TestCase):
 
     def test_model_routing_and_legacy_migration(self) -> None:
         reg_models = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))["models"]
-        dummy = object.__new__(mascot_app.MascotOverlayWindow)
-        dummy.models = reg_models
-        dummy.last_model_id = None
+        dummy = types.SimpleNamespace(models=reg_models, last_model_id=None, settings={})
 
         # Pinned Fubuki model stays pinned regardless of persona
         dummy.settings = {"model_mode": "fubuki-kurokami-live2d", "framing_mode": "bust", "motion_mode": "random"}
