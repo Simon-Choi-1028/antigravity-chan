@@ -33,7 +33,7 @@ class _StaticHandler(http.server.SimpleHTTPRequestHandler):
         clean = urllib.parse.unquote(urllib.parse.urlparse(path).path)
         if clean in ("/", "/index.html"):
             return str(WEB_DIR / "index.html")
-        if clean in ("/live2d_ctrl.js", "/fubuki_voice.js", "/toon3d.js", "/vrm3d.js", "/mmd3d.js", "/pixel_rig.js", "/sd_rig.js", "/facial_filter.js"):
+        if clean in ("/live2d_ctrl.js", "/fubuki_voice.js", "/facial_filter.js"):
             return str(WEB_DIR / clean.lstrip("/"))
         if clean.startswith("/vendor/"):
             return str(WEB_DIR / clean.lstrip("/"))

@@ -89,13 +89,23 @@ export class FubukiVoicePlayer {
     return "shirakami";
   }
 
-  _pickClip(profile, category, clipId = null) {
+  _matchesHour(clip, hour) {
+    if (!Array.isArray(clip?.hours) || clip.hours.length !== 2) return true;
+    const start = Number(clip.hours[0]);
+    const end = Number(clip.hours[1]);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return true;
+    const h = ((Number(hour) % 24) + 24) % 24;
+    if (start === end) return true;
+    return start < end ? (h >= start && h < end) : (h >= start || h < end);
+  }
+
+  _pickClip(profile, category, clipId = null, nowHour = null) {
     if (!this.catalog.length) return null;
     if (clipId) {
       const exact = this.catalog.find((c) => c.id === clipId || c.file === clipId);
       if (exact) return exact;
     }
-    const cat = String(category || "happy").toLowerCase();
+    const cat = String(category || "greeting").toLowerCase();
     let pool = this.catalog.filter(
       (c) => Array.isArray(c.profiles) && c.profiles.includes(profile) && Array.isArray(c.categories) && c.categories.includes(cat)
     );
@@ -108,6 +118,15 @@ export class FubukiVoicePlayer {
       pool = this.catalog.filter((c) => Array.isArray(c.profiles) && c.profiles.includes(profile));
     }
     if (!pool.length) pool = this.catalog.slice();
+
+    const hr = (nowHour === null || nowHour === undefined) ? new Date().getHours() : Number(nowHour);
+    const hourMatched = pool.filter((c) => this._matchesHour(c, hr));
+    if (hourMatched.length) {
+      pool = hourMatched;
+    } else {
+      const unrestricted = pool.filter((c) => !Array.isArray(c?.hours) || c.hours.length !== 2);
+      if (unrestricted.length) pool = unrestricted;
+    }
 
     const bucket = `${profile}:${cat}`;
     const lastId = this.lastClipByBucket.get(bucket);

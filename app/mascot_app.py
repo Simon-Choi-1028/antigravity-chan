@@ -47,6 +47,7 @@ import http.server
 import json
 import os
 import random
+import re
 import socket
 import struct
 import subprocess
@@ -75,7 +76,7 @@ from notification_watcher import WindowsNotificationWatcher
 import updater
 from version import APP_VERSION
 
-# Enable smooth 120 FPS WebGL for 2D/3D models inside transparent QtWebEngine
+# Enable smooth 120 FPS WebGL for Live2D models inside transparent QtWebEngine
 _req_flags = (
     "--enable-webgl --ignore-gpu-blocklist --autoplay-policy=no-user-gesture-required "
     "--disable-frame-rate-limit --disable-gpu-vsync --enable-gpu-rasterization"
@@ -97,7 +98,6 @@ IS_FROZEN = getattr(sys, "frozen", False)
 USER_DATA_DIR = (Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Antigravity-chan") if IS_FROZEN else ROOT_DIR
 WEB_DIR = ROOT_DIR / "app" / "web"
 MODELS_DIR = ROOT_DIR / "models"
-CUSTOM_MODELS_DIR = USER_DATA_DIR / "custom_models" if IS_FROZEN else MODELS_DIR
 REGISTRY_PATH = MODELS_DIR / "registry.json"
 SETTINGS_PATH = USER_DATA_DIR / "settings.json"
 HISTORY_PATH = USER_DATA_DIR / "history.json"
@@ -110,6 +110,11 @@ WINDOW_W = 640
 WINDOW_H_BUST = 380
 WINDOW_H_FULL = 560
 WINDOW_H = WINDOW_H_BUST
+FUBUKI_MODEL_IDS: frozenset[str] = frozenset({
+    "fubuki-live2d",
+    "fubuki-glasses-live2d",
+    "fubuki-kurokami-live2d",
+})
 
 # Win32 click-through & activation constants
 GWL_EXSTYLE = -20
@@ -124,7 +129,7 @@ SWP_FRAMECHANGED = 0x0020
 SWP_CLICK_FLAGS = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
 VK_LBUTTON = 0x01
 
-# Thread-safe RAM cache for static assets (models/vendor/textures)
+# Thread-safe RAM cache for static assets (models/textures/voices)
 _FILE_CACHE: dict[Path, tuple[float, str, bytes]] = {}
 _FILE_CACHE_LOCK = threading.Lock()
 
@@ -138,7 +143,7 @@ def _warm_asset_cache() -> None:
     targets: list[Path] = []
     if MODELS_DIR.exists():
         for p in MODELS_DIR.rglob("*"):
-            if p.is_file() and p.suffix.lower() in (".json", ".moc3", ".png", ".jpg", ".glb", ".vrm", ".mp3", ".ogg", ".wav", ".m4a"):
+            if p.is_file() and p.suffix.lower() in (".json", ".moc3", ".png", ".jpg", ".mp3", ".ogg", ".wav", ".m4a"):
                 targets.append(p)
     for p in targets:
         try:
@@ -156,8 +161,6 @@ def _warm_asset_cache() -> None:
                 ".jpg": "image/jpeg",
                 ".moc3": "application/octet-stream",
                 ".json": "application/json; charset=utf-8",
-                ".glb": "model/gltf-binary",
-                ".vrm": "model/gltf-binary",
                 ".mp3": "audio/mpeg",
                 ".ogg": "audio/ogg",
                 ".wav": "audio/wav",
@@ -241,15 +244,58 @@ MOTIONS: list[tuple[str, str]] = [
 MOTION_LABELS = dict(MOTIONS)
 
 
-def _is_3d_walking_model(m: dict[str, Any] | None) -> bool:
-    if not m:
-        return False
-    kind = str(m.get("kind", "")).lower()
-    if kind == "toon3d":
-        return bool(m.get("canWalk", True))
-    if kind in ("3d", "vrm", "mmd"):
-        return bool(m.get("canWalk", False))
-    return False
+def compute_scaled_geometry(
+    mascot_scale: int | float = 100,
+    use_full: bool = False,
+    has_question: bool = False,
+) -> tuple[float, int, int, int, int]:
+    """Return (scale_factor, char_w, win_w, win_h, ledge_margin) for mascot_scale 60..150%."""
+    try:
+        pct = max(60, min(150, int(round(float(mascot_scale or 100)))))
+    except Exception:
+        pct = 100
+    s = pct / 100.0
+    char_w = int(round(360 * s))
+    char_h = int(round((540 if use_full else 360) * s))
+    ledge_margin = max(6, int(round(10 * s)))
+    win_w = max(480, char_w + 280)
+    win_h = max(360 if has_question else 250, char_h + 24)
+    return s, char_w, win_w, win_h, ledge_margin
+
+
+def classify_voice_category(
+    raw: dict[str, Any],
+    src: str,
+    mood: str,
+    has_question: bool,
+) -> str:
+    """Choose the contextual Fubuki voice bucket matching actual notification meaning."""
+    explicit = str(raw.get("voice_category") or "").strip().lower()
+    if explicit:
+        return explicit
+    if has_question:
+        return "question"
+    if mood == "panic":
+        return "panic"
+    summary = str(raw.get("summary") or "")
+    source_label = str(raw.get("source_label") or "")
+    if src == "timers":
+        if "취소" in summary:
+            return "info"
+        if "시작" in summary:
+            return "focus_start"
+        return "timer"
+    if src == "system":
+        if "방해 금지" in source_label and "켰어요" in summary:
+            return "focus_start"
+        return "info"
+    if src in ("messengers", "phone_link", "mail_calendar", "browsers", "media_games", "other_apps"):
+        return "message"
+    if src in ("cli_webhook", "dev_tools", "ai_agents", "antigravity", "codex", "claude", "pc_monitor"):
+        return "complete"
+    if mood == "explain":
+        return "info"
+    return "greeting"
 
 
 LEDGE_MARGIN = 10
@@ -270,6 +316,16 @@ class _WIN32_POINT(ctypes.Structure):
 
 class _WIN32_RECT(ctypes.Structure):
     _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long), ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+
+class _WIN32_MONITORINFOEXW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", _WIN32_RECT),
+        ("rcWork", _WIN32_RECT),
+        ("dwFlags", wintypes.DWORD),
+        ("szDevice", wintypes.WCHAR * 32),
+    ]
 
 
 def _win32_apis() -> dict[str, Any]:
@@ -336,6 +392,21 @@ def _win32_apis() -> dict[str, Any]:
     enum_windows.argtypes = [wnd_enum_proc, wintypes.LPARAM]
     enum_windows.restype = wintypes.BOOL
 
+    mon_enum_proc = ctypes.WINFUNCTYPE(
+        wintypes.BOOL,
+        wintypes.HANDLE,
+        wintypes.HANDLE,
+        ctypes.POINTER(_WIN32_RECT),
+        wintypes.LPARAM,
+    )
+    enum_monitors = user32.EnumDisplayMonitors
+    enum_monitors.argtypes = [wintypes.HANDLE, ctypes.POINTER(_WIN32_RECT), mon_enum_proc, wintypes.LPARAM]
+    enum_monitors.restype = wintypes.BOOL
+
+    get_mon_info = user32.GetMonitorInfoW
+    get_mon_info.argtypes = [wintypes.HANDLE, ctypes.POINTER(_WIN32_MONITORINFOEXW)]
+    get_mon_info.restype = wintypes.BOOL
+
     dwm_get = dwmapi.DwmGetWindowAttribute
     dwm_get.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
     dwm_get.restype = ctypes.c_long
@@ -364,11 +435,191 @@ def _win32_apis() -> dict[str, Any]:
         "GetAncestor": get_ancestor,
         "WNDENUMPROC": wnd_enum_proc,
         "EnumWindows": enum_windows,
+        "MONITORENUMPROC": mon_enum_proc,
+        "EnumDisplayMonitors": enum_monitors,
+        "GetMonitorInfoW": get_mon_info,
         "DwmGetWindowAttribute": dwm_get,
         "SetForegroundWindow": set_fg,
         "GetForegroundWindow": get_fg,
     }
     return _WIN32_APIS_CACHE
+
+
+def _enum_win32_monitors() -> list[dict[str, Any]]:
+    if sys.platform != "win32":
+        return []
+    out: list[dict[str, Any]] = []
+    try:
+        w32 = _win32_apis()
+
+        def cb(hmon, _hdc, _lprc, _data):
+            info = _WIN32_MONITORINFOEXW()
+            info.cbSize = ctypes.sizeof(_WIN32_MONITORINFOEXW)
+            if w32["GetMonitorInfoW"](hmon, ctypes.byref(info)):
+                out.append(
+                    {
+                        "device": str(info.szDevice or ""),
+                        "rect": (
+                            int(info.rcMonitor.left),
+                            int(info.rcMonitor.top),
+                            int(info.rcMonitor.right),
+                            int(info.rcMonitor.bottom),
+                        ),
+                        "is_primary": bool(info.dwFlags & 1),
+                    }
+                )
+            return True
+
+        w32["EnumDisplayMonitors"](None, None, w32["MONITORENUMPROC"](cb), 0)
+    except Exception:
+        return []
+    return out
+
+
+def _extract_gdi_display_number(device_name: str) -> int | None:
+    m = re.search(r"DISPLAY(\d+)", str(device_name or ""), re.IGNORECASE)
+    if not m:
+        return None
+    try:
+        n = int(m.group(1))
+        return n if n >= 1 else None
+    except Exception:
+        return None
+
+
+def list_display_monitors(
+    screens: list[Any] | None = None,
+    primary: Any | None = None,
+    win32_monitors: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Enumerate monitors matching Windows Display 1, 2, ... numbering and badges."""
+    if screens is None:
+        try:
+            screens = list(QGuiApplication.screens() or [])
+        except Exception:
+            screens = []
+    if primary is None:
+        try:
+            primary = QGuiApplication.primaryScreen()
+        except Exception:
+            primary = None
+    if primary is None and screens:
+        primary = screens[0]
+    if win32_monitors is None:
+        win32_monitors = _enum_win32_monitors()
+
+    entries: list[dict[str, Any]] = []
+    for idx, scr in enumerate(screens):
+        geo = scr.geometry()
+        dpr = float(scr.devicePixelRatio() or 1.0)
+        gl, gt, gw, gh = int(geo.left()), int(geo.top()), int(geo.width()), int(geo.height())
+        phys_w = int(round(gw * dpr))
+        phys_h = int(round(gh * dpr))
+        pl = int(round(gl * dpr))
+        pt = int(round(gt * dpr))
+        pr, pb = pl + phys_w, pt + phys_h
+
+        try:
+            s_name = str(scr.name() or "")
+        except Exception:
+            s_name = ""
+
+        is_prim = bool(scr is primary or scr == primary)
+        device = s_name
+        gdi_num = _extract_gdi_display_number(s_name)
+
+        if win32_monitors:
+            best = None
+            for wm in win32_monitors:
+                wm_dev = str(wm.get("device") or "")
+                if s_name and wm_dev and wm_dev.lower() == s_name.lower():
+                    best = wm
+                    break
+            if best is None:
+                best_area = -1
+                for wm in win32_monitors:
+                    rl, rt, rr, rb = wm.get("rect") or (0, 0, 0, 0)
+                    ix = max(0, min(pr, rr) - max(pl, rl))
+                    iy = max(0, min(pb, rb) - max(pt, rt))
+                    area = ix * iy
+                    if area > best_area and area > 0:
+                        best_area = area
+                        best = wm
+            if best is not None:
+                device = str(best.get("device") or device)
+                gdi_num = _extract_gdi_display_number(device) or gdi_num
+                if best.get("is_primary"):
+                    is_prim = True
+
+        entries.append(
+            {
+                "screen": scr,
+                "device": device,
+                "gdi_num": gdi_num,
+                "left": gl,
+                "top": gt,
+                "width": phys_w,
+                "height": phys_h,
+                "is_primary": is_prim,
+                "orig_idx": idx,
+            }
+        )
+
+    has_gdi = any(e["gdi_num"] is not None for e in entries)
+    if has_gdi:
+        entries.sort(key=lambda e: (0 if e["gdi_num"] is not None else 1, e["gdi_num"] or 9999, e["left"], e["top"], e["orig_idx"]))
+    else:
+        entries.sort(key=lambda e: (0 if e["is_primary"] else 1, e["left"], e["top"], e["orig_idx"]))
+
+    result: list[dict[str, Any]] = []
+    for num, e in enumerate(entries, start=1):
+        suffix = " · 주 디스플레이" if e["is_primary"] else ""
+        label = f"디스플레이 {num} ({e['width']}×{e['height']}{suffix})"
+        result.append(
+            {
+                "id": f"display:{num}",
+                "number": num,
+                "device": e["device"],
+                "width": e["width"],
+                "height": e["height"],
+                "is_primary": e["is_primary"],
+                "label": label,
+                "screen": e["screen"],
+            }
+        )
+    return result
+
+
+def normalize_monitor_mode(mode: Any, monitors: list[dict[str, Any]] | None = None) -> str:
+    raw = str(mode or "display:1").strip().lower()
+    if raw == "all":
+        return "all"
+    if monitors is None:
+        monitors = list_display_monitors()
+    prim = next((m for m in monitors if m.get("is_primary")), monitors[0] if monitors else None)
+    prim_id = str(prim["id"]) if prim else "display:1"
+    if raw == "primary":
+        return prim_id
+    if raw.startswith("display:"):
+        if any(m.get("id") == raw for m in monitors) or not monitors:
+            return raw
+        return prim_id
+    return prim_id
+
+
+def resolve_target_screens(mode: Any, monitors: list[dict[str, Any]] | None = None) -> list[Any]:
+    if monitors is None:
+        monitors = list_display_monitors()
+    if not monitors:
+        return []
+    norm = normalize_monitor_mode(mode, monitors)
+    if norm == "all":
+        return [m["screen"] for m in monitors]
+    match = next((m for m in monitors if m.get("id") == norm), None)
+    if match is not None:
+        return [match["screen"]]
+    prim = next((m for m in monitors if m.get("is_primary")), monitors[0])
+    return [prim["screen"]]
 
 
 class ReusableThreadingHTTPServer(http.server.ThreadingHTTPServer):
@@ -381,151 +632,24 @@ class ReusableThreadingHTTPServer(http.server.ThreadingHTTPServer):
 
 
 def load_models() -> list[dict[str, Any]]:
+    """Load strictly the built-in Fubuki Live2D models listed in models/registry.json."""
     models: list[dict[str, Any]] = []
-    known_ids: set[str] = set()
-
-    if REGISTRY_PATH.exists():
-        try:
-            data = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
-            for m in data.get("models", []):
-                # Verify asset exists
-                kind = m.get("kind")
-                if kind == "3d":
-                    rel = m.get("glb", "").lstrip("/")
-                    if not (ROOT_DIR / rel).exists():
-                        continue
-                elif kind == "toon3d":
-                    rel = m.get("walkGlb", "").lstrip("/")
-                    if not rel or not (ROOT_DIR / rel).exists():
-                        continue
-                elif kind == "vrm":
-                    rel = m.get("vrm", "").lstrip("/")
-                    if not (ROOT_DIR / rel).exists():
-                        continue
-                elif kind == "live2d":
-                    rel = m.get("model3", "").lstrip("/")
-                    if not rel or not (ROOT_DIR / rel).exists():
-                        continue
-                elif kind == "sd":
-                    rel = m.get("assetsDir", "").lstrip("/")
-                    if not rel or not (ROOT_DIR / rel / "parts" / "torso.png").exists():
-                        continue
-                elif kind == "mmd":
-                    rel = (m.get("pmx") or m.get("pmd") or "").lstrip("/")
-                    if not rel or not (ROOT_DIR / rel).exists():
-                        continue
-                models.append(m)
-                known_ids.add(m["id"])
-        except Exception as exc:
-            print(f"[WARN] Failed reading registry.json: {exc}")
-
-    # Auto-discover any extra custom models dropped in models/<folder>/ or %LOCALAPPDATA%\Antigravity-chan\custom_models\<folder>\
-    legacy_skip = {"anime-2d", "pixel-retro", "shared_hands", "voices"}
-    if os.environ.get("AG_ALLOW_MMD_SMOKE") != "1":
-        legacy_skip.add("_mmd_smoke_test")
-    scan_roots: list[tuple[Path, str]] = [(MODELS_DIR, "/models")]
-    if CUSTOM_MODELS_DIR != MODELS_DIR and CUSTOM_MODELS_DIR.exists():
-        scan_roots.append((CUSTOM_MODELS_DIR, "/custom_models"))
-
-    for base_dir, url_prefix in scan_roots:
-        if not base_dir.exists():
-            continue
-        for sub in sorted(base_dir.iterdir()):
-            if not sub.is_dir() or sub.name in known_ids or sub.name in legacy_skip:
+    if not REGISTRY_PATH.exists():
+        return models
+    try:
+        data = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+        for m in data.get("models", []):
+            if not isinstance(m, dict):
                 continue
-            known_ids.add(sub.name)
-            m3s = sorted(sub.rglob("*.model3.json"))
-            if m3s:
-                m3 = m3s[0]
-                rel_m3 = m3.relative_to(base_dir).as_posix()
-                models.append(
-                    {
-                        "id": sub.name,
-                        "name": f"커스텀 Live2D ({sub.name})",
-                        "kind": "live2d",
-                        "style": "anime",
-                        "theme": "anime",
-                        "supportsFullBody": False,
-                        "model3": f"{url_prefix}/{rel_m3}",
-                        "greetings": {
-                            "happy": ["다 끝났어요! ✨"],
-                            "explain": ["작업 완료했어요!"],
-                            "panic": ["에러가 났어요! 💦"],
-                        },
-                    }
-                )
+            mid = str(m.get("id") or "")
+            if not mid.startswith("fubuki-") or m.get("kind") != "live2d":
                 continue
-            mmds = sorted(list(sub.rglob("*.pmx")) + list(sub.rglob("*.pmd")))
-            if mmds:
-                pm = mmds[0]
-                rel_pm = pm.relative_to(base_dir).as_posix()
-                vmds = sorted(pm.parent.glob("*.vmd"))
-                entry_mmd: dict[str, Any] = {
-                    "id": sub.name,
-                    "name": f"커스텀 MMD ({sub.name})",
-                    "kind": "mmd",
-                    "style": "anime",
-                    "theme": "anime",
-                    "supportsFullBody": True,
-                    "pmx" if pm.suffix.lower() == ".pmx" else "pmd": f"{url_prefix}/{rel_pm}",
-                    "greetings": {
-                        "happy": ["MMD 모델 등장! ✨"],
-                        "explain": ["작업 완료했어요!"],
-                        "panic": ["에러가 났어요! 💦"],
-                    },
-                }
-                if vmds:
-                    entry_mmd["vmd"] = f"{url_prefix}/{vmds[0].relative_to(base_dir).as_posix()}"
-                models.append(entry_mmd)
+            rel = str(m.get("model3") or "").lstrip("/")
+            if not rel or not (ROOT_DIR / rel).exists():
                 continue
-            glbs = list(sub.glob("*.vrm")) + list(sub.glob("*.glb")) + list(sub.glob("*.gltf"))
-            if glbs:
-                f = glbs[0]
-                is_vrm = f.suffix.lower() == ".vrm"
-                rel_f = f.relative_to(base_dir).as_posix()
-                entry: dict[str, Any] = {
-                    "id": sub.name,
-                    "name": f"커스텀 3D ({sub.name})",
-                    "kind": "vrm" if is_vrm else "3d",
-                    "style": "anime",
-                    "supportsFullBody": False if is_vrm else True,
-                    "canWalk": False,
-                    "greetings": {
-                        "happy": ["다 끝났어요! ✨"],
-                        "explain": ["작업 완료했어요!"],
-                        "panic": ["에러가 났어요! 💦"],
-                    },
-                }
-                if is_vrm:
-                    entry["vrm"] = f"{url_prefix}/{rel_f}"
-                else:
-                    entry["glb"] = f"{url_prefix}/{rel_f}"
-                models.append(entry)
-                continue
-            pngs = sorted(sub.glob("*.png"))
-            if pngs:
-                sprites = {"happy": f"{url_prefix}/{sub.name}/{pngs[0].name}"}
-                for p in pngs:
-                    stem = p.stem.lower()
-                    if stem in ("happy", "explain", "panic"):
-                        sprites[stem] = f"{url_prefix}/{sub.name}/{p.name}"
-                models.append(
-                    {
-                        "id": sub.name,
-                        "name": f"커스텀 2D ({sub.name})",
-                        "badge": "CUSTOM 2D",
-                        "kind": "2d",
-                        "theme": "anime",
-                        "supportsFullBody": False,
-                        "canWalk": False,
-                        "sprites": sprites,
-                        "greetings": {
-                            "happy": ["커스텀 안티그래비티-쨩! 작업 완료! ✨"],
-                            "explain": ["완료 보고서예요! 📝"],
-                            "panic": ["앗, 에러 발생! 💦"],
-                        },
-                    }
-                )
+            models.append(m)
+    except Exception as exc:
+        print(f"[WARN] Failed reading registry.json: {exc}")
     return models
 
 
@@ -1091,7 +1215,7 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         if req_path == "/" or req_path == "/index.html":
             self._serve_file(WEB_DIR / "index.html", cacheable=False)
             return
-        if req_path in ("/live2d_ctrl.js", "/fubuki_voice.js", "/toon3d.js", "/vrm3d.js", "/mmd3d.js", "/pixel_rig.js", "/sd_rig.js", "/facial_filter.js"):
+        if req_path in ("/live2d_ctrl.js", "/fubuki_voice.js", "/facial_filter.js"):
             self._serve_file(WEB_DIR / req_path.lstrip("/"), cacheable=False)
             return
         if req_path.startswith("/vendor/"):
@@ -1101,11 +1225,6 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
                 return
         if req_path.startswith("/models/"):
             target = _resolve_case_insensitive(MODELS_DIR, req_path[len("/models/"):])
-            if target:
-                self._serve_file(target, cacheable=True)
-                return
-        if req_path.startswith("/custom_models/"):
-            target = _resolve_case_insensitive(CUSTOM_MODELS_DIR, req_path[len("/custom_models/"):])
             if target:
                 self._serve_file(target, cacheable=True)
                 return
@@ -1414,23 +1533,17 @@ class MascotOverlayWindow(QMainWindow):
         self._press_global: tuple[int, int] | None = None
         self._drag_last_global: tuple[int, int] | None = None
         self._drag_origin_char: bool = False
-        self._current_is_full: bool = True
+        self._current_is_full: bool = False
         self._current_anchor: str = "bottom"
-        self._current_motion: str = "taskbar_eye_peek"
-        self._current_model_can_walk: bool = False
+        self._current_motion: str = "taskbar_bust_lean"
         self._is_peeking: bool = False
         self._peek_offset: tuple[int, int] = (0, 0)
         self._tracked_ledge_hwnd: int = 0
         self._tracked_ledge_rel_x: int = 0
-        self._walking_active: bool = False
-        self._js_pose_paused_walk: bool = False
-        self._walk_fx: float = 0.0
-        self._walk_dir: int = 1
-        self._walk_paused_js: bool = False
-        self._last_walk_ts: float = 0.0
-        self._walk_min_x: int = 20
-        self._walk_max_x: int = 1000
-        self._win_h: int = WINDOW_H_FULL
+        self._win_w: int = WINDOW_W
+        self._win_h: int = WINDOW_H_BUST
+        self._char_w: int = 360
+        self._ledge_margin: int = LEDGE_MARGIN
         self._notif_seq: int = 0
         self._input_focused: bool = False
         self._active_question_id: str | None = None
@@ -1605,46 +1718,16 @@ class MascotOverlayWindow(QMainWindow):
                     if abs(cur.x() - self._press_global[0]) + abs(cur.y() - self._press_global[1]) >= 6:
                         self._dragging_window = True
                         self._drag_last_global = cur.x(), cur.y()
-                        if self._is_peeking and self._current_is_full:
-                            # Pull-out full-body transition clamped cleanly inside monitor work area!
-                            ox, oy = self._peek_offset
-                            self._is_peeking = False
-                            self._walking_active = False
-                            self._tracked_ledge_hwnd = 0
-                            self._current_anchor = "bottom"
-                            nx = self.x() + ox
-                            ny = self.y() + oy
-                            scr_d = QGuiApplication.screenAt(QPoint(cur.x(), cur.y())) or QGuiApplication.primaryScreen()
-                            if scr_d:
-                                av_d = scr_d.availableGeometry()
-                                nx = max(av_d.left() - 40, min(nx, av_d.left() + av_d.width() - WINDOW_W + 40))
-                                ny = max(av_d.top(), min(ny, av_d.top() + av_d.height() - self._win_h))
-                            self.move(nx, ny)
-                            self._drag_last_global = (cur.x(), cur.y())
-                            try:
-                                self.view.page().runJavaScript("window.releasePeekToFullBody && window.releasePeekToFullBody();")
-                            except Exception:
-                                pass
-                        elif self._walking_active:
-                            self._set_js_walk_paused(True)
                         if self._drag_origin_char:
                             try:
                                 self.view.page().runJavaScript("window.__SUPPRESS_NEXT_CLICK__ = true;")
                             except Exception:
                                 pass
-                        try:
-                            self.view.page().runJavaScript("window.setDragState && window.setDragState(true, 0);")
-                        except Exception:
-                            pass
                 if self._dragging_window and self._drag_last_global is not None:
                     dx = cur.x() - self._drag_last_global[0]
                     dy = cur.y() - self._drag_last_global[1]
                     if dx or dy:
                         self.move(self.x() + dx, self.y() + dy)
-                        try:
-                            self.view.page().runJavaScript(f"window.setDragState && window.setDragState(true, {dx});")
-                        except Exception:
-                            pass
                     self._drag_last_global = (cur.x(), cur.y())
                 return
             was_dragging = self._dragging_window
@@ -1653,36 +1736,15 @@ class MascotOverlayWindow(QMainWindow):
             self._drag_last_global = None
             self._drag_origin_char = False
             if was_dragging:
-                try:
-                    self.view.page().runJavaScript("window.setDragState && window.setDragState(false, 0);")
-                except Exception:
-                    pass
                 if not self._current_is_full:
                     self._dock_bust_to_nearest_edge()
                 else:
-                    self._walk_fx = float(self.x())
-                    # If dropped close to taskbar bottom, snap softly flush onto taskbar!
-                    scr = QGuiApplication.screenAt(QPoint(self.x() + WINDOW_W // 2, self.y() + self._win_h // 2)) or QGuiApplication.primaryScreen()
+                    scr = QGuiApplication.screenAt(QPoint(self.x() + self._win_w // 2, self.y() + self._win_h // 2)) or QGuiApplication.primaryScreen()
                     if scr:
                         avail = scr.availableGeometry()
                         snap_y = avail.top() + avail.height() - self._win_h
                         if abs(self.y() - snap_y) <= 48:
                             self.move(self.x(), snap_y)
-                            self._walk_fx = float(self.x())
-                            self._walk_min_x = avail.left() + 12
-                            self._walk_max_x = max(self._walk_min_x, avail.left() + avail.width() - WINDOW_W - 12)
-                            if self._current_motion == "taskbar_walk" and self._current_model_can_walk:
-                                self._walking_active = True
-                                self._last_walk_ts = time.monotonic()
-                                self._set_js_walk_paused(self._js_pose_paused_walk)
-                            else:
-                                self._walking_active = False
-                        else:
-                            self._walking_active = False
-                            self._set_js_walk_paused(True)
-                    else:
-                        self._walking_active = False
-                        self._set_js_walk_paused(True)
             return
         if lbtn_down and self._is_click_through is False:
             lx0 = cur.x() - self.x()
@@ -1700,34 +1762,9 @@ class MascotOverlayWindow(QMainWindow):
         if self._tracked_ledge_hwnd and sys.platform == "win32":
             self._sync_tracked_window_ledge()
 
-        # Taskbar full-body walking (smooth 125Hz movement, pauses cleanly while hovered/petted, JS pose, or question active!)
         lx = cur.x() - self.x()
         ly = cur.y() - self.y()
         in_bubble, in_char = self._point_hits_ui(lx, ly)
-        if self._walking_active and self._current_model_can_walk and not self._is_peeking and self._current_is_full:
-            now_w = time.monotonic()
-            dt_w = min(0.05, max(0.0, now_w - (self._last_walk_ts or now_w)))
-            self._last_walk_ts = now_w
-            hovering_now = in_bubble or in_char
-            paused_now = hovering_now or self._js_pose_paused_walk or (self._active_question_id is not None)
-            if paused_now:
-                if not self._walk_paused_js:
-                    self._set_js_walk_paused(True)
-            else:
-                if self._walk_paused_js:
-                    self._set_js_walk_paused(False)
-                self._walk_fx += self._walk_dir * 66.0 * dt_w
-                if self._walk_fx <= self._walk_min_x:
-                    self._walk_fx = float(self._walk_min_x)
-                    self._walk_dir = 1
-                    self._sync_walk_dir_js()
-                elif self._walk_fx >= self._walk_max_x:
-                    self._walk_fx = float(self._walk_max_x)
-                    self._walk_dir = -1
-                    self._sync_walk_dir_js()
-                nx_w = int(round(self._walk_fx))
-                if nx_w != self.x():
-                    self.move(nx_w, self.y())
 
         # Global mouse gaze tracking & head-patting (throttled ~62Hz / >=1.5px to prevent IPC flooding!)
         mt = 1 if bool(self.settings.get("mouse_tracking", True)) else 0
@@ -1760,33 +1797,22 @@ class MascotOverlayWindow(QMainWindow):
         self._set_click_through(not (in_bubble or in_char))
 
     def _on_sync_state(self, data: dict[str, Any]) -> None:
-        if "walk_pose" in data:
-            pose = str(data["walk_pose"] or "")
-            self._js_pose_paused_walk = (pose != "walk")
-            if not self._js_pose_paused_walk:
-                self._last_walk_ts = time.monotonic()
-                if self._walking_active:
-                    self._set_js_walk_paused(False)
-            elif self._walking_active:
-                self._set_js_walk_paused(True)
         if data.get("release_peek") and self._is_peeking:
             dx = data.get("dx")
             dy = data.get("dy")
             ox = int(round(dx)) if isinstance(dx, (int, float)) else self._peek_offset[0]
             oy = int(round(dy)) if isinstance(dy, (int, float)) else self._peek_offset[1]
             self._is_peeking = False
-            self._walking_active = False
             self._tracked_ledge_hwnd = 0
             self._current_anchor = "bottom"
             nx = self.x() + ox
             ny = self.y() + oy
-            scr_d = QGuiApplication.screenAt(QPoint(self.x() + WINDOW_W // 2, self.y() + self._win_h // 2)) or QGuiApplication.primaryScreen()
+            scr_d = QGuiApplication.screenAt(QPoint(self.x() + self._win_w // 2, self.y() + self._win_h // 2)) or QGuiApplication.primaryScreen()
             if scr_d:
                 av_d = scr_d.availableGeometry()
-                nx = max(av_d.left() - 40, min(nx, av_d.left() + av_d.width() - WINDOW_W + 40))
+                nx = max(av_d.left() - 40, min(nx, av_d.left() + av_d.width() - self._win_w + 40))
                 ny = max(av_d.top(), min(ny, av_d.top() + av_d.height() - self._win_h))
             self.move(nx, ny)
-            self._walk_fx = float(nx)
 
     def _on_petting_heartbeat(self) -> None:
         if self._pet_since is None:
@@ -1800,23 +1826,6 @@ class MascotOverlayWindow(QMainWindow):
             self._failsafe_timer.start(1500)
             return
         self._on_dismissed()
-
-    def _set_js_walk_paused(self, paused: bool) -> None:
-        self._walk_paused_js = paused
-        try:
-            self.view.page().runJavaScript(
-                f"window.setWalkState && window.setWalkState({'false' if paused else 'true'}, {self._walk_dir});"
-            )
-        except Exception:
-            pass
-
-    def _sync_walk_dir_js(self) -> None:
-        try:
-            self.view.page().runJavaScript(
-                f"window.setWalkState && window.setWalkState({'false' if self._walk_paused_js else 'true'}, {self._walk_dir});"
-            )
-        except Exception:
-            pass
 
     def _get_dwm_rect_phys(self, hwnd: int) -> tuple[int, int, int, int] | None:
         rc = _WIN32_RECT()
@@ -1886,6 +1895,7 @@ class MascotOverlayWindow(QMainWindow):
         prim = QGuiApplication.primaryScreen() or (screens[0] if screens else None)
         if not prim:
             return None
+        allowed_screens = resolve_target_screens(self.settings.get("monitor_mode", "display:1"))
 
         def _point_in_any(px: int, py: int, rects: list[tuple[int, int, int, int]]) -> bool:
             for ol, ot, or_, ob in rects:
@@ -1912,6 +1922,8 @@ class MascotOverlayWindow(QMainWindow):
 
         for hwnd, l_p, t_p, r_p, b_p, occluders_before in candidates:
             scr, dpr, g_left, g_top, s_phys_l, s_phys_t = _screen_for_phys((l_p + r_p) // 2, (t_p + b_p) // 2)
+            if allowed_screens and scr not in allowed_screens:
+                continue
             avail = scr.availableGeometry()
             wl = g_left + int(round((l_p - s_phys_l) / dpr))
             wt = g_top + int(round((t_p - s_phys_t) / dpr))
@@ -1946,13 +1958,12 @@ class MascotOverlayWindow(QMainWindow):
             if chosen_lx is None:
                 continue
 
-            # Position mascot window so `ledgeY` (`self.y() + win_h - LEDGE_MARGIN`) aligns DEAD-FLUSH on `wt`!
+            # Position mascot window so scaled `ledgeY` aligns DEAD-FLUSH on `wt`!
             bubble_side = "left" if (chosen_lx > avail.center().x()) else "right"
-            # With `#char-slot` (360px) anchored on right when bubble_side=="left", char center is at x+460; else x+180
-            char_off_x = (WINDOW_W - 180) if bubble_side == "left" else 180
+            char_off_x = (self._win_w - self._char_w // 2) if bubble_side == "left" else (self._char_w // 2)
             wx = chosen_lx - char_off_x
-            wx = max(avail.left() - 20, min(wx, avail.left() + avail.width() - WINDOW_W + 20))
-            wy = wt - win_h + LEDGE_MARGIN
+            wx = max(avail.left() - 20, min(wx, avail.left() + avail.width() - self._win_w + 20))
+            wy = wt - win_h + self._ledge_margin
             return hwnd, QPoint(wx, wy), bubble_side, (wx - wl)
         return None
 
@@ -1966,7 +1977,7 @@ class MascotOverlayWindow(QMainWindow):
         if not rc:
             self._tracked_ledge_hwnd = 0
             return
-        scr = QGuiApplication.screenAt(QPoint(self.x() + WINDOW_W // 2, self.y() + self._win_h // 2)) or QGuiApplication.primaryScreen()
+        scr = QGuiApplication.screenAt(QPoint(self.x() + self._win_w // 2, self.y() + self._win_h // 2)) or QGuiApplication.primaryScreen()
         dpr = (scr.devicePixelRatio() if scr else 1.0) or 1.0
         g_left = scr.geometry().left() if scr else 0
         g_top = scr.geometry().top() if scr else 0
@@ -1975,12 +1986,11 @@ class MascotOverlayWindow(QMainWindow):
         wl = g_left + int(round((rc[0] - s_phys_l) / dpr))
         wt = g_top + int(round((rc[1] - s_phys_t) / dpr))
         nx = wl + self._tracked_ledge_rel_x
-        ny = wt - self._win_h + LEDGE_MARGIN
+        ny = wt - self._win_h + self._ledge_margin
         if nx != self.x() or ny != self.y():
             self.move(nx, ny)
 
     def _estimate_peek_offset(self, motion: str) -> tuple[int, int]:
-        """Immediate synchronous fallback head-pin offset matching SDChibiController `releasePeekToFullBody`."""
         if motion in ("taskbar_eye_peek", "window_top_peek"):
             return (0, 415)
         if motion == "taskbar_bust_lean":
@@ -2001,7 +2011,7 @@ class MascotOverlayWindow(QMainWindow):
                 self._peek_offset = (int(round(dx)), int(round(dy)))
 
     def _dock_bust_to_nearest_edge(self) -> None:
-        center = QPoint(self.x() + WINDOW_W // 2, self.y() + self._win_h // 2)
+        center = QPoint(self.x() + self._win_w // 2, self.y() + self._win_h // 2)
         scr = QGuiApplication.screenAt(center) or QGuiApplication.primaryScreen()
         if not scr:
             return
@@ -2010,24 +2020,24 @@ class MascotOverlayWindow(QMainWindow):
             "bottom": abs((avail.top() + avail.height()) - (self.y() + self._win_h)),
             "top": abs(self.y() - avail.top()),
             "left": abs(self.x() - avail.left()),
-            "right": abs((avail.left() + avail.width()) - (self.x() + WINDOW_W)),
+            "right": abs((avail.left() + avail.width()) - (self.x() + self._win_w)),
         }
         edge = min(dists, key=lambda k: dists[k])
         nx, ny = self.x(), self.y()
         if edge == "bottom":
-            nx = max(avail.left(), min(nx, avail.left() + avail.width() - WINDOW_W))
+            nx = max(avail.left(), min(nx, avail.left() + avail.width() - self._win_w))
             ny = avail.top() + avail.height() - self._win_h
-            side = "right" if (nx + WINDOW_W / 2) < avail.center().x() else "left"
+            side = "right" if (nx + self._win_w / 2) < avail.center().x() else "left"
         elif edge == "top":
-            nx = max(avail.left(), min(nx, avail.left() + avail.width() - WINDOW_W))
+            nx = max(avail.left(), min(nx, avail.left() + avail.width() - self._win_w))
             ny = avail.top()
-            side = "right" if (nx + WINDOW_W / 2) < avail.center().x() else "left"
+            side = "right" if (nx + self._win_w / 2) < avail.center().x() else "left"
         elif edge == "left":
             nx = avail.left()
             ny = max(avail.top(), min(ny, avail.top() + avail.height() - self._win_h))
             side = "right"
         else:
-            nx = avail.left() + avail.width() - WINDOW_W
+            nx = avail.left() + avail.width() - self._win_w
             ny = max(avail.top(), min(ny, avail.top() + avail.height() - self._win_h))
             side = "left"
         self.move(nx, ny)
@@ -2041,9 +2051,10 @@ class MascotOverlayWindow(QMainWindow):
 
     def _load_settings(self) -> dict[str, Any]:
         defaults: dict[str, Any] = {
-            "model_mode": "random",  # "random" or specific model id
+            "model_mode": "random",  # "random" or one of the 3 Fubuki Live2D ids
             "motion_mode": "random",  # "random" or specific motion key
             "framing_mode": "bust",  # "bust" (recommended for Live2D) or "full"
+            "mascot_scale": 100,  # 60..150%
             "click_through": False,  # True = always pass all clicks through
             "mouse_tracking": True,  # Global desktop gaze tracking
             "head_patting": True,  # Head-patting reaction + particles
@@ -2051,7 +2062,7 @@ class MascotOverlayWindow(QMainWindow):
             "voice_enabled": True,  # Authentic Fubuki voice pack playback + WebAudio lip-sync
             "voice_volume": 75,  # 0..100 playback volume
             "auto_update_check": True,  # Check GitHub Releases automatically on startup
-            "monitor_mode": "all",  # "primary" or "all"
+            "monitor_mode": "display:1",  # "display:1", "display:2", ..., or "all"
             "duration_ms": 12000,  # 0 = manual close
             "theme_mode": "system",  # "system" | "dark" | "light"
             "dnd_enabled": False,
@@ -2093,13 +2104,26 @@ class MascotOverlayWindow(QMainWindow):
                     defaults["sources"] = merged
             except Exception:
                 pass
+        if defaults.get("model_mode") != "random" and defaults.get("model_mode") not in FUBUKI_MODEL_IDS:
+            defaults["model_mode"] = "random"
         if defaults.get("motion_mode") == "taskbar_walk":
             defaults["motion_mode"] = "random"
+        try:
+            defaults["mascot_scale"] = max(60, min(150, int(defaults.get("mascot_scale", 100))))
+        except Exception:
+            defaults["mascot_scale"] = 100
         try:
             defaults["voice_volume"] = max(0, min(100, int(defaults.get("voice_volume", 75))))
         except Exception:
             defaults["voice_volume"] = 75
         defaults["voice_enabled"] = bool(defaults.get("voice_enabled", True))
+        raw_mon = str(defaults.get("monitor_mode") or "display:1").strip().lower()
+        if raw_mon == "primary":
+            defaults["monitor_mode"] = normalize_monitor_mode("primary")
+        elif raw_mon != "all" and not raw_mon.startswith("display:"):
+            defaults["monitor_mode"] = "display:1"
+        else:
+            defaults["monitor_mode"] = raw_mon
         if defaults.get("theme_mode") not in ("system", "dark", "light"):
             defaults["theme_mode"] = "system"
         try:
@@ -2179,19 +2203,10 @@ class MascotOverlayWindow(QMainWindow):
         mode = self.settings.get("model_mode", "random")
         eff_framing = str(framing_mode or self.settings.get("framing_mode", "bust")).lower()
 
-        # Respect explicitly pinned model (including any of the 3 Fubuki variants) regardless of agent persona!
-        # If `mode` points to a deleted legacy non-Fubuki model ID, fall back cleanly to random selection.
         if mode and mode != "random":
             pinned = next((m for m in self.models if m["id"] == mode), None)
             if pinned is not None:
                 return pinned
-
-        # Handle custom 3D walker models if the user adds one
-        if requested_motion == "taskbar_walk":
-            walkers = [m for m in self.models if _is_3d_walking_model(m)]
-            if walkers:
-                cands_w = [m for m in walkers if m["id"] != self.last_model_id] or walkers
-                return random.choice(cands_w)
 
         candidates = [m for m in self.models if m["id"] != self.last_model_id] or list(self.models)
         if eff_framing == "full":
@@ -2206,16 +2221,11 @@ class MascotOverlayWindow(QMainWindow):
         return random.choice(candidates)
 
     def _pick_motion(self, requested_motion: str | None, model: dict[str, Any]) -> str:
-        can_walk = _is_3d_walking_model(model)
-        if str(model.get("kind", "")).lower() == "toon3d":
-            return "taskbar_walk"
         m = requested_motion or self.settings.get("motion_mode", "random")
-        if m == "taskbar_walk" and not can_walk:
+        if m == "taskbar_walk":
             return "taskbar_bust_lean"
         if m and m != "random" and m in MOTION_LABELS:
             return m
-        if can_walk:
-            return "taskbar_walk"
         if str(self.settings.get("framing_mode", "bust")).lower() == "bust":
             weighted_pool = [
                 ("taskbar_bust_lean", 48),
@@ -2244,19 +2254,18 @@ class MascotOverlayWindow(QMainWindow):
                 return True
         return False
 
-    def _compute_placement(self, motion: str, win_h: int = WINDOW_H_FULL) -> tuple[QPoint, str, str]:
-        screens = QGuiApplication.screens()
-        if not screens:
+    def _compute_placement(self, motion: str, win_h: int = WINDOW_H_BUST) -> tuple[QPoint, str, str]:
+        targets = resolve_target_screens(self.settings.get("monitor_mode", "display:1"))
+        if not targets:
             return QPoint(200, 200), "right", "bottom"
-        if self.settings.get("monitor_mode", "all") == "all" and len(screens) > 1:
-            screen = random.choice(screens)
-        else:
-            screen = QGuiApplication.primaryScreen() or screens[0]
+        screen = random.choice(targets) if len(targets) > 1 else targets[0]
 
+        win_w = self._win_w
+        ledge_margin = self._ledge_margin
         full_geo = screen.geometry()
         avail = screen.availableGeometry()
         left_x = avail.left()
-        right_x = avail.left() + avail.width() - WINDOW_W
+        right_x = avail.left() + avail.width() - win_w
         top_y = avail.top()
         bottom_y = avail.top() + avail.height() - win_h
         min_x = left_x + 12
@@ -2266,34 +2275,28 @@ class MascotOverlayWindow(QMainWindow):
 
         if motion in ("taskbar_eye_peek", "taskbar_bust_lean"):
             x = random.randint(min_x, max_x)
-            # 10px overhang so curled fingers drape directly OVER the taskbar border!
-            y = bottom_y + LEDGE_MARGIN
-            bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
-            anchor = "bottom"
-        elif motion == "taskbar_walk":
-            x = random.randint(min_x, max_x)
-            y = bottom_y
-            bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
+            y = bottom_y + ledge_margin
+            bubble_side = "right" if (x + win_w / 2) < avail.center().x() else "left"
             anchor = "bottom"
         elif motion == "edge_peek_left":
             y = random.randint(min_y, max_y)
-            x = full_geo.left() - LEDGE_MARGIN
+            x = full_geo.left() - ledge_margin
             bubble_side = "right"
             anchor = "left"
         elif motion == "edge_peek_right":
             y = random.randint(min_y, max_y)
-            x = full_geo.left() + full_geo.width() - WINDOW_W + LEDGE_MARGIN
+            x = full_geo.left() + full_geo.width() - win_w + ledge_margin
             bubble_side = "left"
             anchor = "right"
         elif motion == "edge_hang_top":
             x = random.randint(min_x, max_x)
-            y = top_y - LEDGE_MARGIN
-            bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
+            y = top_y - ledge_margin
+            bubble_side = "right" if (x + win_w / 2) < avail.center().x() else "left"
             anchor = "top"
         else:
             x = random.randint(min_x, max_x)
             y = bottom_y
-            bubble_side = "right" if (x + WINDOW_W / 2) < avail.center().x() else "left"
+            bubble_side = "right" if (x + win_w / 2) < avail.center().x() else "left"
             anchor = "bottom"
 
         return QPoint(x, y), bubble_side, anchor
@@ -2351,6 +2354,7 @@ class MascotOverlayWindow(QMainWindow):
             return
 
         question_spec = raw.get("question") if isinstance(raw.get("question"), dict) else None
+        has_question = question_spec is not None
         if question_spec is not None:
             self._active_question_id = str(question_spec.get("question_id") or "") or None
         else:
@@ -2369,7 +2373,7 @@ class MascotOverlayWindow(QMainWindow):
         cur_seq = self._notif_seq
         req_framing = str(raw.get("framing_mode") or self.settings.get("framing_mode", "bust")).lower()
         req_motion = raw.get("motion")
-        mood = raw.get("mood") or ("explain" if question_spec else "happy")
+        mood = raw.get("mood") or ("explain" if has_question else "happy")
         if mood not in ("happy", "explain", "panic"):
             mood = "happy"
 
@@ -2379,15 +2383,21 @@ class MascotOverlayWindow(QMainWindow):
             framing_mode=req_framing,
             requested_motion=req_motion,
             mood=mood,
-            is_question=(question_spec is not None),
+            is_question=has_question,
         )
         self.last_model_id = model["id"]
-        self._current_model_can_walk = _is_3d_walking_model(model)
 
         motion = self._pick_motion(req_motion, model)
-        use_full = (req_framing == "full" and bool(model.get("supportsFullBody", True))) or (model.get("kind") == "toon3d" and motion == "taskbar_walk")
-        win_h = WINDOW_H_FULL if use_full else WINDOW_H_BUST
+        use_full = (req_framing == "full" and bool(model.get("supportsFullBody", True)))
+        try:
+            mascot_scale = max(60, min(150, int(raw.get("mascot_scale", self.settings.get("mascot_scale", 100)))))
+        except Exception:
+            mascot_scale = 100
+        _sf, char_w, win_w, win_h, ledge_margin = compute_scaled_geometry(mascot_scale, use_full=use_full, has_question=has_question)
+        self._char_w = char_w
+        self._win_w = win_w
         self._win_h = win_h
+        self._ledge_margin = ledge_margin
         self._current_is_full = use_full
 
         # Try real Win32 floating window top-border peek when requested!
@@ -2411,27 +2421,16 @@ class MascotOverlayWindow(QMainWindow):
             "edge_peek_right", "edge_peek_left", "edge_hang_top",
         )
         self._peek_offset = self._estimate_peek_offset(motion) if (self._is_peeking and use_full) else (0, 0)
-        self._walking_active = (motion == "taskbar_walk" and use_full and self._current_model_can_walk)
-        self._js_pose_paused_walk = False
-        self._walk_paused_js = False
-        self._walk_fx = float(pos.x())
-        self._walk_dir = -1 if bubble_side == "left" else 1
-        self._last_walk_ts = time.monotonic()
-        scr_p = QGuiApplication.screenAt(QPoint(pos.x() + WINDOW_W // 2, pos.y() + win_h // 2)) or QGuiApplication.primaryScreen()
-        if scr_p:
-            av_p = scr_p.availableGeometry()
-            self._walk_min_x = av_p.left() + 12
-            self._walk_max_x = max(self._walk_min_x, av_p.left() + av_p.width() - WINDOW_W - 12)
 
         greet_map = model.get("greetings", {})
-        greet_key = "question" if (question_spec is not None and greet_map.get("question")) else mood
+        greet_key = "question" if (has_question and greet_map.get("question")) else mood
         greetings = greet_map.get(greet_key) or greet_map.get(mood) or greet_map.get("happy") or [
-            "콘콘키츠네~! 작업 완료됐어요! 🌽✨"
+            "콘콘키츠네~! 새 알림이 왔어요! 🌽"
         ]
         greeting = str(raw.get("title") or random.choice(greetings)).strip()
         raw_summary = str(raw.get("summary") or "").strip()
         summary = raw_summary if raw_summary else greeting
-        duration_ms = 0 if question_spec is not None else raw.get("duration_ms")
+        duration_ms = 0 if has_question else raw.get("duration_ms")
         if duration_ms is None:
             duration_ms = self.settings.get("duration_ms", 12000)
 
@@ -2440,9 +2439,12 @@ class MascotOverlayWindow(QMainWindow):
             or raw.get("app_name")
             or SOURCE_DISPLAY_LABELS.get(src, "")
         ).strip()
+        voice_category = classify_voice_category(raw, src, mood, has_question)
         js_payload: dict[str, Any] = {
             "model": model,
             "mood": mood,
+            "voice_category": voice_category,
+            "mascot_scale": mascot_scale,
             "motion": motion,
             "motion_label": MOTION_LABELS.get(motion, motion),
             "framing_mode": "full" if use_full else "bust",
@@ -2481,9 +2483,9 @@ class MascotOverlayWindow(QMainWindow):
         self._drag_origin_char = False
         self._set_click_through(True, force=True)
 
-        # Enforce exact screen-edge geometry before and after show() (Qt6/DWM quirk fix)
-        self.setFixedSize(WINDOW_W, win_h)
-        self.setGeometry(pos.x(), pos.y(), WINDOW_W, win_h)
+        # Enforce exact scaled screen-edge geometry before and after show() (Qt6/DWM quirk fix)
+        self.setFixedSize(win_w, win_h)
+        self.setGeometry(pos.x(), pos.y(), win_w, win_h)
         self.show()
         self.move(pos)
         self.raise_()
@@ -2629,8 +2631,6 @@ class MascotOverlayWindow(QMainWindow):
         self._drag_last_global = None
         self._drag_origin_char = False
         self._is_peeking = False
-        self._walking_active = False
-        self._js_pose_paused_walk = False
         self._tracked_ledge_hwnd = 0
         self._set_click_through(True)
         self.hide()
@@ -2728,7 +2728,8 @@ class AntigravityTrayApp:
                 lambda: self.window.handle_notification(
                     {
                         "mood": "happy",
-                        "summary": "콘콘키츠네~! 시라카미 후부키가 시스템 트레이에서 대기 중이에요! 🌽✨\n작업이 끝나면 바로 뿅 등장해 알려드릴게요!",
+                        "voice_category": "greeting",
+                        "summary": "콘콘키츠네~! 시라카미 후부키가 시스템 트레이에서 대기 중이에요! 🌽✨\n알림이 오면 바로 뿅 등장해 알려드릴게요!",
                     }
                 ),
             )
@@ -2916,6 +2917,7 @@ class AntigravityTrayApp:
                 {
                     "model_id": model["id"],
                     "mood": "happy",
+                    "voice_category": "greeting",
                     "summary": "콘콘키츠네~! 후부키 보이스 테스트예요! 🌽🔊",
                     "force": True,
                     "play_voice": True,
@@ -2924,7 +2926,7 @@ class AntigravityTrayApp:
             return
         try:
             self.window.view.page().runJavaScript(
-                f"window.playFubukiVoiceSample && window.playFubukiVoiceSample({json.dumps(model, ensure_ascii=False)}, 'happy');"
+                f"window.playFubukiVoiceSample && window.playFubukiVoiceSample({json.dumps(model, ensure_ascii=False)}, 'greeting');"
             )
         except Exception:
             pass
@@ -2940,7 +2942,6 @@ class AntigravityTrayApp:
             on_reload_models=self._reload_models,
             root_dir=ROOT_DIR,
             models_dir=MODELS_DIR,
-            custom_models_dir=CUSTOM_MODELS_DIR,
             motions=MOTIONS,
             source_items=SOURCE_MENU_ITEMS,
             autostart_cmd=autostart_cmd,
@@ -2949,6 +2950,7 @@ class AntigravityTrayApp:
             app_version=APP_VERSION,
             on_check_update=self.check_for_updates,
             on_preview_voice=self._preview_voice,
+            get_monitors=list_display_monitors,
             history_store=self.history,
             scheduler=self.scheduler,
         )
@@ -3137,6 +3139,39 @@ class AntigravityTrayApp:
             style_menu.addAction(act)
         menu.addMenu(style_menu)
 
+        # Mascot Scale Submenu
+        scale_menu = QMenu("마스코트 크기", menu)
+        scale_group = QActionGroup(scale_menu)
+        scale_group.setExclusive(True)
+        cur_scale = max(60, min(150, int(self.window.settings.get("mascot_scale", 100))))
+        for pct, lbl in ((75, "75% (작게)"), (90, "90%"), (100, "100% (기본)"), (115, "115%"), (130, "130% (크게)"), (150, "150% (최대)")):
+            act_sc = QAction(lbl, scale_menu, checkable=True)
+            act_sc.setChecked(abs(cur_scale - pct) <= 2)
+            act_sc.triggered.connect(functools.partial(self._set_scale_and_preview, pct))
+            scale_group.addAction(act_sc)
+            scale_menu.addAction(act_sc)
+        menu.addMenu(scale_menu)
+
+        # Windows Display 1, 2, ... Submenu
+        disp_menu = QMenu("표시할 디스플레이", menu)
+        disp_group = QActionGroup(disp_menu)
+        disp_group.setExclusive(True)
+        monitors = list_display_monitors()
+        cur_mon = normalize_monitor_mode(self.window.settings.get("monitor_mode", "display:1"), monitors)
+        for mon in monitors:
+            act_d = QAction(str(mon["label"]), disp_menu, checkable=True)
+            act_d.setChecked(cur_mon == mon["id"])
+            act_d.triggered.connect(functools.partial(self._set_monitor_and_preview, mon["id"], mon["label"]))
+            disp_group.addAction(act_d)
+            disp_menu.addAction(act_d)
+        disp_menu.addSeparator()
+        act_all = QAction("모든 디스플레이", disp_menu, checkable=True)
+        act_all.setChecked(cur_mon == "all")
+        act_all.triggered.connect(functools.partial(self._set_monitor_and_preview, "all", "모든 디스플레이"))
+        disp_group.addAction(act_all)
+        disp_menu.addAction(act_all)
+        menu.addMenu(disp_menu)
+
         act_voice = QAction("음성 사용", menu, checkable=True)
         act_voice.setChecked(bool(self.window.settings.get("voice_enabled", True)))
         act_voice.triggered.connect(lambda checked: self._apply_settings_patch({"voice_enabled": bool(checked)}))
@@ -3159,10 +3194,36 @@ class AntigravityTrayApp:
 
         self.tray.setContextMenu(menu)
 
-    def _open_models_folder(self) -> None:
-        target = CUSTOM_MODELS_DIR if CUSTOM_MODELS_DIR != MODELS_DIR else MODELS_DIR
-        target.mkdir(parents=True, exist_ok=True)
-        subprocess.Popen(["explorer", str(target)])
+    def _set_scale_and_preview(self, pct: int) -> None:
+        clamped = max(60, min(150, int(pct)))
+        self._apply_settings_patch({"mascot_scale": clamped})
+        self.window.handle_notification(
+            {
+                "source": "manual",
+                "source_label": "크기 변경",
+                "mood": "happy",
+                "voice_category": "info",
+                "summary": f"후부키 크기를 {clamped}%로 조절했어요!",
+                "duration_ms": 3800,
+                "force": True,
+                "skip_history": True,
+            }
+        )
+
+    def _set_monitor_and_preview(self, mode_id: str, label: str) -> None:
+        self._apply_settings_patch({"monitor_mode": mode_id})
+        self.window.handle_notification(
+            {
+                "source": "manual",
+                "source_label": "디스플레이 변경",
+                "mood": "happy",
+                "voice_category": "info",
+                "summary": f"{label}에 표시되도록 설정했어요!",
+                "duration_ms": 3800,
+                "force": True,
+                "skip_history": True,
+            }
+        )
 
     def _sync_ui_views(self) -> None:
         self._build_menu()
@@ -3215,6 +3276,7 @@ class AntigravityTrayApp:
         )
         str_keys = ("model_mode", "motion_mode", "framing_mode", "monitor_mode", "theme_mode", "quiet_hours_start", "quiet_hours_end")
         int_clamp_keys = {
+            "mascot_scale": (60, 150, 100),
             "voice_volume": (0, 100, 75),
             "battery_threshold": (5, 90, 20),
             "ram_threshold": (60, 99, 92),
@@ -3239,6 +3301,11 @@ class AntigravityTrayApp:
                 elif key == "theme_mode":
                     val = str(patch[key] or "system").strip().lower()
                     self.window.settings[key] = val if val in ("system", "dark", "light") else "system"
+                elif key == "model_mode":
+                    val = str(patch[key] or "random").strip()
+                    self.window.settings[key] = val if (val == "random" or val in FUBUKI_MODEL_IDS) else "random"
+                elif key == "monitor_mode":
+                    self.window.settings[key] = normalize_monitor_mode(patch[key])
                 elif key in str_keys:
                     self.window.settings[key] = str(patch[key])
                 else:
@@ -3268,18 +3335,13 @@ class AntigravityTrayApp:
     def _set_framing_and_preview(self, mode: str) -> None:
         self._set_setting("framing_mode", mode)
         mid = self.window.last_model_id
-        cur_m = next((m for m in self.window.models if m["id"] == mid), None)
-        if mode == "full" and (not cur_m or not cur_m.get("supportsFullBody")):
-            full_m = next((m for m in self.window.models if m.get("supportsFullBody")), None)
-            if full_m:
-                mid = full_m["id"]
-        target_m = next((m for m in self.window.models if m["id"] == mid), None)
         self.window.handle_notification(
             {
                 "model_id": mid,
                 "framing_mode": mode,
-                "motion": "taskbar_walk" if (mode == "full" and _is_3d_walking_model(target_m)) else ("taskbar_bust_lean" if mode == "bust" else "taskbar_eye_peek"),
+                "motion": "taskbar_bust_lean" if mode == "bust" else "taskbar_eye_peek",
                 "mood": "happy",
+                "voice_category": "info",
                 "summary": "확대 모드로 전환했어요!" if mode == "full" else "상반신 모드로 전환했어요!",
                 "duration_ms": 4500,
                 "force": True,
@@ -3311,6 +3373,7 @@ class AntigravityTrayApp:
         self.window.handle_notification(
             {
                 "mood": "happy" if checked else "explain",
+                "voice_category": "info",
                 "summary": msg,
                 "duration_ms": 3500,
                 "force": True,
@@ -3325,13 +3388,6 @@ class AntigravityTrayApp:
     def _reload_models(self) -> None:
         self.window.reload_models()
         self._sync_ui_views()
-        self.window.handle_notification(
-            {
-                "mood": "happy",
-                "summary": f"모델 폴더를 다시 스캔했어요! 현재 총 {len(self.window.models)}개의 스타일을 사용할 수 있습니다.",
-                "skip_history": True,
-            }
-        )
 
     def _quit(self) -> None:
         try:

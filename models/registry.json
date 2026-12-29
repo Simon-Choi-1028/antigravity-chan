@@ -10,9 +10,7 @@
       "style": "anime",
       "theme": "anime",
       "supportsFullBody": false,
-      "canWalk": false,
       "model3": "/models/fubuki-live2d/Live 2D.model3.json",
-      "gripHandsUrl": "/models/fubuki-live2d/grip_hands.png",
       "defaultParams": { "ParamHairpinVisible": 1.0 },
       "framing": {
         "scaleMul": 1.15,
@@ -22,14 +20,14 @@
       },
       "greetings": {
         "happy": [
-          "콘콘키츠네~! 작업 다 끝났어요! 🌽",
-          "해냈다! 완수했어요! 콘콘~ 🦊",
-          "네, 작업 끝~! 확인해 보세요! ✨"
+          "콘콘키츠네~! 새 알림이 왔어요! 🌽",
+          "해냈다! 깔끔하게 완료됐어요! 콘콘~ 🦊",
+          "여~기~야~! 확인해 보세요! ✨"
         ],
         "explain": [
-          "후부키가 완료 보고드려요! 🦊",
-          "그렇답니다~ 깔끔하게 정리했어요! 🌽",
-          "이거다! 요청하신 결과예요! ✨"
+          "그렇답니다~ 깔끔하게 정리해 드렸어요! 🦊",
+          "이거다! 요청하신 내용이에요! 🌽",
+          "후부키가 알려드려요! ✨"
         ],
         "question": [
           "어라라? 어떻게 진행할지 골라 주세요! 🦊",
@@ -51,10 +49,8 @@
       "style": "anime",
       "theme": "anime",
       "supportsFullBody": false,
-      "canWalk": false,
       "model3": "/models/fubuki-live2d/Live 2D.model3.json",
       "haloUrl": "/models/fubuki-glasses-live2d/glasses_fubuki.png",
-      "gripHandsUrl": "/models/fubuki-live2d/grip_hands.png",
       "defaultParams": { "ParamHairpinVisible": 1.0 },
       "framing": {
         "scaleMul": 1.15,
@@ -67,12 +63,12 @@
       },
       "greetings": {
         "happy": [
-          "안경은 정말 만능이랍니다! 작업 완료! 👓✨",
-          "콘콘키츠네~! 안경 후부키가 완수했어요! 👓🌽"
+          "안경은 정말 만능이랍니다! 새 알림이에요! 👓✨",
+          "콘콘키츠네~! 안경 후부키가 알려드려요! 👓🌽"
         ],
         "explain": [
-          "시라카미의 브리핑 교실 시작해요~! 👓",
-          "안경 후부키가 꼼꼼히 정리해드릴게요! 🦊"
+          "그렇답니다~ 차근차근 안내해 드릴게요! 👓",
+          "안경 후부키가 꼼꼼히 정리했어요! 🦊"
         ],
         "question": [
           "분석 결과, 선택이 필요해요! 어느 쪽일까요? 👓",
@@ -80,7 +76,7 @@
         ],
         "panic": [
           "안경이 김 서렸어요! 에러 발생! 💦",
-          "앗, 야바이! 계산과 다른 오류가 났어요! 👓💦"
+          "앗, 야바이! 예상과 다른 오류가 났어요! 👓💦"
         ]
       }
     },
@@ -94,9 +90,7 @@
       "style": "anime",
       "theme": "anime",
       "supportsFullBody": false,
-      "canWalk": false,
       "model3": "/models/fubuki-kurokami-live2d/Live 2D.model3.json",
-      "gripHandsUrl": "/models/fubuki-kurokami-live2d/grip_hands.png",
       "defaultParams": { "ParamHairpinVisible": 0.0 },
       "framing": {
         "scaleMul": 1.15,
@@ -106,13 +100,13 @@
       },
       "greetings": {
         "happy": [
-          "흥, 끝내놨다. 감사하라고. 🖤",
+          "뭐야, 새 알림 왔잖아. 확인해. 🖤",
           "기운 내라고, 바보야. 수고했어. 🖤",
           "잘 끝났다. 콜라라도 마실래? 🖤"
         ],
         "explain": [
-          "쿠로카미가 깔끔하게 마쳤다. 확인해 봐.",
-          "마무리됐다. 뭐, 별거 아니었지만. 🖤"
+          "쿠로카미가 전해준다. 놓치지 마.",
+          "정리해 뒀다. 뭐, 별거 아니었지만. 🖤"
         ],
         "question": [
           "뭐야, 결정할 게 있잖아. 빨리 골라.",

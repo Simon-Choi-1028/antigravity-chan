@@ -84,6 +84,7 @@ export class Live2DController {
     this.petLevel = 0;
     this.petDir = 0;
     this._lastHeadZDeg = 0;
+    this.renderScale = 1.0;
     this.currentFraming = { scaleMul: 1.0, focusX: 0.5, focusY: 0.28, posX: 0, posY: 0 };
   }
 
@@ -91,12 +92,22 @@ export class Live2DController {
     this.canvas = canvasEl;
   }
 
+  setDisplayScale(scaleFactor = 1.0) {
+    const next = clamp(Number(scaleFactor) || 1.0, 0.6, 1.5);
+    if (Math.abs(next - this.renderScale) > 0.005) {
+      this.renderScale = next;
+      if (this.app) {
+        this._ensureApp(this.styleMode, this.viewH);
+      }
+    }
+  }
+
   _ensureApp(style, viewH = SIZE) {
     const PIXI = window.PIXI;
     if (!PIXI) {
       throw new Error("PIXI is not loaded");
     }
-    const targetRes = Math.min(window.devicePixelRatio || 1, 2);
+    const targetRes = clamp((window.devicePixelRatio || 1) * Math.max(1.0, this.renderScale || 1.0), 1, 3);
     if (!this.app) {
       this.app = new PIXI.Application({
         view: this.canvas,
@@ -348,6 +359,15 @@ export class Live2DController {
     };
   }
 
+  _applyGazeFocus(model, nx, ny) {
+    const fc = model?.internalModel?.focusController;
+    if (fc && typeof fc.focus === "function") {
+      const gx = clamp((Number(nx) || 0) * 0.50, -0.56, 0.56);
+      const gy = clamp(-(Number(ny) || 0) * 0.40, -0.44, 0.44);
+      try { fc.focus(gx, gy); } catch {}
+    }
+  }
+
   _bindPhysicsAndLipSync(model) {
     if (model._agHooksBound) return;
     model._agHooksBound = true;
@@ -362,14 +382,10 @@ export class Live2DController {
       ctrl.totalTime += dtSec;
       ctrl.clipTime += dtSec;
 
-      // Adaptive One-Euro gaze smoothing removes micro mouse jitter before focusController updates (Ch 8)
+      // Adaptive One-Euro gaze smoothing removes micro mouse jitter before focusController updates
       ctrl.smoothPX = ctrl._gazeXFilter.filter(ctrl.ptrX, dtSec);
       ctrl.smoothPY = ctrl._gazeYFilter.filter(ctrl.ptrY, dtSec);
-      if (typeof model.focus === "function") {
-        const fx = 180 + clamp(ctrl.smoothPX, -1.5, 1.5) * 165;
-        const fy = 145 + clamp(ctrl.smoothPY, -1.5, 1.5) * 125;
-        try { model.focus(fx, fy); } catch {}
-      }
+      ctrl._applyGazeFocus(model, ctrl.smoothPX, ctrl.smoothPY);
 
       ctrl._applyPhysicsOptions(model, ctrl.totalTime, ctrl.clipTime, true);
     });
@@ -435,7 +451,8 @@ export class Live2DController {
         model._agOverriddenParamsPrev = Object.keys(curParams);
       }
 
-      // dt-independent vowel-aware + WebAudio lip-sync with clean return to active expression's mouth form!
+      // dt-independent lip-sync: pure WebAudio when voice signal is active (zero synthetic sine bleed),
+      // vowel-aware text visemes otherwise, and ALWAYS write ParamMouthOpenY so expressions cannot pop jaw open.
       if (typeof core.setParameterValueById === "function") {
         const dtS = ctrl._lastDtSec || (1 / 120);
         let exprMouthForm = 0;
@@ -445,41 +462,37 @@ export class Live2DController {
         } catch {}
 
         const audioActive = Boolean(ctrl.audioLip && ctrl.audioLip.active);
-        if (ctrl.talking || audioActive) {
-          ctrl.talkPhase += dtS * 16.5;
+        if (audioActive) {
+          const targetOpen = clamp(ctrl.audioLip.open, 0, 0.88);
+          const targetForm = clamp(ctrl.audioLip.form, -1, 1);
+          const k = 1 - Math.exp(-24 * dtS);
+          ctrl.smoothMouthOpen += (targetOpen - ctrl.smoothMouthOpen) * k;
+          ctrl.smoothMouthForm += (targetForm - ctrl.smoothMouthForm) * k;
+          ctrl.smoothMouthFormWeight += (1.0 - ctrl.smoothMouthFormWeight) * (1 - Math.exp(-18 * dtS));
+        } else if (ctrl.talking) {
+          ctrl.talkPhase += dtS * 15.5;
           const fallbackOpen = clamp(
-            0.18 + 0.58 * Math.abs(Math.sin(ctrl.talkPhase)) + 0.20 * Math.sin(ctrl.talkPhase * 2.3),
+            0.14 + 0.52 * Math.abs(Math.sin(ctrl.talkPhase)) + 0.18 * Math.sin(ctrl.talkPhase * 2.3),
             0,
-            1
+            0.85
           );
-          const textOpen = ctrl.visemeOpen > 0.01 ? ctrl.visemeOpen : fallbackOpen;
-          const textForm = ctrl.visemeForm;
-          let targetOpen = textOpen;
-          let targetForm = textForm;
-          if (audioActive) {
-            targetOpen = ctrl.talking
-              ? clamp(ctrl.audioLip.open * 0.75 + textOpen * 0.25, 0, 1)
-              : clamp(ctrl.audioLip.open, 0, 1);
-            targetForm = ctrl.talking
-              ? clamp(ctrl.audioLip.form * 0.75 + textForm * 0.25, -1, 1)
-              : clamp(ctrl.audioLip.form, -1, 1);
-          }
+          const targetOpen = ctrl.visemeOpen > 0.01 ? clamp(ctrl.visemeOpen, 0, 0.88) : fallbackOpen;
+          const targetForm = clamp(ctrl.visemeForm, -1, 1);
           const k = 1 - Math.exp(-24 * dtS);
           ctrl.smoothMouthOpen += (targetOpen - ctrl.smoothMouthOpen) * k;
           ctrl.smoothMouthForm += (targetForm - ctrl.smoothMouthForm) * k;
           ctrl.smoothMouthFormWeight += (1.0 - ctrl.smoothMouthFormWeight) * (1 - Math.exp(-18 * dtS));
         } else {
-          const decay = Math.exp(-18 * dtS);
+          const decay = Math.exp(-20 * dtS);
           ctrl.smoothMouthOpen *= decay;
           ctrl.smoothMouthFormWeight *= decay;
           if (ctrl.smoothMouthOpen < 0.004) ctrl.smoothMouthOpen = 0;
           if (ctrl.smoothMouthFormWeight < 0.004) ctrl.smoothMouthFormWeight = 0;
         }
 
-        if (ctrl.smoothMouthOpen > 0.001 || ctrl.talking || audioActive) {
-          try { core.setParameterValueById("ParamMouthOpenY", ctrl.smoothMouthOpen); } catch {}
-          try { core.setParameterValueById("ParamA", ctrl.smoothMouthOpen); } catch {}
-        }
+        const finalMouthOpen = clamp(ctrl.smoothMouthOpen, 0, 0.90);
+        try { core.setParameterValueById("ParamMouthOpenY", finalMouthOpen); } catch {}
+        try { core.setParameterValueById("ParamA", finalMouthOpen); } catch {}
         if (ctrl.smoothMouthFormWeight > 0.001 && ctrl.petLevel <= 0.01) {
           const blendedForm = exprMouthForm + (clamp(ctrl.smoothMouthForm, -1, 1) - exprMouthForm) * ctrl.smoothMouthFormWeight;
           try { core.setParameterValueById("ParamMouthForm", clamp(blendedForm, -1, 1)); } catch {}
@@ -520,14 +533,14 @@ export class Live2DController {
         try { core.setParameterValueById("ParamScarfPullR", clamp(Math.max(0, wind.x) * 0.28, 0, 0.7)); } catch {}
 
         // Gentle body lean toward cursor (disabled in eye-peek so eyes never dip into taskbar!)
-        let leanVal = isEyePeek ? 0 : clamp(ctrl.smoothPX * 0.35, -0.5, 0.5);
+        let leanVal = isEyePeek ? 0 : clamp(ctrl.smoothPX * 0.35, -0.32, 0.32);
 
         let bodyZ = 0;
         let headZ = 0;
-        if (ctrl.anchor === "bl") { bodyZ = -5; headZ = -6; }
-        else if (ctrl.anchor === "br") { bodyZ = 5; headZ = 6; }
-        else if (ctrl.anchor === "left") { bodyZ = -6; headZ = -10; }
-        else if (ctrl.anchor === "right") { bodyZ = 6; headZ = 10; }
+        if (ctrl.anchor === "bl") { bodyZ = -4; headZ = -5; }
+        else if (ctrl.anchor === "br") { bodyZ = 4; headZ = 5; }
+        else if (ctrl.anchor === "left") { bodyZ = -5; headZ = -8; }
+        else if (ctrl.anchor === "right") { bodyZ = 5; headZ = 8; }
         else if (ctrl.anchor === "top") {
           bodyZ = 3 * Math.sin(ctrl.totalTime * 1.5);
           headZ = 5 * Math.sin(ctrl.totalTime * 1.5);
@@ -545,7 +558,7 @@ export class Live2DController {
           const smoothClose = smoothstep(0.14, 0.52, p);
           headZ += nuzzle;
           if (!isEyePeek) {
-            leanVal += clamp(ctrl.petDir * 0.45, -0.6, 0.6) * p;
+            leanVal += clamp(ctrl.petDir * 0.32, -0.32, 0.32) * p;
           }
           try { core.addParameterValueById("ParamAngleY", (isKurokami ? 2.4 : 3.8) * p); } catch {}
           let curMouthF = 0;
@@ -574,13 +587,13 @@ export class Live2DController {
             try { core.setParameterValueById("ParamMouthForm", clamp(petMouth, -1, 1)); } catch {}
           }
         }
-        try { core.setParameterValueById("ParamBodyLean", clamp(leanVal, -1, 1)); } catch {}
+        try { core.setParameterValueById("ParamBodyLean", clamp(leanVal, -0.32, 0.32)); } catch {}
         ctrl._lastHeadZDeg = headZ;
         if (bodyZ !== 0) { try { core.addParameterValueById("ParamBodyAngleZ", bodyZ); } catch {} }
         if (headZ !== 0) { try { core.addParameterValueById("ParamAngleZ", headZ); } catch {} }
       }
 
-      // Snapshot true rendered parameters right before coreModel.update() (before cubism4 calls loadParameters()!)
+      // Clamp combined head & body angles so motion + gaze + headpat stay within .moc3 facial alignment envelope
       const rd = (id, defVal = 0) => {
         try {
           const v = core.getParameterValueById(id);
@@ -589,6 +602,23 @@ export class Live2DController {
           return defVal;
         }
       };
+      if (typeof core.setParameterValueById === "function") {
+        const clampParam = (id, lo, hi) => {
+          try {
+            const v = rd(id, 0);
+            const cv = clamp(v, lo, hi);
+            if (Math.abs(cv - v) > 1e-4) core.setParameterValueById(id, cv);
+          } catch {}
+        };
+        clampParam("ParamAngleX", -16, 16);
+        clampParam("ParamAngleY", -12, 12);
+        clampParam("ParamAngleZ", -12, 12);
+        clampParam("ParamBodyAngleX", -8, 8);
+        clampParam("ParamBodyAngleZ", -8, 8);
+        clampParam("ParamBodyLean", -0.32, 0.32);
+      }
+
+      // Snapshot true rendered parameters right before coreModel.update() (before cubism4 calls loadParameters()!)
       ctrl._renderedParams = {
         ax: rd("ParamAngleX"),
         ay: rd("ParamAngleY"),
@@ -870,9 +900,7 @@ export class Live2DController {
       this.smoothPY = 0;
       this._gazeXFilter.reset(0);
       this._gazeYFilter.reset(0);
-      if (typeof model.focus === "function") {
-        try { model.focus(180, 145); } catch {}
-      }
+      this._applyGazeFocus(model, 0, 0);
       this._flushModelUpdate(model, 16);
       model.updateTransform();
 
@@ -916,8 +944,8 @@ export class Live2DController {
       };
       try {
         const [sprL, sprR] = await Promise.all([
-          loadShared("/models/shared_hands/hand_left.png"),
-          loadShared("/models/shared_hands/hand_right.png"),
+          loadShared("/models/fubuki-live2d/hand_left.png"),
+          loadShared("/models/fubuki-live2d/hand_right.png"),
         ]);
         const twL = Math.max(1, sprL.texture?.orig?.width || 184);
         const twR = Math.max(1, sprR.texture?.orig?.width || 184);
@@ -958,10 +986,10 @@ export class Live2DController {
     this.clipTime = 0;
     this.app.ticker.start();
 
-    const initNx = bubbleSide === "left" ? -0.35 : 0.35;
+    const initNx = bubbleSide === "left" ? -0.26 : 0.26;
     this._gazeXFilter.reset(initNx);
-    this._gazeYFilter.reset(-0.05);
-    this.setPointer(initNx, -0.05);
+    this._gazeYFilter.reset(-0.03);
+    this.setPointer(initNx, -0.03);
 
     const expDefs = this._getExpressionDefs(model);
     if (expDefs.length > 0 && typeof model.expression === "function") {
@@ -988,10 +1016,10 @@ export class Live2DController {
         }
       } else if (this.activeVariant === "glasses") {
         if (this.mood === "panic") {
-          const i = findExp("startled", "concerned", "surprised", "sad");
+          const i = findExp("concerned", "startled", "surprised", "sad");
           model.expression(i >= 0 ? i : Math.min(expDefs.length - 1, Math.max(0, 3)));
         } else if (this.isQuestion) {
-          const i = findExp("concerned", "surprised", "smile");
+          const i = findExp("concerned", "smile", "surprised");
           model.expression(i >= 0 ? i : 0);
         } else if (this.mood === "explain") {
           const i = findExp("smile", "happy", "referencesmile");
@@ -1002,16 +1030,16 @@ export class Live2DController {
         }
       } else {
         if (this.mood === "panic") {
-          const i = findExp("startled", "surprised", "sad", "concerned");
+          const i = findExp("concerned", "startled", "surprised", "sad");
           model.expression(i >= 0 ? i : Math.min(expDefs.length - 1, Math.max(0, 3)));
         } else if (this.isQuestion) {
-          const i = findExp("surprised", "smile", "happy");
+          const i = findExp("smile", "concerned", "surprised");
           model.expression(i >= 0 ? i : 0);
         } else if (this.mood === "explain") {
           const i = findExp("smile", "happy", "referencesmile");
           model.expression(i >= 0 ? i : 0);
         } else {
-          const i = findExp("happy", "laugh", "smile");
+          const i = findExp("happy", "smile", "referencesmile");
           model.expression(i >= 0 ? i : 0);
         }
       }
@@ -1083,12 +1111,9 @@ export class Live2DController {
     this.ptrX = clamp(nx || 0, -1.5, 1.5);
     this.ptrY = clamp(ny || 0, -1.5, 1.5);
     if (!this.active || !this.currentModel) return;
-    if (typeof this.currentModel.focus !== "function") return;
-    const fx = 180 + clamp(this._gazeXFilter.filter(this.ptrX, this._lastDtSec || 1 / 60), -1.5, 1.5) * 165;
-    const fy = 145 + clamp(this._gazeYFilter.filter(this.ptrY, this._lastDtSec || 1 / 60), -1.5, 1.5) * 125;
-    try {
-      this.currentModel.focus(fx, fy);
-    } catch {}
+    const gx = clamp(this._gazeXFilter.filter(this.ptrX, this._lastDtSec || 1 / 60), -1.5, 1.5);
+    const gy = clamp(this._gazeYFilter.filter(this.ptrY, this._lastDtSec || 1 / 60), -1.5, 1.5);
+    this._applyGazeFocus(this.currentModel, gx, gy);
   }
 
   cycleMotion() {

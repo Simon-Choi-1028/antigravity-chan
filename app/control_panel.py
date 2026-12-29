@@ -610,6 +610,10 @@ def draw_fluent_icon(name: str, color: str, size: int = 18) -> QIcon:
     elif name == "plus":
         pt.drawLine(p(10, 4.5), p(10, 15.5))
         pt.drawLine(p(4.5, 10), p(15.5, 10))
+    elif name == "monitor":
+        pt.drawRoundedRect(QRectF(2.5 * u, 3.8 * u, 15 * u, 10 * u), 1.5 * u, 1.5 * u)
+        pt.drawLine(p(10, 13.8), p(10, 16.5))
+        pt.drawLine(p(6.8, 16.5), p(13.2, 16.5))
     else:
         pt.drawEllipse(QRectF(4 * u, 4 * u, 12 * u, 12 * u))
 
@@ -972,7 +976,7 @@ class ControlPanelWindow(QMainWindow):
         get_settings: Callable[[], dict[str, Any]],
         on_patch_settings: Callable[[dict[str, Any]], None],
         on_trigger: Callable[[dict[str, Any]], None],
-        on_reload_models: Callable[[], None],
+        on_reload_models: Callable[[], None] | None = None,
         root_dir: Path,
         models_dir: Path,
         custom_models_dir: Path | None = None,
@@ -981,9 +985,10 @@ class ControlPanelWindow(QMainWindow):
         autostart_cmd: str,
         app_icon: QIcon | None = None,
         on_install_hooks: Callable[[], str] | None = None,
-        app_version: str = "1.3.0",
+        app_version: str = "1.4.0",
         on_check_update: Callable[[bool], None] | None = None,
         on_preview_voice: Callable[[], None] | None = None,
+        get_monitors: Callable[[], list[dict[str, Any]]] | None = None,
         history_store: Any = None,
         scheduler: Any = None,
     ) -> None:
@@ -1003,6 +1008,7 @@ class ControlPanelWindow(QMainWindow):
         self._app_version = app_version
         self._on_check_update = on_check_update
         self._on_preview_voice = on_preview_voice
+        self._get_monitors = get_monitors
         self._history_store = history_store
         self._scheduler = scheduler
 
@@ -1620,6 +1626,29 @@ class ControlPanelWindow(QMainWindow):
         lay.addWidget(self._new_setting_card("후부키 음성 출력", "WebAudio 실시간 립싱크와 함께 상황에 맞는 음성을 재생합니다.", "volume", voice_wrap))
 
         self._add_section_header(lay, "동작 · 표시")
+        scale_wrap = QWidget()
+        sr = QHBoxLayout(scale_wrap)
+        sr.setContentsMargins(0, 0, 0, 0)
+        sr.setSpacing(8)
+        self.sld_scale = QSlider(Qt.Orientation.Horizontal)
+        self.sld_scale.setRange(60, 150)
+        self.sld_scale.setSingleStep(5)
+        self.sld_scale.setPageStep(10)
+        self.sld_scale.setFixedWidth(136)
+        self.sld_scale.valueChanged.connect(self._on_scale_changed)
+        self.lbl_scale = QLabel("100%")
+        self.lbl_scale.setFixedWidth(40)
+        btn_scale_reset = QPushButton("100%")
+        btn_scale_reset.setToolTip("기본 크기로 초기화")
+        btn_scale_reset.clicked.connect(lambda: self.sld_scale.setValue(100))
+        btn_scale_prev = QPushButton("미리 보기")
+        btn_scale_prev.clicked.connect(self._preview_mascot_scale)
+        sr.addWidget(self.sld_scale)
+        sr.addWidget(self.lbl_scale)
+        sr.addWidget(btn_scale_reset)
+        sr.addWidget(btn_scale_prev)
+        lay.addWidget(self._new_setting_card("마스코트 크기", "후부키 표시 크기를 60% ~ 150% 범위에서 조절합니다.", "mascot", scale_wrap))
+
         self.cmb_motion = QComboBox()
         self.cmb_motion.addItem("매번 랜덤 모션", "random")
         for key, lbl in self._motions:
@@ -1628,10 +1657,11 @@ class ControlPanelWindow(QMainWindow):
         lay.addWidget(self._new_setting_card("등장 모션", "알림 도착 시 캐릭터가 화면에 나타나는 연출 방식입니다.", "mascot", self.cmb_motion))
 
         self.cmb_monitor = QComboBox()
-        self.cmb_monitor.addItem("모든 모니터", "all")
-        self.cmb_monitor.addItem("주 모니터만", "primary")
+        self.cmb_monitor.setMinimumWidth(220)
+        self.cmb_monitor.addItem("디스플레이 1 (주 디스플레이)", "display:1")
+        self.cmb_monitor.addItem("모든 디스플레이", "all")
         self.cmb_monitor.currentIndexChanged.connect(lambda _i: None if self._building else self._on_patch({"monitor_mode": self.cmb_monitor.currentData()}))
-        lay.addWidget(self._new_setting_card("등장 모니터 범위", "다중 모니터 환경에서 팝업 위치를 제한할 수 있습니다.", "", self.cmb_monitor))
+        lay.addWidget(self._new_setting_card("표시할 디스플레이", "Windows 디스플레이 번호(1, 2, …)별로 팝업 모니터를 선택합니다.", "monitor", self.cmb_monitor))
 
         self.cmb_duration = QComboBox()
         for ms, lbl in ((8000, "8초"), (12000, "12초 (기본)"), (18000, "18초"), (0, "수동 닫기")):
@@ -1683,7 +1713,7 @@ class ControlPanelWindow(QMainWindow):
     # ---- Page 5: 앱 설정 · 정보 ----
 
     def _build_page_settings(self) -> QWidget:
-        page, lay = self._make_page_shell("앱 설정 · 정보", "테마, 시작 프로그램, 자동 업데이트, 모델 폴더를 관리합니다.")
+        page, lay = self._make_page_shell("앱 설정 · 정보", "테마, 시작 프로그램, 자동 업데이트 설정을 관리합니다.")
 
         self.cmb_theme = QComboBox()
         self.cmb_theme.addItem("시스템 설정 따름", "system")
@@ -1700,25 +1730,13 @@ class ControlPanelWindow(QMainWindow):
         self.sw_auto_update.toggled.connect(lambda c: None if self._building else self._on_patch({"auto_update_check": bool(c)}))
         lay.addWidget(self._new_setting_card("자동 업데이트 확인", "실행 시 GitHub Releases에서 새 버전을 자동으로 확인합니다.", "refresh", self.sw_auto_update))
 
-        folder_wrap = QWidget()
-        fr = QHBoxLayout(folder_wrap)
-        fr.setContentsMargins(0, 0, 0, 0)
-        fr.setSpacing(6)
-        btn_open_dir = QPushButton("폴더 열기")
-        btn_open_dir.clicked.connect(self._open_models_folder)
-        btn_rescan = QPushButton("다시 스캔")
-        btn_rescan.clicked.connect(self._on_rescan_clicked)
-        fr.addWidget(btn_open_dir)
-        fr.addWidget(btn_rescan)
-        lay.addWidget(self._new_setting_card("사용자 모델 폴더", "추가 Live2D 모델 폴더를 열거나 다시 불러옵니다.", "folder", folder_wrap))
-
         self._add_section_header(lay, "정보")
         self.btn_update = QPushButton("업데이트 확인")
         self.btn_update.clicked.connect(self._handle_check_update)
         lay.addWidget(
             self._new_setting_card(
                 f"알림 허브 · 후부키 에디션 v{self._app_version}",
-                "범용 Windows 11 데스크톱 알림 허브 및 자동 업데이트 지원 (Antigravity-chan)",
+                "범용 Windows 11 데스크톱 알림 허브 및 후부키 전용 Live2D (Antigravity-chan)",
                 "check",
                 self.btn_update,
             )
@@ -1833,6 +1851,10 @@ class ControlPanelWindow(QMainWindow):
             self.sld_volume.setValue(vol)
             self.lbl_volume.setText(f"{vol}%")
 
+            sc = max(60, min(150, int(s.get("mascot_scale", 100))))
+            self.sld_scale.setValue(sc)
+            self.lbl_scale.setText(f"{sc}%")
+
             self.sw_tracking.setChecked(bool(s.get("mouse_tracking", True)))
             self.sw_patting.setChecked(bool(s.get("head_patting", True)))
             self.sw_bubble_reply.setChecked(bool(s.get("bubble_reply", True)))
@@ -1844,8 +1866,25 @@ class ControlPanelWindow(QMainWindow):
                 i = cmb.findData(val)
                 cmb.setCurrentIndex(i if i >= 0 else 0)
 
+            monitors = self._get_monitors() if self._get_monitors is not None else []
+            self.cmb_monitor.clear()
+            if monitors:
+                for mon in monitors:
+                    self.cmb_monitor.addItem(str(mon.get("label") or mon.get("id")), mon.get("id"))
+            else:
+                self.cmb_monitor.addItem("디스플레이 1 (주 디스플레이)", "display:1")
+            self.cmb_monitor.addItem("모든 디스플레이", "all")
+
+            raw_mon = str(s.get("monitor_mode") or "display:1").strip().lower()
+            if raw_mon == "primary":
+                prim = next((m for m in monitors if m.get("is_primary")), monitors[0] if monitors else None)
+                raw_mon = str(prim["id"]) if prim else "display:1"
+            elif raw_mon != "all" and self.cmb_monitor.findData(raw_mon) < 0:
+                prim = next((m for m in monitors if m.get("is_primary")), monitors[0] if monitors else None)
+                raw_mon = str(prim["id"]) if prim else "display:1"
+
             set_combo(self.cmb_motion, s.get("motion_mode", "random"))
-            set_combo(self.cmb_monitor, s.get("monitor_mode", "all"))
+            set_combo(self.cmb_monitor, raw_mon)
             set_combo(self.cmb_duration, s.get("duration_ms", 12000))
             set_combo(self.cmb_theme, s.get("theme_mode", "system"))
 
@@ -2203,6 +2242,31 @@ class ControlPanelWindow(QMainWindow):
         if not self._building:
             self._on_patch({"voice_volume": int(value)})
 
+    def _on_scale_changed(self, value: int) -> None:
+        val = max(60, min(150, int(value)))
+        self.lbl_scale.setText(f"{val}%")
+        if not self._building:
+            self._on_patch({"mascot_scale": val})
+
+    def _preview_mascot_scale(self) -> None:
+        s = self._get_settings()
+        sc = max(60, min(150, int(s.get("mascot_scale", 100))))
+        mid = s.get("model_mode")
+        payload: dict[str, Any] = {
+            "source": "manual",
+            "source_label": "크기 미리 보기",
+            "app_name": "알림 허브",
+            "mood": "happy",
+            "voice_category": "greeting",
+            "summary": f"현재 후부키 크기는 {sc}%예요!",
+            "duration_ms": 4500,
+            "force": True,
+            "skip_history": True,
+        }
+        if mid and mid != "random":
+            payload["model_id"] = mid
+        self._on_trigger(payload)
+
     def _on_card_clicked(self, model_id: str) -> None:
         self._on_patch({"model_mode": model_id})
         self.refresh_all()
@@ -2229,6 +2293,7 @@ class ControlPanelWindow(QMainWindow):
             "framing_mode": mode,
             "motion": "taskbar_bust_lean" if mode == "bust" else "taskbar_eye_peek",
             "mood": "happy",
+            "voice_category": "info",
             "summary": "확대 모드로 전환했어요." if mode == "full" else "상반신 모드로 전환했어요.",
             "force": True,
             "skip_history": True,
@@ -2240,15 +2305,6 @@ class ControlPanelWindow(QMainWindow):
         val = str(self.cmb_theme.currentData() or "system")
         self._on_patch({"theme_mode": val})
         self.apply_theme()
-
-    def _on_rescan_clicked(self) -> None:
-        self._on_reload()
-        self.refresh_all()
-
-    def _open_models_folder(self) -> None:
-        target = self._custom_models_dir if self._custom_models_dir != self._models_dir else self._models_dir
-        target.mkdir(parents=True, exist_ok=True)
-        subprocess.Popen(["explorer", str(target)])
 
     def _on_autostart_toggled(self, checked: bool) -> None:
         if self._building:

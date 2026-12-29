@@ -495,40 +495,73 @@ class TestSecurityAndCustomModels(unittest.TestCase):
             mascot_app.LocalMascotHTTPHandler.get_settings = old_gs
             mascot_app.LocalMascotHTTPHandler.get_models = old_gm
 
-    def test_custom_models_urls_and_walking_flags(self) -> None:
-        self.assertTrue(mascot_app._is_3d_walking_model({"kind": "toon3d"}))
-        self.assertFalse(mascot_app._is_3d_walking_model({"kind": "toon3d", "canWalk": False}))
-        self.assertFalse(mascot_app._is_3d_walking_model({"kind": "vrm"}))
-        self.assertFalse(mascot_app._is_3d_walking_model({"kind": "mmd"}))
-        self.assertFalse(mascot_app._is_3d_walking_model({"kind": "3d"}))
-        self.assertTrue(mascot_app._is_3d_walking_model({"kind": "3d", "canWalk": True}))
-
+    def test_pure_fubuki_only_ignores_leftover_folders_and_non_fubuki_purged(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            cdir = Path(td)
-            (cdir / "cust-l2d").mkdir()
-            (cdir / "cust-l2d" / "a.model3.json").write_text("{}", encoding="utf-8")
-            (cdir / "cust-mmd").mkdir()
-            (cdir / "cust-mmd" / "b.pmx").write_bytes(b"PMX ")
-            (cdir / "cust-vrm").mkdir()
-            (cdir / "cust-vrm" / "c.vrm").write_bytes(b"glTF")
-            (cdir / "cust-glb").mkdir()
-            (cdir / "cust-glb" / "d.glb").write_bytes(b"glTF")
-            (cdir / "cust-2d").mkdir()
-            (cdir / "cust-2d" / "happy.png").write_bytes(b"\x89PNG")
+            fake_root = Path(td)
+            fake_models = fake_root / "models"
+            fake_models.mkdir()
+            reg = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))
+            fake_reg = fake_models / "registry.json"
+            fake_reg.write_text(json.dumps(reg, ensure_ascii=False), encoding="utf-8")
 
-            with mock.patch.object(mascot_app, "CUSTOM_MODELS_DIR", cdir):
-                discovered = {m["id"]: m for m in mascot_app.load_models()}
+            # Recreate the 3 Fubuki model3 targets + leftover unindexed folders from older installs
+            for m in reg["models"]:
+                m3 = fake_root / str(m["model3"]).lstrip("/")
+                m3.parent.mkdir(parents=True, exist_ok=True)
+                m3.write_text("{}", encoding="utf-8")
+            for leftover, fname, payload in (
+                ("antigravity-3d", "walk.glb", b"glTF"),
+                ("hisui-tenya", "happy.png", b"\x89PNG"),
+                ("cust-l2d", "a.model3.json", b"{}"),
+                ("cust-vrm", "c.vrm", b"glTF"),
+                ("cust-mmd", "b.pmx", b"PMX "),
+            ):
+                d = fake_models / leftover
+                d.mkdir(parents=True, exist_ok=True)
+                (d / fname).write_bytes(payload)
 
-            self.assertEqual(discovered["cust-l2d"]["model3"], "/custom_models/cust-l2d/a.model3.json")
-            self.assertEqual(discovered["cust-mmd"]["pmx"], "/custom_models/cust-mmd/b.pmx")
-            self.assertEqual(discovered["cust-vrm"]["vrm"], "/custom_models/cust-vrm/c.vrm")
-            self.assertFalse(discovered["cust-vrm"]["supportsFullBody"])
-            self.assertFalse(discovered["cust-vrm"]["canWalk"])
-            self.assertEqual(discovered["cust-glb"]["glb"], "/custom_models/cust-glb/d.glb")
-            self.assertFalse(discovered["cust-glb"]["canWalk"])
-            self.assertEqual(discovered["cust-2d"]["sprites"]["happy"], "/custom_models/cust-2d/happy.png")
-            self.assertFalse(discovered["cust-2d"]["supportsFullBody"])
-            self.assertFalse(discovered["cust-2d"]["canWalk"])
+            with mock.patch.object(mascot_app, "ROOT_DIR", fake_root), mock.patch.object(
+                mascot_app, "REGISTRY_PATH", fake_reg
+            ):
+                loaded_ids = [m["id"] for m in mascot_app.load_models()]
+            self.assertEqual(loaded_ids, ["fubuki-live2d", "fubuki-glasses-live2d", "fubuki-kurokami-live2d"])
+
+        purged_paths = (
+            "app/web/mmd3d.js",
+            "app/web/vrm3d.js",
+            "app/web/toon3d.js",
+            "app/web/pixel_rig.js",
+            "app/web/sd_rig.js",
+            "app/web/check_white.svg",
+            "app/web/vendor/three.module.min.js",
+            "app/web/vendor/three-vrm.module.min.js",
+            "app/web/vendor/GLTFLoader.js",
+            "app/web/vendor/MMDLoader.js",
+            "models/shared_hands",
+            "models/fubuki-live2d/grip_hands.png",
+            "models/fubuki-kurokami-live2d/grip_hands.png",
+            "tools/generate_3d_character.py",
+            "tools/blender_rig_pipeline.py",
+            "tools/qa_6view_ab.py",
+            "tools/live_desktop_computer_use_qa.py",
+            "docs/AI_CHARACTER_WORKFLOW.md",
+        )
+        for rel in purged_paths:
+            self.assertFalse((ROOT / rel).exists(), f"Non-Fubuki file should be deleted: {rel}")
+
+        self.assertTrue((ROOT / "models" / "fubuki-live2d" / "hand_left.png").is_file())
+        self.assertTrue((ROOT / "models" / "fubuki-live2d" / "hand_right.png").is_file())
+
+        iss_text = (ROOT / "installer" / "AntigravityChan.iss").read_text(encoding="utf-8")
+        self.assertIn("[InstallDelete]", iss_text)
+        for target in (
+            r"{app}\_internal\models",
+            r"{app}\models",
+            r"{app}\_internal\app\web",
+            r"{app}\app\web",
+            r"{app}\custom_models",
+        ):
+            self.assertIn(target, iss_text, f"Missing [InstallDelete] entry for {target}")
 
     def test_only_3_fubuki_builtin_models_and_thumbs(self) -> None:
         reg = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))
@@ -553,9 +586,25 @@ class TestSecurityAndCustomModels(unittest.TestCase):
         ):
             self.assertFalse((ROOT / "models" / gone).exists(), f"Deleted model dir still exists: {gone}")
         self.assertFalse((ROOT / "assets").exists(), "Legacy assets/ dir should be removed")
-        with mock.patch.object(mascot_app, "CUSTOM_MODELS_DIR", ROOT / "models"):
-            loaded_ids = [m["id"] for m in mascot_app.load_models()]
-        self.assertEqual(loaded_ids, ["fubuki-live2d", "fubuki-glasses-live2d", "fubuki-kurokami-live2d"])
+        self.assertEqual(
+            [m["id"] for m in mascot_app.load_models()],
+            ["fubuki-live2d", "fubuki-glasses-live2d", "fubuki-kurokami-live2d"],
+        )
+
+        # Verify ArtMeshMouthClose white oval was removed while dark smile arc stays intact
+        for tex_model in ("fubuki-live2d", "fubuki-kurokami-live2d"):
+            tex_p = ROOT / "models" / tex_model / "Live 2D.4096" / "texture_00.png"
+            with Image.open(tex_p) as im:
+                rgba = im.convert("RGBA")
+                self.assertEqual(rgba.getpixel((3292, 482))[3], 0, f"White pill corner not transparent in {tex_model}")
+                self.assertEqual(rgba.getpixel((3287, 476))[3], 0, f"Perimeter not transparent in {tex_model}")
+                dark_line_px = sum(
+                    1
+                    for y in range(485, 499)
+                    for x in range(3320, 3356)
+                    if rgba.getpixel((x, y))[3] >= 120 and sum(rgba.getpixel((x, y))[:3]) < 450
+                )
+                self.assertGreater(dark_line_px, 20, f"Smile line lost in {tex_model}: {dark_line_px}")
 
 
 class TestFubukiVoiceAndTuning(unittest.TestCase):
@@ -566,8 +615,16 @@ class TestFubukiVoiceAndTuning(unittest.TestCase):
         manifest_path = vdir / "voices.json"
         self.assertTrue(manifest_path.is_file(), "Missing models/voices/voices.json")
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(data.get("version"), "1.4.0")
         clips = data.get("clips") or []
-        self.assertGreaterEqual(len(clips), 30)
+        self.assertEqual(len(clips), 42)
+
+        by_clip_id = {c["id"]: c for c in clips}
+        self.assertEqual(by_clip_id["ohayou"]["file"], "f-077.mp3")
+        self.assertEqual(by_clip_id["oyasumi"]["file"], "f-054.mp3")
+        self.assertEqual(by_clip_id["kitaze"]["file"], "f-119.mp3")
+        for forbidden_cat in ("explain", "info", "message"):
+            self.assertNotIn(forbidden_cat, by_clip_id["math_class"].get("categories") or [])
 
         seen_buckets: set[tuple[str, str]] = set()
         for c in clips:
@@ -587,8 +644,93 @@ class TestFubukiVoiceAndTuning(unittest.TestCase):
                     seen_buckets.add((prof, cat))
 
         for prof in ("shirakami", "glasses", "kurokami"):
-            for cat in ("happy", "explain", "question", "panic", "pet", "tap"):
+            for cat in ("message", "complete", "timer", "focus_start", "info", "greeting", "question", "panic", "pet", "tap", "happy", "explain"):
                 self.assertIn((prof, cat), seen_buckets, f"Missing voice coverage for {prof}/{cat}")
+
+    def test_classify_voice_category_and_scaled_geometry(self) -> None:
+        cv = mascot_app.classify_voice_category
+        self.assertEqual(cv({"voice_category": "greeting"}, "messengers", "happy", False), "greeting")
+        self.assertEqual(cv({}, "messengers", "happy", True), "question")
+        self.assertEqual(cv({}, "messengers", "panic", False), "panic")
+        self.assertEqual(cv({"summary": "뽀모도로 집중 시작"}, "timers", "happy", False), "focus_start")
+        self.assertEqual(cv({"summary": "타이머 취소"}, "timers", "explain", False), "info")
+        self.assertEqual(cv({"summary": "10분 타이머 완료"}, "timers", "happy", False), "timer")
+        for s in ("messengers", "phone_link", "mail_calendar", "browsers", "media_games", "other_apps"):
+            self.assertEqual(cv({}, s, "happy", False), "message", s)
+        for s in ("cli_webhook", "dev_tools", "ai_agents", "antigravity", "codex", "claude", "pc_monitor"):
+            self.assertEqual(cv({}, s, "happy", False), "complete", s)
+        self.assertEqual(cv({"source_label": "방해 금지", "summary": "방해 금지를 켰어요"}, "system", "explain", False), "focus_start")
+        self.assertEqual(cv({"source_label": "방해 금지", "summary": "방해 금지를 껐어요"}, "system", "explain", False), "info")
+
+        csg = mascot_app.compute_scaled_geometry
+        self.assertEqual(csg(60, False, False), (0.6, 216, 496, 250, 6))
+        self.assertGreaterEqual(csg(60, False, True)[3], 360)
+        self.assertEqual(csg(100, False, False), (1.0, 360, 640, 384, 10))
+        self.assertEqual(csg(100, True, False), (1.0, 360, 640, 564, 10))
+        self.assertEqual(csg(150, False, False), (1.5, 540, 820, 564, 15))
+        self.assertEqual(csg(150, True, False), (1.5, 540, 820, 834, 15))
+        self.assertEqual(csg(20, False, False)[0], 0.6)
+        self.assertEqual(csg(250, False, False)[0], 1.5)
+
+    def test_display_monitor_enumeration_and_selection(self) -> None:
+        class _Rect:
+            def __init__(self, l: int, t: int, w: int, h: int) -> None:
+                self._l, self._t, self._w, self._h = l, t, w, h
+
+            def left(self) -> int:
+                return self._l
+
+            def top(self) -> int:
+                return self._t
+
+            def width(self) -> int:
+                return self._w
+
+            def height(self) -> int:
+                return self._h
+
+        class _Scr:
+            def __init__(self, name: str, l: int, t: int, w: int, h: int, dpr: float = 1.0) -> None:
+                self._name = name
+                self._geo = _Rect(l, t, w, h)
+                self._dpr = dpr
+
+            def name(self) -> str:
+                return self._name
+
+            def geometry(self) -> _Rect:
+                return self._geo
+
+            def devicePixelRatio(self) -> float:
+                return self._dpr
+
+        # 1) Standard 2-monitor setup
+        s1 = _Scr(r"\\.\DISPLAY1", 0, 0, 1920, 1080)
+        s2 = _Scr(r"\\.\DISPLAY2", 1920, 0, 2560, 1440)
+        w1 = [{"device": r"\\.\DISPLAY1", "rect": (0, 0, 1920, 1080), "is_primary": True}, {"device": r"\\.\DISPLAY2", "rect": (1920, 0, 4480, 1440), "is_primary": False}]
+        mons = mascot_app.list_display_monitors(screens=[s2, s1], primary=s1, win32_monitors=w1)
+        self.assertEqual([m["id"] for m in mons], ["display:1", "display:2"])
+        self.assertIn("주 디스플레이", mons[0]["label"])
+        self.assertNotIn("주 디스플레이", mons[1]["label"])
+        self.assertEqual(mascot_app.resolve_target_screens("display:2", mons), [s2])
+        self.assertEqual(mascot_app.resolve_target_screens("all", mons), [s1, s2])
+
+        # 2) Swapped primary (Display 2 is primary)
+        w2 = [{"device": r"\\.\DISPLAY1", "rect": (0, 0, 1920, 1080), "is_primary": False}, {"device": r"\\.\DISPLAY2", "rect": (1920, 0, 4480, 1440), "is_primary": True}]
+        mons_sw = mascot_app.list_display_monitors(screens=[s1, s2], primary=s2, win32_monitors=w2)
+        self.assertEqual([m["id"] for m in mons_sw], ["display:1", "display:2"])
+        self.assertFalse(mons_sw[0]["is_primary"])
+        self.assertTrue(mons_sw[1]["is_primary"])
+        self.assertIn("주 디스플레이", mons_sw[1]["label"])
+        self.assertEqual(mascot_app.normalize_monitor_mode("primary", mons_sw), "display:2")
+        self.assertEqual(mascot_app.resolve_target_screens("display:3", mons_sw), [s2])
+
+        # 3) Non-contiguous DISPLAY1 + DISPLAY4 -> sequential display:1 / display:2
+        s4 = _Scr(r"\\.\DISPLAY4", -1920, 0, 1920, 1080)
+        w4 = [{"device": r"\\.\DISPLAY1", "rect": (0, 0, 1920, 1080), "is_primary": True}, {"device": r"\\.\DISPLAY4", "rect": (-1920, 0, 0, 1080), "is_primary": False}]
+        mons_nc = mascot_app.list_display_monitors(screens=[s4, s1], primary=s1, win32_monitors=w4)
+        self.assertEqual([m["id"] for m in mons_nc], ["display:1", "display:2"])
+        self.assertEqual(mons_nc[1]["device"], r"\\.\DISPLAY4")
 
     def test_http_serves_mp3_and_fubuki_voice_js(self) -> None:
         vdir = ROOT / "models" / "voices"
@@ -629,7 +771,7 @@ class TestFubukiVoiceAndTuning(unittest.TestCase):
         mo = mascot_app.MascotOverlayWindow._pick_motion(dummy, "taskbar_walk", picked_fb)
         self.assertEqual(mo, "taskbar_bust_lean")
 
-        # _load_settings defaults + migration of taskbar_walk & clamping voice_volume
+        # _load_settings defaults + migration of taskbar_walk, model_mode, monitor_mode, mascot_scale, voice_volume
         with tempfile.TemporaryDirectory() as td:
             sp = Path(td) / "settings.json"
             with mock.patch.object(mascot_app, "SETTINGS_PATH", sp):
@@ -637,10 +779,26 @@ class TestFubukiVoiceAndTuning(unittest.TestCase):
                 self.assertEqual(dflt["framing_mode"], "bust")
                 self.assertTrue(dflt["voice_enabled"])
                 self.assertEqual(dflt["voice_volume"], 75)
+                self.assertEqual(dflt["mascot_scale"], 100)
+                self.assertEqual(dflt["monitor_mode"], "display:1")
 
-                sp.write_text(json.dumps({"motion_mode": "taskbar_walk", "voice_volume": 140}), encoding="utf-8")
+                sp.write_text(
+                    json.dumps(
+                        {
+                            "motion_mode": "taskbar_walk",
+                            "model_mode": "hisui-tenya",
+                            "monitor_mode": "primary",
+                            "mascot_scale": 210,
+                            "voice_volume": 140,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
                 mig = mascot_app.MascotOverlayWindow._load_settings(dummy)
                 self.assertEqual(mig["motion_mode"], "random")
+                self.assertEqual(mig["model_mode"], "random")
+                self.assertEqual(mig["monitor_mode"], "display:1")
+                self.assertEqual(mig["mascot_scale"], 150)
                 self.assertEqual(mig["voice_volume"], 100)
 
 
@@ -834,7 +992,7 @@ class TestHeadlessChromeWebGLE2E(unittest.TestCase):
                 })()""",
                 await_promise=True,
             )
-            self.assertGreaterEqual(vp_info["clipCount"], 30)
+            self.assertEqual(vp_info["clipCount"], 42)
             self.assertFalse(vp_info["enabled"])
             self.assertEqual(vp_info["volumePct"], 42)
             self.assertIn("shirakami", vp_info["sClip"]["profiles"])
@@ -842,23 +1000,46 @@ class TestHeadlessChromeWebGLE2E(unittest.TestCase):
             self.assertIn("glasses", vp_info["gClip"]["profiles"])
             self.assertGreater(vp_info["lipOpen"], 0.5, f"setAudioLipSync did not open mouth: {vp_info}")
 
-            # 5) Custom 2D sprite smoke test (using Fubuki thumb fixture)
-            custom_2d = {
-                "id": "test-2d",
-                "kind": "2d",
-                "sprites": {"happy": "/models/fubuki-live2d/thumb.png"},
-                "supportsFullBody": False,
-            }
-            show(custom_2d, "taskbar_eye_peek", "bust", "bottom")
+            # 4b) Time-of-day voice filtering (no night clips at 08:00, no morning/day clips at 23:00)
+            tod_ids = ws.eval_js(
+                """(() => {
+                    const vp = window.__DEBUG_CTRLS__.voicePlayer;
+                    const morning = [];
+                    const night = [];
+                    for (let i = 0; i < 50; i++) {
+                        const cM = vp._pickClip('shirakami', 'greeting', null, 8);
+                        if (cM) morning.push(cM.id);
+                        const cN = vp._pickClip('shirakami', 'greeting', null, 23);
+                        if (cN) night.push(cN.id);
+                    }
+                    const msgM = [];
+                    const msgN = [];
+                    for (let i = 0; i < 50; i++) {
+                        const m1 = vp._pickClip('shirakami', 'message', null, 8);
+                        if (m1) msgM.push(m1.id);
+                        const m2 = vp._pickClip('shirakami', 'message', null, 23);
+                        if (m2) msgN.push(m2.id);
+                    }
+                    return { morning: morning.concat(msgM), night: night.concat(msgN) };
+                })()"""
+            )
+            self.assertNotIn("konban_kitsune", tod_ids["morning"])
+            self.assertNotIn("oyasumi", tod_ids["morning"])
+            self.assertNotIn("ohayou", tod_ids["night"])
+            self.assertNotIn("konnichiwa", tod_ids["night"])
+
+            # 5) Pure Live2D-only DOM check (no legacy sprite2d-canvas or importmap)
+            self.assertTrue(ws.eval_js("document.getElementById('sprite2d-canvas') === null"))
+            self.assertTrue(ws.eval_js("document.querySelector('script[type=\"importmap\"]') === null"))
+            show(by_id["fubuki-live2d"], "taskbar_eye_peek", "bust", "bottom")
             time.sleep(0.2)
-            self.assertEqual(ws.eval_js("document.getElementById('sprite2d-canvas').style.display"), "block")
-            self.assertTrue(ws.eval_js("window.__DEBUG_CTRLS__.sprite2dCtrl.active"))
+            self.assertTrue(ws.eval_js("window.__DEBUG_CTRLS__.live2dCtrl.active"))
 
             # 6) triggerExit() followed 150ms later by showMascot() must cancel exitTimer
             dismiss_before = dismiss_count
             ws.eval_js("document.getElementById('btn-close').click()")
             time.sleep(0.15)
-            show(custom_2d, "taskbar_eye_peek", "bust", "bottom", duration_ms=18000)
+            show(by_id["fubuki-live2d"], "taskbar_eye_peek", "bust", "bottom", duration_ms=18000)
             time.sleep(0.45)
             state_after = ws.eval_js("window.__DEBUG_STATE__()")
             self.assertFalse(state_after["isExiting"], "Stale triggerExit timer prematurely exited new mascot!")
@@ -1056,6 +1237,43 @@ class TestHeadlessChromeWebGLE2E(unittest.TestCase):
                 time.sleep(0.5)
                 assert_bubble_in_bounds(vw, vh, f"{vw}x{vh}/{motion}/{framing}/{anchor}")
 
+            # 1b) Scaled question-bubble bounds sweep at 60%, 100%, and 150%
+            for sc_pct in (60, 100, 150):
+                _s, _cw, sc_w, sc_h, _lm = mascot_app.compute_scaled_geometry(sc_pct, use_full=False, has_question=True)
+                ws.call("Emulation.setDeviceMetricsOverride", {"width": sc_w, "height": sc_h, "deviceScaleFactor": 1, "mobile": False})
+                sc_payload = {
+                    "model": by_id["fubuki-live2d"],
+                    "mood": "explain",
+                    "motion": "taskbar_bust_lean",
+                    "framing_mode": "bust",
+                    "bubble_side": "left",
+                    "anchor": "bottom",
+                    "greeting": "질문",
+                    "summary": "크기별 말풍선 경계 테스트입니다.",
+                    "duration_ms": 0,
+                    "play_voice": False,
+                    "mascot_scale": sc_pct,
+                    "question": {
+                        "question_id": f"geo_scale_{sc_pct}",
+                        "kind": "choice",
+                        "agent": "알림 허브",
+                        "badge": f"테스트 · {sc_pct}%",
+                        "blocking": True,
+                        "is_demo": False,
+                        "questions": [
+                            {
+                                "question": "크기별 말풍선 경계 테스트입니다.",
+                                "options": [{"label": "확인"}, {"label": "취소"}],
+                                "multi_select": False,
+                                "allow_text": True,
+                            }
+                        ],
+                    },
+                }
+                ws.eval_js(f"window.showMascot({json.dumps(sc_payload, ensure_ascii=False)})", await_promise=True)
+                time.sleep(0.4)
+                assert_bubble_in_bounds(sc_w, sc_h, f"scale={sc_pct}% ({sc_w}x{sc_h})")
+
             # Reset viewport to 640x560 for interactive round-trips
             ws.call("Emulation.setDeviceMetricsOverride", {"width": 640, "height": 560, "deviceScaleFactor": 1, "mobile": False})
 
@@ -1219,6 +1437,302 @@ class TestHeadlessChromeWebGLE2E(unittest.TestCase):
             mascot_app.LocalMascotHTTPHandler.signals = old_sig
             mascot_app.LocalMascotHTTPHandler.get_models = old_gm
             mascot_app.LocalMascotHTTPHandler.broker = old_br
+
+    def test_e2e_facial_filters_live2d_mouth_gaze_and_scale(self) -> None:
+        reg_models = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))["models"]
+        by_id = {m["id"]: m for m in reg_models}
+
+        sigs = mascot_app.BridgeSignals()
+        old_sig = mascot_app.LocalMascotHTTPHandler.signals
+        old_gm = mascot_app.LocalMascotHTTPHandler.get_models
+        mascot_app.LocalMascotHTTPHandler.signals = sigs
+        mascot_app.LocalMascotHTTPHandler.get_models = staticmethod(lambda: reg_models)
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), mascot_app.LocalMascotHTTPHandler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        tmp_prof = tempfile.mkdtemp(prefix="ag_ai_e2e_")
+        proc = subprocess.Popen(
+            [
+                "google-chrome",
+                "--headless=new",
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--enable-webgl",
+                "--ignore-gpu-blocklist",
+                "--use-gl=angle",
+                "--use-angle=swiftshader",
+                "--enable-unsafe-swiftshader",
+                "--window-size=640,560",
+                "--remote-debugging-port=0",
+                f"--user-data-dir={tmp_prof}",
+                f"http://127.0.0.1:{port}/index.html",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+        ws: _SimpleCDPClient | None = None
+        try:
+            dt_port = None
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                pf = Path(tmp_prof) / "DevToolsActivePort"
+                if pf.exists():
+                    lines = pf.read_text().splitlines()
+                    if lines:
+                        dt_port = int(lines[0])
+                        break
+                time.sleep(0.1)
+            self.assertIsNotNone(dt_port, "DevToolsActivePort missing")
+            targets = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{dt_port}/json/list", timeout=5).read())
+            page = next(t for t in targets if t.get("type") == "page")
+            ws = _SimpleCDPClient(page["webSocketDebuggerUrl"])
+            ws.call("Runtime.enable")
+            for _ in range(80):
+                if ws.eval_js("Boolean(window.__MASCOT_READY__)"):
+                    break
+                time.sleep(0.15)
+            else:
+                self.fail("index.html did not become ready")
+
+            # 1) Verify facial_filter.js (OneEuroFilter, DualConditionBlinkGate, VoiceNoiseGate, Hangul/English charToViseme)
+            ff = ws.eval_js(
+                """(() => {
+                    const F = window.__FACIAL_FILTERS__;
+                    const euro = new F.OneEuroFilter({ minCutoff: 1.0, beta: 0.2 });
+                    let rawJitter = 0, filtJitter = 0, prevF = 0;
+                    for (let i = 0; i < 40; i++) {
+                        const raw = (i % 2 === 0 ? 0.08 : -0.08);
+                        const v = euro.filter(raw, 1 / 60);
+                        if (i > 4) { rawJitter += Math.abs(raw); filtJitter += Math.abs(v - prevF); }
+                        prevF = v;
+                    }
+                    const blink = new F.DualConditionBlinkGate();
+                    const falseTilt = blink.update({ ear: 0.34, blinkScore: 0.92, headYawRad: 0.35, dt: 0.05 });
+                    blink.update({ ear: 0.14, blinkScore: 0.85, headYawRad: 0, dt: 0.03 });
+                    const realBlink = blink.update({ ear: 0.12, blinkScore: 0.90, headYawRad: 0, dt: 0.04 });
+
+                    const gate = new F.VoiceNoiseGate();
+                    const clack = gate.update({ rms: 0.20, voiceBandEnergy: 0.05, highFreqEnergy: 0.45, dt: 0.02 });
+                    let voice = { speaking: false, openness: 0 };
+                    for (let i = 0; i < 6; i++) {
+                        voice = gate.update({ rms: 0.22, voiceBandEnergy: 0.35, highFreqEnergy: 0.05, dt: 0.02 });
+                    }
+
+                    return {
+                        jitterReduced: filtJitter < rawJitter * 0.45,
+                        falseTilt,
+                        realBlink,
+                        clackSpeaking: clack.speaking,
+                        clackOpen: clack.openness,
+                        voiceSpeaking: voice.speaking,
+                        voiceOpen: voice.openness,
+                        vGa: F.charToViseme('가').viseme,
+                        vGu: F.charToViseme('구').viseme,
+                        vGi: F.charToViseme('기').viseme,
+                        vGo: F.charToViseme('고').viseme,
+                        vGe: F.charToViseme('게').viseme,
+                        vEnO: F.charToViseme('o').viseme,
+                    };
+                })()"""
+            )
+            self.assertTrue(ff["jitterReduced"], f"OneEuroFilter did not attenuate jitter: {ff}")
+            self.assertEqual(ff["falseTilt"], 0)
+            self.assertGreater(ff["realBlink"], 0.5)
+            self.assertFalse(ff["clackSpeaking"])
+            self.assertEqual(ff["clackOpen"], 0)
+            self.assertTrue(ff["voiceSpeaking"])
+            self.assertGreater(ff["voiceOpen"], 0.3)
+            self.assertEqual((ff["vGa"], ff["vGu"], ff["vGi"], ff["vGo"], ff["vGe"], ff["vEnO"]), ("aa", "ou", "ih", "oh", "ee", "oh"))
+
+            # 2) Verify Live2D vowel lip-sync, post-talk mouth closure, neutral gaze focusController, extreme angle clamp, petting, panic & Kurokami pout
+            payload_l2d = {
+                "model": by_id["fubuki-live2d"],
+                "mood": "happy",
+                "motion": "taskbar_bust_lean",
+                "framing_mode": "bust",
+                "bubble_side": "left",
+                "anchor": "bottom",
+                "greeting": "QA",
+                "summary": "",
+                "duration_ms": 0,
+                "play_voice": False,
+                "mascot_scale": 100,
+            }
+            ws.eval_js(f"window.showMascot({json.dumps(payload_l2d)})", await_promise=True)
+            time.sleep(0.3)
+            l2d_states = ws.eval_js(
+                """(async () => {
+                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
+                    const step = (n) => { for (let i = 0; i < n; i++) l._flushModelUpdate(l.currentModel, 16); return { ...window.__LIVE2D_STATE__ }; };
+                    l.setPointer(0, 0);
+                    const stNeutral = step(30);
+                    const fcNeutral = { x: l.currentModel.internalModel.focusController.x, y: l.currentModel.internalModel.focusController.y };
+                    l.setPointer(1.5, -1.5);
+                    const stExtPos = step(30);
+                    l.setPointer(-1.5, 1.5);
+                    const stExtNeg = step(30);
+                    l.setPointer(0, 0);
+                    step(10);
+
+                    l.setTalking(true);
+                    l.setViseme('aa', 0.96, 0.15);
+                    const stAA = step(14);
+                    l.setViseme('ou', 0.72, -0.65);
+                    const stOU = step(14);
+                    l.setTalking(false);
+                    l.setAudioLipSync(false, 0, 0);
+                    const stPostTalk = step(30);
+                    try { await l.currentModel.expression('Surprised'); } catch {}
+                    const stAfterSurp = step(12);
+                    try { await l.currentModel.expression('Laugh'); } catch {}
+                    const stAfterLaugh = step(12);
+                    l.setPetting(0.95, 0.4);
+                    const stPet = step(12);
+                    l.setPetting(0, 0);
+                    let maxPostPetEyeL = 0;
+                    for (let i = 0; i < 24; i++) {
+                        l._flushModelUpdate(l.currentModel, 16);
+                        maxPostPetEyeL = Math.max(maxPostPetEyeL, window.__LIVE2D_STATE__.eyeL || 0);
+                    }
+                    const stPostPet = { ...window.__LIVE2D_STATE__, maxEyeL: maxPostPetEyeL };
+                    l.setQuestionMode(true);
+                    const stQuestion = step(10);
+                    l.setQuestionMode(false);
+                    return { stNeutral, fcNeutral, stExtPos, stExtNeg, stAA, stOU, stPostTalk, stAfterSurp, stAfterLaugh, stPet, stPostPet, stQuestion };
+                })()""",
+                await_promise=True,
+            )
+            # focusController must be centered at neutral (0,0) (fixing unit-circle bug), while Idle motion itself sways up to 12 deg
+            self.assertLess(abs(l2d_states["fcNeutral"]["x"]), 0.08, f"focusController.x not centered: {l2d_states['fcNeutral']}")
+            self.assertLess(abs(l2d_states["fcNeutral"]["y"]), 0.08, f"focusController.y not centered: {l2d_states['fcNeutral']}")
+            self.assertLessEqual(abs(l2d_states["stNeutral"]["ax"]), 13.0)
+            self.assertLessEqual(abs(l2d_states["stNeutral"]["ay"]), 12.5)
+            for ext_key in ("stExtPos", "stExtNeg"):
+                self.assertLessEqual(abs(l2d_states[ext_key]["ax"]), 16.5, f"{ext_key} exceeded yaw clamp: {l2d_states[ext_key]}")
+                self.assertLessEqual(abs(l2d_states[ext_key]["ay"]), 12.5, f"{ext_key} exceeded pitch clamp: {l2d_states[ext_key]}")
+
+            self.assertGreater(l2d_states["stAA"]["mouthOpen"], 0.7)
+            self.assertLess(l2d_states["stOU"]["mouthForm"], -0.4)
+            self.assertEqual(l2d_states["stPostTalk"]["mouthOpen"], 0, f"Mouth did not close cleanly after speech: {l2d_states['stPostTalk']}")
+            self.assertEqual(l2d_states["stAfterSurp"]["mouthOpen"], 0, "Surprised expression leaked mouth open!")
+            self.assertEqual(l2d_states["stAfterLaugh"]["mouthOpen"], 0, "Laugh expression leaked mouth open!")
+            self.assertGreater(l2d_states["stPostTalk"]["mouthForm"], 0.3, "Post-talk ParamMouthForm stuck pouting!")
+            self.assertLess(l2d_states["stPet"]["eyeL"], 0.1)
+            self.assertGreater(l2d_states["stPostPet"]["maxEyeL"], 0.7)
+            self.assertIn("earL", l2d_states["stQuestion"])
+
+            # 3) Verify mascot_scale resizes #char-slot accurately (70% -> 252px, 140% -> 504px)
+            ws.call("Emulation.setDeviceMetricsOverride", {"width": 820, "height": 564, "deviceScaleFactor": 1, "mobile": False})
+            for scale_pct, expected_px in ((70, 252), (140, 504)):
+                ws.eval_js(f"window.showMascot({json.dumps(dict(payload_l2d, mascot_scale=scale_pct))})", await_promise=True)
+                time.sleep(0.2)
+                rect = ws.eval_js(
+                    "(() => { const r = document.getElementById('char-slot').getBoundingClientRect(); return { w: r.width, h: r.height }; })()"
+                )
+                self.assertAlmostEqual(rect["w"], expected_px, delta=2.0, msg=f"scale {scale_pct}% width mismatch: {rect}")
+                self.assertAlmostEqual(rect["h"], expected_px, delta=2.0, msg=f"scale {scale_pct}% height mismatch: {rect}")
+            ws.call("Emulation.setDeviceMetricsOverride", {"width": 640, "height": 560, "deviceScaleFactor": 1, "mobile": False})
+
+            # Verify panic mood engages ParamFright on Fubuki
+            payload_panic = dict(payload_l2d, mood="panic")
+            ws.eval_js(f"window.showMascot({json.dumps(payload_panic)})", await_promise=True)
+            time.sleep(0.25)
+            panic_st = ws.eval_js(
+                """(() => {
+                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
+                    for (let i = 0; i < 8; i++) l._flushModelUpdate(l.currentModel, 16);
+                    return { ...window.__LIVE2D_STATE__ };
+                })()"""
+            )
+            self.assertGreater(panic_st.get("fright", 0), 0.15, f"Expected ParamFright during panic mood: {panic_st}")
+
+            # Verify Kurokami tsundere headpat drives ParamPout
+            payload_kuro = dict(payload_l2d, model=by_id["fubuki-kurokami-live2d"])
+            ws.eval_js(f"window.showMascot({json.dumps(payload_kuro)})", await_promise=True)
+            time.sleep(0.25)
+            kuro_pet = ws.eval_js(
+                """(() => {
+                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
+                    l.setPetting(0.95, 0.3);
+                    for (let i = 0; i < 12; i++) l._flushModelUpdate(l.currentModel, 16);
+                    const st = { ...window.__LIVE2D_STATE__ };
+                    l.setPetting(0, 0);
+                    return st;
+                })()"""
+            )
+            self.assertEqual(kuro_pet.get("variant"), "kurokami")
+            self.assertGreater(kuro_pet.get("pout", 0), 0.2, f"Expected Kurokami ParamPout during petting: {kuro_pet}")
+
+            payload_gl = dict(payload_l2d, model=by_id["fubuki-glasses-live2d"])
+            ws.eval_js(f"window.showMascot({json.dumps(payload_gl)})", await_promise=True)
+            time.sleep(0.3)
+            gl_data_url = ws.eval_js(
+                """(() => {
+                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
+                    l.setPointer(1.0, -0.25);
+                    for (let i = 0; i < 24; i++) l._flushModelUpdate(l.currentModel, 16);
+                    l.app.renderer.render(l.app.stage);
+                    return document.getElementById('live2d-canvas').toDataURL('image/png');
+                })()"""
+            )
+            _, b64_gl = gl_data_url.split(",", 1)
+            gl_im = Image.open(io.BytesIO(base64.b64decode(b64_gl))).convert("RGB")
+            red_l, red_r, teal_l, teal_r = [], [], [], []
+            for yy in range(360):
+                for xx in range(360):
+                    rr, gg, bb = gl_im.getpixel((xx, yy))
+                    if rr > 170 and gg < 70 and bb < 80:
+                        (red_l if xx < 180 else red_r).append((xx, yy))
+                    if gg > 130 and bb > 130 and rr < 95 and 140 < yy < 320:
+                        (teal_l if xx < 180 else teal_r).append((xx, yy))
+            self.assertTrue(red_l and red_r and teal_l and teal_r, "Expected glasses and iris pixels in Live2D render")
+            import math as _math
+            _avg = lambda pts: (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
+            rl, rr_pt, tl, tr_pt = _avg(red_l), _avg(red_r), _avg(teal_l), _avg(teal_r)
+            ang_g = _math.degrees(_math.atan2(rr_pt[1] - rl[1], rr_pt[0] - rl[0]))
+            ang_e = _math.degrees(_math.atan2(tr_pt[1] - tl[1], tr_pt[0] - tl[0]))
+            self.assertLess(abs(ang_g - ang_e), 3.0, f"Glasses angle ({ang_g:.1f} deg) desynced from eyes ({ang_e:.1f} deg)!")
+
+            # Verify WebGL scissor ledge clear prevents any Live2D pixels from bleeding below y=350 onto taskbar!
+            gl_rgba = Image.open(io.BytesIO(base64.b64decode(b64_gl))).convert("RGBA")
+            bust_bleed = sum(1 for yy in range(351, 360) for xx in range(360) if gl_rgba.getpixel((xx, yy))[3] > 10)
+            self.assertEqual(bust_bleed, 0, f"Live2D taskbar_bust_lean bled {bust_bleed}px into bottom 10px taskbar zone!")
+
+            payload_peek = dict(payload_l2d, motion="window_top_peek")
+            ws.eval_js(f"window.showMascot({json.dumps(payload_peek)})", await_promise=True)
+            time.sleep(0.25)
+            pk_url = ws.eval_js(
+                """(() => {
+                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
+                    for (let i = 0; i < 8; i++) l._flushModelUpdate(l.currentModel, 16);
+                    l.app.renderer.render(l.app.stage);
+                    return document.getElementById('live2d-canvas').toDataURL('image/png');
+                })()"""
+            )
+            pk_rgba = Image.open(io.BytesIO(base64.b64decode(pk_url.split(",", 1)[1]))).convert("RGBA")
+            center_bleed = sum(1 for yy in range(351, 360) for xx in range(150, 210) if pk_rgba.getpixel((xx, yy))[3] > 10)
+            hand_overhang = sum(1 for yy in range(351, 360) for xx in range(360) if pk_rgba.getpixel((xx, yy))[3] > 10)
+            self.assertEqual(center_bleed, 0, f"Live2D window_top_peek hair/chin bled {center_bleed}px below window border!")
+            self.assertGreater(hand_overhang, 50, "Expected grip-hand fingertips to overhang below y=350!")
+
+            js_errors = [str(ev.get("params")) for ev in ws.events if ev.get("method") == "Runtime.exceptionThrown"]
+            self.assertEqual(js_errors, [], f"Uncaught JS errors: {js_errors}")
+        finally:
+            if ws is not None:
+                ws.close()
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                proc.kill()
+            srv.shutdown()
+            srv.server_close()
+            shutil.rmtree(tmp_prof, ignore_errors=True)
+            mascot_app.LocalMascotHTTPHandler.signals = old_sig
+            mascot_app.LocalMascotHTTPHandler.get_models = old_gm
 
 
 class TestQuestionBrokerAndSecurity(unittest.TestCase):
@@ -1499,382 +2013,6 @@ class TestInteractiveQuestionHooks(unittest.TestCase):
             self.assertEqual(len(cx_data["hooks"]["PermissionRequest"]), 1)
             self.assertEqual(len(cx_data["hooks"]["Stop"]), 2)  # 1 user + 1 ours
             tomllib.loads(cx_toml.read_text(encoding="utf-8"))
-
-
-class TestAICharacterPipelineAndQA(unittest.TestCase):
-    def test_generate_3d_character_payloads_backup_and_dry_run(self) -> None:
-        tools_dir = str(ROOT / "tools")
-        if tools_dir not in sys.path:
-            sys.path.insert(0, tools_dir)
-        import generate_3d_character as gen3d
-
-        # Meshy single-view vs multi-view
-        u1, p1 = gen3d.build_meshy_generate_payload(["https://example.com/front.png"])
-        self.assertTrue(u1.endswith("/image-to-3d"))
-        self.assertEqual(p1["image_url"], "https://example.com/front.png")
-        self.assertFalse(p1["enable_pbr"])
-
-        u3, p3 = gen3d.build_meshy_generate_payload(["f.png", "l.png", "b.png"])
-        self.assertTrue(u3.endswith("/multi-image-to-3d"))
-        self.assertEqual(p3["image_urls"], ["f.png", "l.png", "b.png"])
-
-        ur, pr = gen3d.build_meshy_rig_payload("task_123", height_meters=1.68)
-        self.assertTrue(ur.endswith("/rigging"))
-        self.assertEqual(pr["height_meters"], 1.68)
-
-        ua, pa = gen3d.build_meshy_animation_payload("rig_456", "dance")
-        self.assertTrue(ua.endswith("/animations"))
-        self.assertEqual(pa["action_id"], gen3d.MESHY_ANIMATION_PRESETS["dance"])
-
-        # Tripo single-view vs multi-view + rig + retarget
-        tu1, tp1 = gen3d.build_tripo_generate_payload([{"type": "png", "file_token": "tok1"}])
-        self.assertTrue(tu1.endswith("/task"))
-        self.assertEqual(tp1["type"], "image_to_model")
-
-        tu3, tp3 = gen3d.build_tripo_generate_payload(
-            [{"type": "png", "file_token": "t1"}, {"type": "png", "file_token": "t2"}, {"type": "png", "file_token": "t3"}]
-        )
-        self.assertEqual(tp3["type"], "multiview_to_model")
-        self.assertEqual(len(tp3["files"]), 4)
-        self.assertEqual(tp3["files"][3], {})
-
-        _, trp = gen3d.build_tripo_rig_payload("m_1")
-        self.assertEqual(trp["type"], "animate_rig")
-        _, tap = gen3d.build_tripo_retarget_payload("r_1", "walk")
-        self.assertEqual(tap["animation"], "preset:walk")
-
-        # Backup safety + .env loader + dry-run CLI
-        with tempfile.TemporaryDirectory() as td:
-            base = Path(td)
-            glb = base / "walk.glb"
-            glb.write_bytes(b"original-glb-bytes")
-            bak1 = gen3d.backup_before_overwrite(glb)
-            bak2 = gen3d.backup_before_overwrite(glb)
-            self.assertIsNotNone(bak1)
-            self.assertIsNotNone(bak2)
-            self.assertNotEqual(bak1, bak2)
-            self.assertEqual(bak1.read_bytes(), b"original-glb-bytes")
-
-            (base / ".env").write_text('MESHY_API_KEY="test_meshy_val"\n', encoding="utf-8")
-            with mock.patch.dict(os.environ, {}, clear=False):
-                os.environ.pop("MESHY_API_KEY", None)
-                self.assertEqual(gen3d.load_dotenv_key("MESHY_API_KEY", root=base), "test_meshy_val")
-
-            proc_m = subprocess.run(
-                [sys.executable, str(ROOT / "tools" / "generate_3d_character.py"), "--provider", "meshy", "--images", "f.png", "l.png", "--out-dir", str(base / "out"), "--animations", "walk,dance", "--dry-run"],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            dry_m = json.loads(proc_m.stdout)
-            self.assertEqual(dry_m["provider"], "meshy")
-            self.assertTrue(dry_m["dry_run"])
-            self.assertEqual([s["step"] for s in dry_m["steps"]], ["generate", "rig", "animate:walk", "animate:dance"])
-
-            proc_t = subprocess.run(
-                [sys.executable, str(ROOT / "tools" / "generate_3d_character.py"), "--provider", "tripo", "--images", "f.png", "--out-dir", str(base / "out2"), "--animations", "walk", "--dry-run"],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            dry_t = json.loads(proc_t.stdout)
-            self.assertEqual(dry_t["provider"], "tripo")
-            self.assertEqual([s["step"] for s in dry_t["steps"]], ["generate", "rig", "animate:walk"])
-
-    def test_qa_blind_ab_comparison_randomization_and_answer_key(self) -> None:
-        tools_dir = str(ROOT / "tools")
-        if tools_dir not in sys.path:
-            sys.path.insert(0, tools_dir)
-        import qa_6view_ab
-
-        with tempfile.TemporaryDirectory() as td:
-            base = Path(td)
-            img1 = base / "v1_old.png"
-            img2 = base / "v2_new.png"
-            Image.new("RGBA", (120, 160), (200, 60, 60, 255)).save(img1)
-            Image.new("RGBA", (120, 160), (60, 180, 220, 255)).save(img2)
-
-            out_dir = base / "ab"
-            key = qa_6view_ab.create_blind_ab_comparison(img1, img2, out_dir, seed=7)
-            sheet_p = Path(key["sheet"])
-            self.assertTrue(sheet_p.is_file())
-            self.assertTrue((out_dir / "answer_key.json").is_file())
-            self.assertEqual(set(key["mapping"].keys()), {"Candidate A", "Candidate B"})
-            self.assertEqual(set(key["mapping"].values()), {str(img1), str(img2)})
-            with Image.open(sheet_p) as sh:
-                self.assertGreater(sh.width, 240)
-                self.assertGreater(sh.height, 160)
-
-    def test_e2e_facial_filters_toon3d_expressions_dance_and_sd_rig(self) -> None:
-        reg_models = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))["models"]
-        by_id = {m["id"]: m for m in reg_models}
-
-        sigs = mascot_app.BridgeSignals()
-        old_sig = mascot_app.LocalMascotHTTPHandler.signals
-        old_gm = mascot_app.LocalMascotHTTPHandler.get_models
-        mascot_app.LocalMascotHTTPHandler.signals = sigs
-        mascot_app.LocalMascotHTTPHandler.get_models = staticmethod(lambda: reg_models)
-
-        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), mascot_app.LocalMascotHTTPHandler)
-        port = srv.server_address[1]
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-
-        tmp_prof = tempfile.mkdtemp(prefix="ag_ai_e2e_")
-        proc = subprocess.Popen(
-            [
-                "google-chrome",
-                "--headless=new",
-                "--no-sandbox",
-                "--disable-dev-shm-usage",
-                "--enable-webgl",
-                "--ignore-gpu-blocklist",
-                "--use-gl=angle",
-                "--use-angle=swiftshader",
-                "--enable-unsafe-swiftshader",
-                "--window-size=640,560",
-                "--remote-debugging-port=0",
-                f"--user-data-dir={tmp_prof}",
-                f"http://127.0.0.1:{port}/index.html",
-            ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-
-        ws: _SimpleCDPClient | None = None
-        try:
-            dt_port = None
-            deadline = time.time() + 15
-            while time.time() < deadline:
-                pf = Path(tmp_prof) / "DevToolsActivePort"
-                if pf.exists():
-                    lines = pf.read_text().splitlines()
-                    if lines:
-                        dt_port = int(lines[0])
-                        break
-                time.sleep(0.1)
-            self.assertIsNotNone(dt_port, "DevToolsActivePort missing")
-            targets = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{dt_port}/json/list", timeout=5).read())
-            page = next(t for t in targets if t.get("type") == "page")
-            ws = _SimpleCDPClient(page["webSocketDebuggerUrl"])
-            ws.call("Runtime.enable")
-            for _ in range(80):
-                if ws.eval_js("Boolean(window.__MASCOT_READY__)"):
-                    break
-                time.sleep(0.15)
-            else:
-                self.fail("index.html did not become ready")
-
-            # 1) Verify facial_filter.js (OneEuroFilter, DualConditionBlinkGate, VoiceNoiseGate, Hangul/English charToViseme)
-            ff = ws.eval_js(
-                """(() => {
-                    const F = window.__FACIAL_FILTERS__;
-                    const euro = new F.OneEuroFilter({ minCutoff: 1.0, beta: 0.2 });
-                    let rawJitter = 0, filtJitter = 0, prevF = 0;
-                    for (let i = 0; i < 40; i++) {
-                        const raw = (i % 2 === 0 ? 0.08 : -0.08);
-                        const v = euro.filter(raw, 1 / 60);
-                        if (i > 4) { rawJitter += Math.abs(raw); filtJitter += Math.abs(v - prevF); }
-                        prevF = v;
-                    }
-                    const blink = new F.DualConditionBlinkGate();
-                    // Head tilt gives false high blinkScore while EAR stays open -> must reject!
-                    const falseTilt = blink.update({ ear: 0.34, blinkScore: 0.92, headYawRad: 0.35, dt: 0.05 });
-                    // Real blink: both EAR low AND blinkScore high -> must trigger!
-                    blink.update({ ear: 0.14, blinkScore: 0.85, headYawRad: 0, dt: 0.03 });
-                    const realBlink = blink.update({ ear: 0.12, blinkScore: 0.90, headYawRad: 0, dt: 0.04 });
-
-                    const gate = new F.VoiceNoiseGate();
-                    // Short impulsive keyboard clack (high-frequency dominated) -> rejected
-                    const clack = gate.update({ rms: 0.20, voiceBandEnergy: 0.05, highFreqEnergy: 0.45, dt: 0.02 });
-                    // Sustained voice (300-3400Hz band dominated) -> opens gate
-                    let voice = { speaking: false, openness: 0 };
-                    for (let i = 0; i < 6; i++) {
-                        voice = gate.update({ rms: 0.22, voiceBandEnergy: 0.35, highFreqEnergy: 0.05, dt: 0.02 });
-                    }
-
-                    return {
-                        jitterReduced: filtJitter < rawJitter * 0.45,
-                        falseTilt,
-                        realBlink,
-                        clackSpeaking: clack.speaking,
-                        clackOpen: clack.openness,
-                        voiceSpeaking: voice.speaking,
-                        voiceOpen: voice.openness,
-                        vGa: F.charToViseme('가').viseme,
-                        vGu: F.charToViseme('구').viseme,
-                        vGi: F.charToViseme('기').viseme,
-                        vGo: F.charToViseme('고').viseme,
-                        vGe: F.charToViseme('게').viseme,
-                        vEnO: F.charToViseme('o').viseme,
-                    };
-                })()"""
-            )
-            self.assertTrue(ff["jitterReduced"], f"OneEuroFilter did not attenuate jitter: {ff}")
-            self.assertEqual(ff["falseTilt"], 0)
-            self.assertGreater(ff["realBlink"], 0.5)
-            self.assertFalse(ff["clackSpeaking"])
-            self.assertEqual(ff["clackOpen"], 0)
-            self.assertTrue(ff["voiceSpeaking"])
-            self.assertGreater(ff["voiceOpen"], 0.3)
-            self.assertEqual((ff["vGa"], ff["vGu"], ff["vGi"], ff["vGo"], ff["vGe"], ff["vEnO"]), ("aa", "ou", "ih", "oh", "ee", "oh"))
-
-            # 2) Verify Live2D Fubuki vowel lip-sync, post-talk mouthForm recovery, petting recovery, ear twitch, panic fright, question mode & Kurokami tsundere pout
-            payload_l2d = {
-                "model": by_id["fubuki-live2d"],
-                "mood": "happy",
-                "motion": "taskbar_bust_lean",
-                "framing_mode": "bust",
-                "bubble_side": "left",
-                "anchor": "bottom",
-                "greeting": "QA",
-                "summary": "",
-                "duration_ms": 0,
-                "play_voice": False,
-            }
-            ws.eval_js(f"window.showMascot({json.dumps(payload_l2d)})", await_promise=True)
-            time.sleep(0.3)
-            l2d_states = ws.eval_js(
-                """(() => {
-                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
-                    const step = (n) => { for (let i = 0; i < n; i++) l._flushModelUpdate(l.currentModel, 16); return { ...window.__LIVE2D_STATE__ }; };
-                    l.setTalking(true);
-                    l.setViseme('aa', 0.96, 0.15);
-                    const stAA = step(14);
-                    l.setViseme('ou', 0.72, -0.65);
-                    const stOU = step(14);
-                    l.setTalking(false);
-                    const stPostTalk = step(24);
-                    l.setPetting(0.95, 0.4);
-                    const stPet = step(12);
-                    l.setPetting(0, 0);
-                    let maxPostPetEyeL = 0;
-                    for (let i = 0; i < 24; i++) {
-                        l._flushModelUpdate(l.currentModel, 16);
-                        maxPostPetEyeL = Math.max(maxPostPetEyeL, window.__LIVE2D_STATE__.eyeL || 0);
-                    }
-                    const stPostPet = { ...window.__LIVE2D_STATE__, maxEyeL: maxPostPetEyeL };
-                    l.setQuestionMode(true);
-                    const stQuestion = step(10);
-                    l.setQuestionMode(false);
-                    return { stAA, stOU, stPostTalk, stPet, stPostPet, stQuestion };
-                })()"""
-            )
-            self.assertGreater(l2d_states["stAA"]["mouthOpen"], 0.7)
-            self.assertLess(l2d_states["stOU"]["mouthForm"], -0.4)
-            self.assertLess(l2d_states["stPostTalk"]["mouthOpen"], 0.05)
-            self.assertGreater(l2d_states["stPostTalk"]["mouthForm"], 0.3, "Post-talk ParamMouthForm stuck pouting!")
-            self.assertLess(l2d_states["stPet"]["eyeL"], 0.1)
-            self.assertGreater(l2d_states["stPostPet"]["maxEyeL"], 0.7)
-            self.assertIn("earL", l2d_states["stQuestion"])
-
-            # Verify panic mood engages ParamFright on Fubuki
-            payload_panic = dict(payload_l2d, mood="panic")
-            ws.eval_js(f"window.showMascot({json.dumps(payload_panic)})", await_promise=True)
-            time.sleep(0.25)
-            panic_st = ws.eval_js(
-                """(() => {
-                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
-                    for (let i = 0; i < 8; i++) l._flushModelUpdate(l.currentModel, 16);
-                    return { ...window.__LIVE2D_STATE__ };
-                })()"""
-            )
-            self.assertGreater(panic_st.get("fright", 0), 0.15, f"Expected ParamFright during panic mood: {panic_st}")
-
-            # Verify Kurokami tsundere headpat drives ParamPout
-            payload_kuro = dict(payload_l2d, model=by_id["fubuki-kurokami-live2d"])
-            ws.eval_js(f"window.showMascot({json.dumps(payload_kuro)})", await_promise=True)
-            time.sleep(0.25)
-            kuro_pet = ws.eval_js(
-                """(() => {
-                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
-                    l.setPetting(0.95, 0.3);
-                    for (let i = 0; i < 12; i++) l._flushModelUpdate(l.currentModel, 16);
-                    const st = { ...window.__LIVE2D_STATE__ };
-                    l.setPetting(0, 0);
-                    return st;
-                })()"""
-            )
-            self.assertEqual(kuro_pet.get("variant"), "kurokami")
-            self.assertGreater(kuro_pet.get("pout", 0), 0.2, f"Expected Kurokami ParamPout during petting: {kuro_pet}")
-
-            payload_gl = {
-                "model": by_id["fubuki-glasses-live2d"],
-                "mood": "happy",
-                "motion": "taskbar_bust_lean",
-                "framing_mode": "bust",
-                "bubble_side": "left",
-                "anchor": "bottom",
-                "greeting": "QA",
-                "summary": "",
-                "duration_ms": 0,
-                "play_voice": False,
-            }
-            ws.eval_js(f"window.showMascot({json.dumps(payload_gl)})", await_promise=True)
-            time.sleep(0.3)
-            gl_data_url = ws.eval_js(
-                """(() => {
-                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
-                    l.setPointer(1.0, -0.25);
-                    for (let i = 0; i < 24; i++) l._flushModelUpdate(l.currentModel, 16);
-                    l.app.renderer.render(l.app.stage);
-                    return document.getElementById('live2d-canvas').toDataURL('image/png');
-                })()"""
-            )
-            _, b64_gl = gl_data_url.split(",", 1)
-            gl_im = Image.open(io.BytesIO(base64.b64decode(b64_gl))).convert("RGB")
-            red_l, red_r, teal_l, teal_r = [], [], [], []
-            for yy in range(360):
-                for xx in range(360):
-                    rr, gg, bb = gl_im.getpixel((xx, yy))
-                    if rr > 170 and gg < 70 and bb < 80:
-                        (red_l if xx < 180 else red_r).append((xx, yy))
-                    if gg > 130 and bb > 130 and rr < 95 and 140 < yy < 320:
-                        (teal_l if xx < 180 else teal_r).append((xx, yy))
-            self.assertTrue(red_l and red_r and teal_l and teal_r, "Expected glasses and iris pixels in Live2D render")
-            import math as _math
-            _avg = lambda pts: (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
-            rl, rr_pt, tl, tr_pt = _avg(red_l), _avg(red_r), _avg(teal_l), _avg(teal_r)
-            ang_g = _math.degrees(_math.atan2(rr_pt[1] - rl[1], rr_pt[0] - rl[0]))
-            ang_e = _math.degrees(_math.atan2(tr_pt[1] - tl[1], tr_pt[0] - tl[0]))
-            self.assertLess(abs(ang_g - ang_e), 3.0, f"Glasses angle ({ang_g:.1f} deg) desynced from eyes ({ang_e:.1f} deg)!")
-
-            # Verify WebGL scissor ledge clear prevents any Live2D pixels from bleeding below y=350 onto taskbar!
-            gl_rgba = Image.open(io.BytesIO(base64.b64decode(b64_gl))).convert("RGBA")
-            bust_bleed = sum(1 for yy in range(351, 360) for xx in range(360) if gl_rgba.getpixel((xx, yy))[3] > 10)
-            self.assertEqual(bust_bleed, 0, f"Live2D taskbar_bust_lean bled {bust_bleed}px into bottom 10px taskbar zone!")
-
-            payload_peek = dict(payload_l2d, motion="window_top_peek")
-            ws.eval_js(f"window.showMascot({json.dumps(payload_peek)})", await_promise=True)
-            time.sleep(0.25)
-            pk_url = ws.eval_js(
-                """(() => {
-                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
-                    for (let i = 0; i < 8; i++) l._flushModelUpdate(l.currentModel, 16);
-                    l.app.renderer.render(l.app.stage);
-                    return document.getElementById('live2d-canvas').toDataURL('image/png');
-                })()"""
-            )
-            pk_rgba = Image.open(io.BytesIO(base64.b64decode(pk_url.split(",", 1)[1]))).convert("RGBA")
-            center_bleed = sum(1 for yy in range(351, 360) for xx in range(150, 210) if pk_rgba.getpixel((xx, yy))[3] > 10)
-            hand_overhang = sum(1 for yy in range(351, 360) for xx in range(360) if pk_rgba.getpixel((xx, yy))[3] > 10)
-            self.assertEqual(center_bleed, 0, f"Live2D window_top_peek hair/chin bled {center_bleed}px below window border!")
-            self.assertGreater(hand_overhang, 50, "Expected grip-hand fingertips to overhang below y=350!")
-
-            js_errors = [str(ev.get("params")) for ev in ws.events if ev.get("method") == "Runtime.exceptionThrown"]
-            self.assertEqual(js_errors, [], f"Uncaught JS errors: {js_errors}")
-        finally:
-            if ws is not None:
-                ws.close()
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except Exception:
-                proc.kill()
-            srv.shutdown()
-            srv.server_close()
-            shutil.rmtree(tmp_prof, ignore_errors=True)
-            mascot_app.LocalMascotHTTPHandler.signals = old_sig
-            mascot_app.LocalMascotHTTPHandler.get_models = old_gm
 
 
 class TestUpdater(unittest.TestCase):
@@ -2308,7 +2446,8 @@ class TestFluentControlPanel(unittest.TestCase):
             "model_mode": "random",
             "framing_mode": "bust",
             "motion_mode": "random",
-            "monitor_mode": "all",
+            "monitor_mode": "display:1",
+            "mascot_scale": 100,
             "duration_ms": 12000,
             "voice_enabled": True,
             "voice_volume": 75,
@@ -2331,6 +2470,10 @@ class TestFluentControlPanel(unittest.TestCase):
             "sources": dict(nh.DEFAULT_HUB_SOURCES),
         }
         models = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))["models"]
+        mock_monitors = [
+            {"id": "display:1", "number": 1, "label": "디스플레이 1 (1920×1080 · 주 디스플레이)", "is_primary": True},
+            {"id": "display:2", "number": 2, "label": "디스플레이 2 (2560×1440)", "is_primary": False},
+        ]
         with tempfile.TemporaryDirectory() as td:
             store = nh.NotificationHistoryStore(Path(td) / "hist.json")
             store.record({"source": "messengers", "app_name": "Slack", "summary": "안녕하세요"})
@@ -2340,21 +2483,34 @@ class TestFluentControlPanel(unittest.TestCase):
                 get_settings=lambda: dict(settings),
                 on_patch_settings=lambda p: settings.update(p),
                 on_trigger=lambda _p: None,
-                on_reload_models=lambda: None,
+                get_monitors=lambda: list(mock_monitors),
                 root_dir=ROOT,
                 models_dir=ROOT / "models",
                 motions=mascot_app.MOTIONS,
                 source_items=mascot_app.SOURCE_MENU_ITEMS,
                 autostart_cmd="python mascot_app.py",
-                app_version="1.3.0",
+                app_version="1.4.0",
                 history_store=store,
                 scheduler=sched,
             )
             try:
                 self.assertFalse(cp.draw_fluent_icon("bell", "#60CDFF").isNull())
+                self.assertFalse(cp.draw_fluent_icon("monitor", "#60CDFF").isNull())
                 for idx in range(6):
                     panel.open_page(idx)
                     self.assertEqual(panel.stack.currentIndex(), idx)
+
+                panel.open_page("mascot")
+                self.assertEqual(panel.cmb_monitor.count(), 3)
+                self.assertEqual(panel.cmb_monitor.itemData(0), "display:1")
+                self.assertEqual(panel.cmb_monitor.itemData(1), "display:2")
+                self.assertEqual(panel.cmb_monitor.itemData(2), "all")
+                panel.cmb_monitor.setCurrentIndex(1)
+                self.assertEqual(settings["monitor_mode"], "display:2")
+
+                panel.sld_scale.setValue(125)
+                self.assertEqual(settings["mascot_scale"], 125)
+                self.assertEqual(panel.lbl_scale.text(), "125%")
 
                 panel.sw_dnd.setChecked(True)
                 self.assertTrue(panel.sw_dnd.isChecked())

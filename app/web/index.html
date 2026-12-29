@@ -4,15 +4,6 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Antigravity-chan · Shirakami Fubuki Edition</title>
-<script type="importmap">
-{
-  "imports": {
-    "three": "/vendor/three.module.min.js",
-    "three/addons/": "/vendor/",
-    "@pixiv/three-vrm": "/vendor/three-vrm.module.min.js"
-  }
-}
-</script>
 <script src="/vendor/live2dcubismcore.min.js"></script>
 <script src="/vendor/pixi.min.js"></script>
 <script src="/vendor/cubism4.min.js"></script>
@@ -51,6 +42,7 @@
 
   /* Physical Pop-Up bundle: opacity ALWAYS 1 so she slides straight out from the bezel! */
   #mascot-bundle {
+    --char-scale: 1;
     position: relative;
     display: flex;
     align-items: flex-end;
@@ -142,76 +134,75 @@
   .slide-out-right  { animation: slide-out-right  0.25s ease-in forwards !important; }
   .slide-out-top    { animation: slide-out-top    0.25s ease-in forwards !important; }
 
-  /* Square 360x360 Character Viewport — rotating around 50% 50% maps the bottom cut-line
-     dead-flush onto bottom/left/right/top bezel edges with zero layout box drift! */
+  /* Scalable Live2D Character Viewport driven by --char-scale (0.6..1.5) */
   #char-slot {
     position: relative;
-    width: 360px;
-    height: 360px;
+    width: calc(360px * var(--char-scale, 1));
+    height: calc(360px * var(--char-scale, 1));
     flex-shrink: 0;
     cursor: pointer;
     overflow: hidden;
     transform-origin: 50% 50%;
   }
   #char-slot.full-body {
-    width: 360px;
-    height: 540px;
+    width: calc(360px * var(--char-scale, 1));
+    height: calc(540px * var(--char-scale, 1));
     overflow: visible;
   }
-  #char-slot.full-body #vrm-canvas,
-  #char-slot.full-body #toon3d-canvas,
-  #char-slot.full-body #mmd-canvas,
-  #char-slot.full-body #live2d-canvas,
-  #char-slot.full-body #pixel-canvas,
-  #char-slot.full-body #sd-canvas,
-  #char-slot.full-body #sprite2d-canvas {
-    width: 360px;
-    height: 540px;
+  #live2d-canvas {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 100% !important;
+    height: 100% !important;
+    display: none;
+    background: transparent;
   }
+
   #mascot-bundle.full-body #bubble {
-    margin-bottom: 372px;
+    margin-bottom: calc(372px * var(--char-scale, 1));
   }
   #mascot-bundle.bubble-left[data-peek="eye"] #bubble {
-    margin-right: -68px;
-    margin-bottom: 24px;
+    margin-right: calc(-68px * var(--char-scale, 1));
+    margin-bottom: calc(24px * var(--char-scale, 1));
   }
   #mascot-bundle.bubble-right[data-peek="eye"] #bubble {
-    margin-left: -68px;
-    margin-bottom: 24px;
+    margin-left: calc(-68px * var(--char-scale, 1));
+    margin-bottom: calc(24px * var(--char-scale, 1));
   }
   #mascot-bundle.bubble-left[data-peek="bust"] #bubble {
-    margin-right: -42px;
-    margin-bottom: 156px;
+    margin-right: calc(-42px * var(--char-scale, 1));
+    margin-bottom: calc(156px * var(--char-scale, 1));
   }
   #mascot-bundle.bubble-right[data-peek="bust"] #bubble {
-    margin-left: -42px;
-    margin-bottom: 156px;
+    margin-left: calc(-42px * var(--char-scale, 1));
+    margin-bottom: calc(156px * var(--char-scale, 1));
   }
   #mascot-bundle.bubble-left[data-peek="side"] #bubble {
-    margin-right: -190px;
+    margin-right: calc(-190px * var(--char-scale, 1));
     margin-bottom: 0;
   }
   #mascot-bundle.bubble-right[data-peek="side"] #bubble {
-    margin-left: -190px;
+    margin-left: calc(-190px * var(--char-scale, 1));
     margin-bottom: 0;
   }
   #mascot-bundle.bubble-left[data-peek="top"] #bubble {
-    margin-right: -68px;
+    margin-right: calc(-68px * var(--char-scale, 1));
     margin-bottom: 0;
-    margin-top: 26px;
+    margin-top: calc(26px * var(--char-scale, 1));
   }
   #mascot-bundle.bubble-right[data-peek="top"] #bubble {
-    margin-left: -68px;
+    margin-left: calc(-68px * var(--char-scale, 1));
     margin-bottom: 0;
-    margin-top: 26px;
+    margin-top: calc(26px * var(--char-scale, 1));
   }
   #mascot-bundle.bubble-left.full-body[data-peek="full"] #bubble {
-    margin-right: -54px;
-    margin-bottom: 372px;
+    margin-right: calc(-54px * var(--char-scale, 1));
+    margin-bottom: calc(372px * var(--char-scale, 1));
   }
   #mascot-bundle.bubble-right.full-body[data-peek="full"] #bubble {
-    margin-left: -54px;
-    margin-bottom: 372px;
+    margin-left: calc(-54px * var(--char-scale, 1));
+    margin-bottom: calc(372px * var(--char-scale, 1));
   }
   #stage.anchor-left #mascot-bundle.full-body #bubble,
   #stage.anchor-right #mascot-bundle.full-body #bubble {
@@ -222,20 +213,6 @@
   #char-slot.orient-left   { transform: rotate(90deg); }
   #char-slot.orient-right  { transform: rotate(-90deg); }
   #char-slot.orient-top    { transform: rotate(180deg); }
-  /* Only SD full-body rigs rotate cleanly INSIDE PixiJS WebGL — zero CSS box clipping! */
-  #mascot-bundle[data-kind="sd"] #char-slot.full-body.orient-left,
-  #mascot-bundle[data-kind="sd"] #char-slot.full-body.orient-right,
-  #mascot-bundle[data-kind="sd"] #char-slot.full-body.orient-top { transform: rotate(0deg); }
-
-  #vrm-canvas, #toon3d-canvas, #mmd-canvas, #live2d-canvas, #sd-canvas, #sprite2d-canvas {
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    width: 360px;
-    height: 360px;
-    display: none;
-    background: transparent;
-  }
 
   /* Head-patting floating heart/sparkle FX layer */
   #pet-fx {
@@ -263,18 +240,6 @@
     100% { opacity: 0; transform: translate(calc(-50% + var(--drift, 0px)), -58px) scale(0.95); }
   }
 
-  #pixel-canvas {
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    width: 360px;
-    height: 360px;
-    display: none;
-    background: transparent;
-    image-rendering: pixelated;
-    image-rendering: crisp-edges;
-  }
-
   /* =========================================================
      WINDOWS 11 FLUENT TOAST FLYOUT BUBBLE
      ========================================================= */
@@ -284,7 +249,7 @@
     max-width: 256px;
     min-width: 156px;
     padding: 11px 28px 11px 15px;
-    margin-bottom: 196px;
+    margin-bottom: calc(196px * var(--char-scale, 1));
     margin-top: 0;
     background: rgba(255, 255, 255, 0.98);
     color: #18181b;
@@ -296,7 +261,7 @@
     opacity: 0;
     transform-origin: bottom center;
   }
-  /* Vertical 3px Fluent accent indicator (uses ::before so ::after tail stays crisp 1px) */
+  /* Vertical 3px Fluent accent indicator */
   #bubble::before {
     content: "";
     position: absolute;
@@ -310,7 +275,7 @@
   }
   #stage.anchor-top #bubble {
     margin-bottom: 0;
-    margin-top: 170px;
+    margin-top: calc(170px * var(--char-scale, 1));
     transform-origin: top center;
   }
   #stage.anchor-left #bubble,
@@ -358,93 +323,25 @@
   }
 
   /* Subtle variant accent colors matching Windows 11 Fluent surfaces */
-  #bubble[data-persona="codex"]:not(.theme-pixel) {
-    --b-accent: #10b981;
-  }
-  #bubble[data-persona="claude"]:not(.theme-pixel) {
-    --b-accent: #f97316;
-  }
-  #bubble[data-persona="hisui"]:not(.theme-pixel) {
-    --b-accent: #14b8a6;
-  }
-  #bubble[data-persona="fubuki"]:not(.theme-pixel) {
-    --b-accent: #0ea5e9;
-  }
-  #bubble[data-variant="shirakami"]:not(.theme-pixel) {
+  #bubble[data-persona="codex"]  { --b-accent: #10b981; }
+  #bubble[data-persona="claude"] { --b-accent: #f97316; }
+  #bubble[data-persona="fubuki"] { --b-accent: #0ea5e9; }
+  #bubble[data-variant="shirakami"] {
     --b-accent: #0ea5e9;
     border-color: #cbd5e1;
     box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16), 0 1px 4px rgba(14, 165, 233, 0.10);
   }
-  #bubble[data-variant="glasses"]:not(.theme-pixel) {
+  #bubble[data-variant="glasses"] {
     --b-accent: #e11d48;
     border-color: #cbd5e1;
     box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16), 0 1px 4px rgba(225, 29, 72, 0.10);
   }
-  #bubble[data-variant="kurokami"]:not(.theme-pixel) {
+  #bubble[data-variant="kurokami"] {
     --b-accent: #ef4444;
     background: #202020;
     color: #f8fafc;
     border-color: #3a3a3a;
     box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.35);
-  }
-
-  /* Authentic stepped pixel-art speech balloon (inspired by dotpict!) */
-  #bubble.theme-pixel {
-    background: #ffffff;
-    color: #161a36;
-    border: none;
-    border-radius: 0;
-    padding: 11px 28px 11px 15px;
-    box-shadow:
-      0 -3px 0 0 #161a36,
-      0  3px 0 0 #161a36,
-     -3px  0 0 0 #161a36,
-      3px  0 0 0 #161a36,
-      0 -3px 0 0 #dce4f7 inset,
-      6px  6px 0 0 rgba(22, 26, 54, 0.22);
-  }
-  #bubble.theme-pixel::before { display: none; }
-  #bubble.theme-pixel::after {
-    content: "";
-    position: absolute;
-    bottom: 14px;
-    width: 3px;
-    height: 3px;
-    border: none;
-    background: #ffffff;
-    transform: none;
-  }
-  #stage.anchor-left #bubble.theme-pixel::after,
-  #stage.anchor-right #bubble.theme-pixel::after {
-    bottom: auto;
-    top: 50%;
-    margin-top: -2px;
-  }
-  #mascot-bundle.bubble-left #bubble.theme-pixel::after {
-    right: -6px;
-    left: auto;
-    box-shadow:
-      -3px -3px 0 0 #ffffff,
-      -3px  0px 0 0 #ffffff,
-      -3px  3px 0 0 #ffffff,
-       0px -3px 0 0 #161a36,
-       3px  0px 0 0 #161a36,
-       0px  3px 0 0 #161a36,
-      -3px -6px 0 0 #161a36,
-      -3px  6px 0 0 #161a36;
-  }
-  #mascot-bundle.bubble-right #bubble.theme-pixel::after {
-    left: -6px;
-    right: auto;
-    box-shadow:
-       3px -3px 0 0 #ffffff,
-       3px  0px 0 0 #ffffff,
-       3px  3px 0 0 #ffffff,
-       0px -3px 0 0 #161a36,
-      -3px  0px 0 0 #161a36,
-       0px  3px 0 0 #161a36,
-       3px -6px 0 0 #161a36,
-       3px  6px 0 0 #161a36;
   }
 
   /* Compact Windows 11 notification metadata row (source + HH:MM) */
@@ -475,7 +372,7 @@
     font-variant-numeric: tabular-nums;
     opacity: 0.8;
   }
-  #bubble[data-variant="kurokami"]:not(.theme-pixel) #notif-meta {
+  #bubble[data-variant="kurokami"] #notif-meta {
     color: #a1a1aa;
   }
 
@@ -514,8 +411,8 @@
   #bubble:focus-within #btn-close,
   #bubble.has-question #btn-close { opacity: 0.92; }
   #btn-close:hover { background: rgba(15, 23, 42, 0.08); color: #0f172a; }
-  #bubble[data-variant="kurokami"]:not(.theme-pixel) #btn-close { color: #a1a1aa; }
-  #bubble[data-variant="kurokami"]:not(.theme-pixel) #btn-close:hover { background: rgba(255, 255, 255, 0.12); color: #f8fafc; }
+  #bubble[data-variant="kurokami"] #btn-close { color: #a1a1aa; }
+  #bubble[data-variant="kurokami"] #btn-close:hover { background: rgba(255, 255, 255, 0.12); color: #f8fafc; }
 
   /* =========================================================
      INTERACTIVE AGENT QUESTION / PERMISSION PANEL
@@ -539,7 +436,6 @@
   }
   #bubble[data-persona="codex"]  { --q-accent: #059669; --q-accent-soft: #d1fae5; --q-accent-text: #047857; }
   #bubble[data-persona="claude"] { --q-accent: #ea580c; --q-accent-soft: #ffedd5; --q-accent-text: #c2410c; }
-  #bubble[data-persona="hisui"]  { --q-accent: #0d9488; --q-accent-soft: #ccfbf1; --q-accent-text: #0f766e; }
   #bubble[data-persona="fubuki"] { --q-accent: #0284c7; --q-accent-soft: #e0f2fe; --q-accent-text: #0369a1; }
   #bubble[data-variant="shirakami"] { --q-accent: #0284c7; --q-accent-soft: #e0f2fe; --q-accent-text: #0369a1; }
   #bubble[data-variant="glasses"]   { --q-accent: #dc2626; --q-accent-soft: #fee2e2; --q-accent-text: #b91c1c; }
@@ -567,9 +463,7 @@
     border-color: #ef4444;
     color: #fecaca;
   }
-  #bubble[data-variant="kurokami"] .q-opt-desc {
-    color: #cbd5e1;
-  }
+  #bubble[data-variant="kurokami"] .q-opt-desc { color: #cbd5e1; }
   #bubble[data-variant="kurokami"] .q-opt-btn.q-approve {
     background: #ef4444;
     border-color: #ef4444;
@@ -589,13 +483,9 @@
     border-color: #475569;
     color: #f8fafc;
   }
-  #bubble[data-variant="kurokami"] #question-input::placeholder {
-    color: #94a3b8;
-  }
+  #bubble[data-variant="kurokami"] #question-input::placeholder { color: #94a3b8; }
   #bubble[data-variant="kurokami"] #question-footer,
-  #bubble[data-variant="kurokami"] #question-skip {
-    color: #cbd5e1;
-  }
+  #bubble[data-variant="kurokami"] #question-skip { color: #cbd5e1; }
   #bubble[data-variant="kurokami"] #question-skip:hover {
     color: #ffffff;
     background: rgba(255, 255, 255, 0.08);
@@ -609,60 +499,60 @@
     z-index: 30;
   }
   #mascot-bundle.bubble-left #bubble.has-question {
-    margin-right: -42px;
-    margin-bottom: 24px;
+    margin-right: calc(-42px * var(--char-scale, 1));
+    margin-bottom: min(calc(24px * var(--char-scale, 1)), 190px);
   }
   #mascot-bundle.bubble-right #bubble.has-question {
-    margin-left: -42px;
-    margin-bottom: 24px;
+    margin-left: calc(-42px * var(--char-scale, 1));
+    margin-bottom: min(calc(24px * var(--char-scale, 1)), 190px);
   }
   #mascot-bundle.bubble-left[data-peek="eye"] #bubble.has-question {
-    margin-right: -68px;
-    margin-bottom: 24px;
+    margin-right: calc(-68px * var(--char-scale, 1));
+    margin-bottom: min(calc(24px * var(--char-scale, 1)), 190px);
   }
   #mascot-bundle.bubble-right[data-peek="eye"] #bubble.has-question {
-    margin-left: -68px;
-    margin-bottom: 24px;
+    margin-left: calc(-68px * var(--char-scale, 1));
+    margin-bottom: min(calc(24px * var(--char-scale, 1)), 190px);
   }
   #mascot-bundle.bubble-left[data-peek="bust"] #bubble.has-question {
-    margin-right: -42px;
-    margin-bottom: 24px;
+    margin-right: calc(-42px * var(--char-scale, 1));
+    margin-bottom: min(calc(24px * var(--char-scale, 1)), 190px);
   }
   #mascot-bundle.bubble-right[data-peek="bust"] #bubble.has-question {
-    margin-left: -42px;
-    margin-bottom: 24px;
+    margin-left: calc(-42px * var(--char-scale, 1));
+    margin-bottom: min(calc(24px * var(--char-scale, 1)), 190px);
   }
   #mascot-bundle.bubble-left[data-peek="side"] #bubble.has-question {
-    margin-right: -190px;
+    margin-right: calc(-190px * var(--char-scale, 1));
     margin-bottom: 0;
     margin-top: 0;
   }
   #mascot-bundle.bubble-right[data-peek="side"] #bubble.has-question {
-    margin-left: -190px;
+    margin-left: calc(-190px * var(--char-scale, 1));
     margin-bottom: 0;
     margin-top: 0;
   }
   #mascot-bundle.bubble-left[data-peek="top"] #bubble.has-question {
-    margin-right: -68px;
+    margin-right: calc(-68px * var(--char-scale, 1));
     margin-bottom: 0;
-    margin-top: 22px;
+    margin-top: min(calc(22px * var(--char-scale, 1)), 190px);
   }
   #mascot-bundle.bubble-right[data-peek="top"] #bubble.has-question {
-    margin-left: -68px;
+    margin-left: calc(-68px * var(--char-scale, 1));
     margin-bottom: 0;
-    margin-top: 22px;
+    margin-top: min(calc(22px * var(--char-scale, 1)), 190px);
   }
   #mascot-bundle.bubble-left.full-body[data-peek="full"] #bubble.has-question {
-    margin-right: -54px;
-    margin-bottom: 196px;
+    margin-right: calc(-54px * var(--char-scale, 1));
+    margin-bottom: min(calc(196px * var(--char-scale, 1)), 190px);
   }
   #mascot-bundle.bubble-right.full-body[data-peek="full"] #bubble.has-question {
-    margin-left: -54px;
-    margin-bottom: 196px;
+    margin-left: calc(-54px * var(--char-scale, 1));
+    margin-bottom: min(calc(196px * var(--char-scale, 1)), 190px);
   }
   #stage.anchor-top #bubble.has-question {
     margin-bottom: 0;
-    margin-top: 22px;
+    margin-top: min(calc(22px * var(--char-scale, 1)), 190px);
   }
   #stage.anchor-left #bubble.has-question,
   #stage.anchor-right #bubble.has-question,
@@ -703,10 +593,6 @@
   #question-multi-submit[hidden],
   #question-form[hidden] {
     display: none !important;
-  }
-  #bubble.theme-pixel #question-badge {
-    border-radius: 0;
-    border: 1.5px solid #161a36;
   }
 
   #question-panel {
@@ -860,9 +746,7 @@
     font-size: 10.5px;
     color: #64748b;
   }
-  #question-step {
-    font-weight: 700;
-  }
+  #question-step { font-weight: 700; }
   #question-skip {
     border: none;
     background: transparent;
@@ -876,33 +760,17 @@
     transition: color 140ms ease-out, background-color 140ms ease-out;
   }
   #question-skip:hover { color: #0f172a; background: #f1f5f9; }
-
-  #bubble.theme-pixel .q-opt-btn,
-  #bubble.theme-pixel #question-input,
-  #bubble.theme-pixel #question-send,
-  #bubble.theme-pixel #question-multi-submit {
-    border-radius: 0;
-  }
-  #bubble.theme-pixel .q-opt-btn {
-    border: 2px solid #161a36;
-  }
 </style>
 </head>
 <body>
 <div id="stage" class="anchor-bottom">
   <div id="mascot-bundle" class="bubble-left">
     <div id="char-slot" class="orient-bottom" title="클릭: 모션/보이스 변경 · 우클릭: 후부키 스타일 전환">
-      <canvas id="vrm-canvas" width="360" height="360"></canvas>
-      <canvas id="toon3d-canvas" width="360" height="540"></canvas>
-      <canvas id="mmd-canvas" width="360" height="360"></canvas>
       <canvas id="live2d-canvas" width="360" height="360"></canvas>
-      <canvas id="pixel-canvas" width="90" height="90"></canvas>
-      <canvas id="sd-canvas" width="360" height="360"></canvas>
-      <canvas id="sprite2d-canvas" width="360" height="360"></canvas>
       <div id="pet-fx"></div>
     </div>
 
-    <div id="bubble" class="theme-anime">
+    <div id="bubble">
       <button id="btn-close" title="닫기">×</button>
       <div id="notif-meta" hidden>
         <span id="notif-source"></span>
@@ -928,104 +796,13 @@
 </div>
 
 <script type="module">
-import { VRM3DController } from "/vrm3d.js";
-import { Toon3DController } from "/toon3d.js";
-import { MMD3DController } from "/mmd3d.js";
 import { Live2DController } from "/live2d_ctrl.js";
-import { PixelDeformeController } from "/pixel_rig.js";
-import { SDChibiController } from "/sd_rig.js";
 import { FubukiVoicePlayer } from "/fubuki_voice.js";
 import { charToViseme, OneEuroFilter, DualConditionBlinkGate, VoiceNoiseGate, VISEME_SHAPES } from "/facial_filter.js";
 window.__FACIAL_FILTERS__ = { charToViseme, OneEuroFilter, DualConditionBlinkGate, VoiceNoiseGate, VISEME_SHAPES };
-const voicePlayer = new FubukiVoicePlayer();
 
-class Simple2DController {
-  constructor() {
-    this.canvas = null;
-    this.ctx = null;
-    this.cache = new Map();
-    this.img = null;
-    this.active = false;
-    this.rafId = null;
-    this.lastTs = 0;
-    this.totalTime = 0;
-    this.talking = false;
-    this.ptrX = 0;
-    this.ptrY = 0;
-    this.petLevel = 0;
-    this.petDir = 0;
-    this.poseIdx = 0;
-  }
-  attach(canvasEl) {
-    this.canvas = canvasEl;
-    this.ctx = canvasEl.getContext("2d", { alpha: true });
-  }
-  async _loadImg(url) {
-    if (this.cache.has(url)) return this.cache.get(url);
-    const im = await new Promise((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error(`Failed loading 2D sprite ${url}`));
-      el.src = url;
-    });
-    this.cache.set(url, im);
-    return im;
-  }
-  async preload(modelSpec) {
-    const urls = Object.values(modelSpec?.sprites || {}).filter(Boolean);
-    await Promise.all(urls.map((u) => this._loadImg(u).catch(() => null)));
-  }
-  async loadAndPlay(modelSpec, mood) {
-    const sprites = modelSpec?.sprites || {};
-    const url = sprites[mood] || sprites.happy || Object.values(sprites)[0];
-    if (!url) throw new Error("2D model has no sprites");
-    this.img = await this._loadImg(url);
-    this.active = true;
-    this.lastTs = performance.now();
-    this._render();
-    if (this.rafId === null) {
-      const tick = (now) => {
-        this.rafId = requestAnimationFrame(tick);
-        if (!this.active) return;
-        const elapsed = now - this.lastTs;
-        if (elapsed < 7.9) return;
-        const dt = Math.min(elapsed / 1000, 0.05);
-        this.lastTs = now;
-        this.totalTime += dt;
-        this._render();
-      };
-      this.rafId = requestAnimationFrame(tick);
-    }
-  }
-  setTalking(v) { this.talking = Boolean(v); }
-  setPointer(nx, ny) { this.ptrX = clampVal(nx || 0, -1.5, 1.5); this.ptrY = clampVal(ny || 0, -1.5, 1.5); }
-  setPetting(level, dir = 0) { this.petLevel = clampVal(level || 0, 0, 1); this.petDir = clampVal(dir || 0, -1, 1); }
-  cyclePose() { this.poseIdx = (this.poseIdx + 1) % 3; return "bounce"; }
-  stop() {
-    this.active = false;
-    this.talking = false;
-    if (this.rafId !== null) { cancelAnimationFrame(this.rafId); this.rafId = null; }
-  }
-  _render() {
-    if (!this.ctx || !this.img) return;
-    const W = 360, H = 360;
-    const ctx = this.ctx;
-    ctx.clearRect(0, 0, W, H);
-    const iw = this.img.naturalWidth || W;
-    const ih = this.img.naturalHeight || H;
-    const sc = Math.min((W - 20) / iw, (H - 16) / ih);
-    const dw = iw * sc;
-    const dh = ih * sc;
-    const t = this.totalTime;
-    const bob = (this.talking ? -Math.abs(Math.sin(t * 14)) * 5 : Math.sin(t * 2.5) * 2.5) - this.petLevel * 4;
-    const tilt = this.ptrX * 0.04 + this.petDir * this.petLevel * 0.08 + (this.poseIdx === 1 ? Math.sin(t * 5) * 0.05 : 0);
-    ctx.save();
-    ctx.translate(W / 2 + this.ptrX * 6, H + bob);
-    ctx.rotate(tilt);
-    ctx.drawImage(this.img, -dw / 2, -dh, dw, dh);
-    ctx.restore();
-  }
-}
+const voicePlayer = new FubukiVoicePlayer();
+const live2dCtrl = new Live2DController();
 
 const stage = document.getElementById("stage");
 const bundle = document.getElementById("mascot-bundle");
@@ -1042,34 +819,15 @@ const questionOptions = document.getElementById("question-options");
 const questionMultiSubmit = document.getElementById("question-multi-submit");
 const questionForm = document.getElementById("question-form");
 const questionInput = document.getElementById("question-input");
-const questionSend = document.getElementById("question-send");
 const questionStep = document.getElementById("question-step");
 const questionSkip = document.getElementById("question-skip");
-const vrmCanvas = document.getElementById("vrm-canvas");
-const toon3dCanvas = document.getElementById("toon3d-canvas");
-const mmdCanvas = document.getElementById("mmd-canvas");
 const live2dCanvas = document.getElementById("live2d-canvas");
-const pixelCanvas = document.getElementById("pixel-canvas");
-const sdCanvas = document.getElementById("sd-canvas");
-const sprite2dCanvas = document.getElementById("sprite2d-canvas");
 
-const vrmCtrl = new VRM3DController();
-const toon3dCtrl = new Toon3DController();
-const mmdCtrl = new MMD3DController();
-const live2dCtrl = new Live2DController();
-const pixelCtrl = new PixelDeformeController();
-const sdCtrl = new SDChibiController();
-const sprite2dCtrl = new Simple2DController();
-vrmCtrl.attach(vrmCanvas);
-toon3dCtrl.attach(toon3dCanvas);
-mmdCtrl.attach(mmdCanvas);
 live2dCtrl.attach(live2dCanvas);
-pixelCtrl.attach(pixelCanvas);
-sdCtrl.attach(sdCanvas);
-sprite2dCtrl.attach(sprite2dCanvas);
 
 let currentPayload = null;
 let currentAnchor = "bottom";
+let currentScale = 1.0;
 let isHovering = false;
 let isExiting = false;
 let dismissTimer = null;
@@ -1113,21 +871,8 @@ hitCanvas.width = HIT_GRID;
 hitCanvas.height = HIT_GRID;
 const hitCtx = hitCanvas.getContext("2d", { willReadFrequently: true });
 
-function activeCanvasEl() {
-  const k = currentPayload?.model?.kind;
-  if (k === "live2d") return live2dCanvas;
-  if (k === "toon3d" || k === "3d") return toon3dCanvas;
-  if (k === "sd") return sdCanvas;
-  if (k === "2d") return sprite2dCanvas;
-  if (k === "pixel") return pixelCanvas;
-  if (k === "mmd") return mmdCanvas;
-  if (k === "vrm") return vrmCanvas;
-  return null;
-}
-
 function reportHitmap(includeBubble = true) {
   if (isExiting || !currentPayload) return;
-  const c = activeCanvasEl();
   const cr = charSlot.getBoundingClientRect();
   const br = bubble.getBoundingClientRect();
   const noDragRects = [];
@@ -1139,18 +884,15 @@ function reportHitmap(includeBubble = true) {
   }
   const raw = new Uint8Array(HIT_GRID * HIT_GRID);
 
-  if (c && c.style.display !== "none" && c.width > 0 && c.height > 0) {
+  if (live2dCanvas && live2dCanvas.style.display !== "none" && live2dCanvas.width > 0 && live2dCanvas.height > 0) {
     try {
       hitCtx.clearRect(0, 0, HIT_GRID, HIT_GRID);
       hitCtx.save();
       hitCtx.translate(HIT_GRID / 2, HIT_GRID / 2);
-      const internalRot = (currentPayload?.framing_mode === "full" && currentPayload?.model?.kind === "sd");
-      if (!internalRot) {
-        if (currentAnchor === "left") hitCtx.rotate(Math.PI / 2);
-        else if (currentAnchor === "right") hitCtx.rotate(-Math.PI / 2);
-        else if (currentAnchor === "top") hitCtx.rotate(Math.PI);
-      }
-      hitCtx.drawImage(c, -HIT_GRID / 2, -HIT_GRID / 2, HIT_GRID, HIT_GRID);
+      if (currentAnchor === "left") hitCtx.rotate(Math.PI / 2);
+      else if (currentAnchor === "right") hitCtx.rotate(-Math.PI / 2);
+      else if (currentAnchor === "top") hitCtx.rotate(Math.PI);
+      hitCtx.drawImage(live2dCanvas, -HIT_GRID / 2, -HIT_GRID / 2, HIT_GRID, HIT_GRID);
       hitCtx.restore();
       const px = hitCtx.getImageData(0, 0, HIT_GRID, HIT_GRID).data;
       for (let i = 0; i < HIT_GRID * HIT_GRID; i++) {
@@ -1212,42 +954,21 @@ bubble.addEventListener("mouseleave", () => {
 });
 
 function setTalkingAll(v) {
-  vrmCtrl.setTalking(v);
-  toon3dCtrl.setTalking(v);
-  mmdCtrl.setTalking(v);
   live2dCtrl.setTalking(v);
-  pixelCtrl.setTalking(v);
-  sdCtrl.setTalking(v);
-  sprite2dCtrl.setTalking(v);
   if (!v) setVisemeAll(VISEME_SHAPES.sil);
 }
 
 function setVisemeAll(vShape) {
   const vs = vShape || VISEME_SHAPES.sil;
-  if (typeof vrmCtrl.setViseme === "function") vrmCtrl.setViseme(vs.viseme, vs.open, vs.width);
-  if (typeof toon3dCtrl.setViseme === "function") toon3dCtrl.setViseme(vs.viseme, vs.open, vs.width);
   if (typeof live2dCtrl.setViseme === "function") live2dCtrl.setViseme(vs.viseme, vs.open, vs.form);
-  if (typeof sdCtrl.setViseme === "function") sdCtrl.setViseme(vs.viseme, vs.open, vs.width);
 }
 
 function setPettingAll(level, dir) {
-  vrmCtrl.setPetting(level, dir);
-  toon3dCtrl.setPetting(level, dir);
-  mmdCtrl.setPetting(level, dir);
   live2dCtrl.setPetting(level, dir);
-  pixelCtrl.setPetting(level, dir);
-  sdCtrl.setPetting(level, dir);
-  sprite2dCtrl.setPetting(level, dir);
 }
 
 function setPointerAll(nx, ny) {
-  vrmCtrl.setPointer(nx, ny);
-  toon3dCtrl.setPointer(nx, ny);
-  mmdCtrl.setPointer(nx, ny);
   live2dCtrl.setPointer(nx, ny);
-  pixelCtrl.setPointer(nx, ny);
-  sdCtrl.setPointer(nx, ny);
-  sprite2dCtrl.setPointer(nx, ny);
 }
 
 let petEnergy = 0;
@@ -1283,8 +1004,13 @@ function currentVariant() {
   return "shirakami";
 }
 
+function clampVal(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+
 function spawnPetHeart(xPx, yPx) {
   if (!petFx) return;
+  const r = cachedSlotRect || charSlot.getBoundingClientRect();
+  const w = Math.max(120, r?.width || 360);
+  const h = Math.max(120, r?.height || 360);
   const el = document.createElement("div");
   el.className = "pet-heart" + (Math.random() < 0.28 ? " sparkle" : "");
   const v = currentVariant();
@@ -1294,14 +1020,12 @@ function spawnPetHeart(xPx, yPx) {
       ? ["👓", "🌽", "✨", "♥", "♪"]
       : ["🌽", "🦊", "♥", "✨", "♪"];
   el.textContent = glyphs[Math.floor(Math.random() * glyphs.length)];
-  el.style.left = `${Math.round(clampVal(xPx, 55, 305))}px`;
-  el.style.top = `${Math.round(clampVal(yPx, 18, 490))}px`;
-  el.style.setProperty("--drift", `${Math.round((Math.random() - 0.5) * 44)}px`);
+  el.style.left = `${Math.round(clampVal(xPx, w * 0.15, w * 0.85))}px`;
+  el.style.top = `${Math.round(clampVal(yPx, h * 0.05, h * 0.90))}px`;
+  el.style.setProperty("--drift", `${Math.round((Math.random() - 0.5) * 44 * currentScale)}px`);
   petFx.appendChild(el);
   setTimeout(() => el.remove(), 980);
 }
-
-function clampVal(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 function handlePointerAtClient(lx, ly, trackEnabled, patEnabled) {
   if (!currentPayload || isExiting) return;
@@ -1309,25 +1033,26 @@ function handlePointerAtClient(lx, ly, trackEnabled, patEnabled) {
   const r = cachedSlotRect;
   if (!r || r.width <= 0 || r.height <= 0) return;
 
-  const dx = lx - (r.left + r.width / 2);
-  const dy = ly - (r.top + r.height / 2);
+  const halfW = r.width / 2;
+  const halfH = r.height / 2;
+  const dx = lx - (r.left + halfW);
+  const dy = ly - (r.top + halfH);
   let rx = dx, ry = dy;
   const isFull = currentPayload.framing_mode === "full";
-  const internalRot = (isFull && currentPayload.model?.kind === "sd");
   if (currentAnchor === "top") { rx = -dx; ry = -dy; }
   else if (currentAnchor === "left") { rx = dy; ry = -dx; }
   else if (currentAnchor === "right") { rx = -dy; ry = dx; }
 
-  const nx = clampVal(rx / 180, -1.5, 1.5);
-  const ny = clampVal((ry + (isFull ? 95 : 35)) / 180, -1.5, 1.5);
+  const nx = clampVal(rx / Math.max(1, halfW), -1.5, 1.5);
+  const ny = clampVal((ry + r.height * (isFull ? 0.18 : 0.10)) / Math.max(1, halfH), -1.5, 1.5);
   if (trackEnabled) {
     const damp = 1.0 - 0.75 * petEnergy;
     setPointerAll(nx * damp, ny * damp);
   }
 
   if (patEnabled) {
-    const hx = (internalRot ? dx : rx) + r.width / 2;
-    const hy = (internalRot ? dy : ry) + r.height / 2;
+    const hx = rx + halfW;
+    const hy = ry + halfH;
     const u = hx / r.width;
     const v = hy / r.height;
     const peekTag = bundle.dataset.peek || (isFull ? "full" : "bust");
@@ -1339,8 +1064,8 @@ function handlePointerAtClient(lx, ly, trackEnabled, patEnabled) {
     else if (!isFull && peekTag === "eye") { vMin = 0.42; vMax = 0.98; }
     if (u >= uMin && u <= uMax && v >= vMin && v <= vMax) {
       if (lastPetX !== null && lastPetY !== null) {
-        const ddx = rx - lastPetX;
-        const ddy = ry - lastPetY;
+        const ddx = (rx - lastPetX) / Math.max(0.6, currentScale);
+        const ddy = (ry - lastPetY) / Math.max(0.6, currentScale);
         const stepDist = Math.hypot(ddx, ddy);
         if (stepDist >= 1.5 && stepDist <= 95) {
           const now = performance.now();
@@ -1349,7 +1074,7 @@ function handlePointerAtClient(lx, ly, trackEnabled, patEnabled) {
           petVelTarget = clampVal(ddx * 0.038, -1, 1);
           if (petEnergy > 0.25 && now - lastPetHeartTs >= 320) {
             lastPetHeartTs = now;
-            spawnPetHeart(lx - r.left, Math.max(24, (ly - r.top) - 18));
+            spawnPetHeart(lx - r.left, Math.max(16, (ly - r.top) - 18));
           }
           if (petEnergy > 0.58 && petVoiceArmed) {
             petVoiceArmed = false;
@@ -1383,17 +1108,19 @@ window.__PAT_STATE__ = function() {
     petDir: Math.round(petDir * 1000) / 1000,
     petVelTarget: Math.round(petVelTarget * 1000) / 1000,
     headZLive2D: Math.round((live2dCtrl._lastHeadZDeg || 0) * 100) / 100,
-    headZSD: Math.round((sdCtrl._lastHeadZDeg || 0) * 100) / 100,
   };
 };
 
 window.__TRIGGER_HEADPAT_TEST__ = function() {
+  const r = cachedSlotRect || charSlot.getBoundingClientRect();
+  const w = r?.width || 360;
+  const h = r?.height || 360;
   petTarget = 1.0;
   petVelTarget = 0.65;
   petHoldUntil = performance.now() + 900;
-  spawnPetHeart(138, 66);
-  spawnPetHeart(218, 54);
-  spawnPetHeart(178, 38);
+  spawnPetHeart(w * 0.38, h * 0.18);
+  spawnPetHeart(w * 0.60, h * 0.15);
+  spawnPetHeart(w * 0.49, h * 0.11);
 };
 
 function orientClassForAnchor(anchor) {
@@ -1416,7 +1143,7 @@ function typeText(fullText) {
   if (typingTimer) { clearInterval(typingTimer); typingTimer = null; }
   if (talkStopTimer) { clearTimeout(talkStopTimer); talkStopTimer = null; }
   summaryText.textContent = "";
-  const text = (fullText || "콘콘키츠네~! 완료됐어요! 🌽✨").trim();
+  const text = (fullText || "콘콘키츠네~! 새 알림이 왔어요! 🌽").trim();
   const chars = Array.from(text);
   let i = 0;
   setTalkingAll(chars.length > 0);
@@ -1429,10 +1156,8 @@ function typeText(fullText) {
       typingTimer = null;
       talkStopTimer = setTimeout(() => {
         talkStopTimer = null;
-        if (!voicePlayer.lastSample?.playing || !voicePlayer.lastSample?.hasSignal) {
-          setTalkingAll(false);
-        }
-      }, 380);
+        setTalkingAll(false);
+      }, 260);
     }
   }, 28);
 }
@@ -1473,16 +1198,9 @@ async function preloadAllModels() {
     for (const m of list) {
       if (preloadPaused) break;
       if (preloadedIds.has(m.id)) continue;
+      if (m.kind !== "live2d") continue;
       try {
-        if (m.kind === "live2d") {
-          await live2dCtrl.preload(m);
-        }
-        else if (m.kind === "toon3d" || m.kind === "3d") await toon3dCtrl.preload(m);
-        else if (m.kind === "sd") await sdCtrl.preload(m);
-        else if (m.kind === "2d") await sprite2dCtrl.preload(m);
-        else if (m.kind === "vrm") await vrmCtrl.preload(m);
-        else if (m.kind === "pixel") await pixelCtrl.preload(m);
-        else if (m.kind === "mmd") await mmdCtrl.preload(m);
+        await live2dCtrl.preload(m);
         preloadedIds.add(m.id);
       } catch (err) {
         console.warn("[preload] failed:", m.id, err && err.message || err);
@@ -1794,13 +1512,7 @@ function triggerExit() {
   exitTimer = setTimeout(() => {
     exitTimer = null;
     if (!isExiting) return;
-    vrmCtrl.stop();
-    toon3dCtrl.stop();
-    mmdCtrl.stop();
     live2dCtrl.stop();
-    pixelCtrl.stop();
-    sdCtrl.stop();
-    sprite2dCtrl.stop();
     petEnergy = 0;
     petTarget = 0;
     petDir = 0;
@@ -1820,6 +1532,7 @@ window.showMascot = async function(payload) {
   preloadPaused = true;
   clearPendingTimers();
   voicePlayer.stop();
+  live2dCtrl.setAudioLipSync(false, 0, 0);
   petVoiceArmed = true;
   activeQuestion = null;
   questionStepIdx = 0;
@@ -1835,6 +1548,11 @@ window.showMascot = async function(payload) {
   if (typeof payload.voice_enabled === "boolean" || typeof payload.voice_volume === "number") {
     voicePlayer.setSettings(payload.voice_enabled, payload.voice_volume);
   }
+  const scalePct = clampVal(Number(payload.mascot_scale ?? 100) || 100, 60, 150);
+  currentScale = scalePct / 100.0;
+  bundle.style.setProperty("--char-scale", String(currentScale));
+  live2dCtrl.setDisplayScale(currentScale);
+
   const model = payload.model;
   const hasQuestion = Boolean(payload.question && typeof payload.question === "object");
   const mood = payload.mood || (hasQuestion ? "explain" : "happy");
@@ -1857,30 +1575,17 @@ window.showMascot = async function(payload) {
     : motion === "edge_hang_top" ? "top"
     : "bust"
   );
-  bundle.dataset.kind = model.kind || "live2d";
+  bundle.dataset.kind = "live2d";
   stage.className = `anchor-${anchor}`;
-  bubble.className = `theme-${model.theme || model.style || "anime"}`;
+  bubble.className = "";
   bubble.dataset.persona = model.persona || "fubuki";
   const midLow = String(model.id || "").toLowerCase();
   bubble.dataset.variant = model.variant || (midLow.includes("kurokami") ? "kurokami" : (midLow.includes("glasses") ? "glasses" : "shirakami"));
   bundle.className = `${side === "right" ? "bubble-right" : "bubble-left"}${isFull ? " full-body" : ""} pre-slide-${anchor}`;
   charSlot.className = `${orientClassForAnchor(anchor)}${isFull ? " full-body" : ""}`;
 
-  // Hide all renderers first
-  vrmCanvas.style.display = "none";
-  toon3dCanvas.style.display = "none";
-  mmdCanvas.style.display = "none";
   live2dCanvas.style.display = "none";
-  pixelCanvas.style.display = "none";
-  sdCanvas.style.display = "none";
-  sprite2dCanvas.style.display = "none";
-  vrmCtrl.stop();
-  toon3dCtrl.stop();
-  mmdCtrl.stop();
   live2dCtrl.stop();
-  pixelCtrl.stop();
-  sdCtrl.stop();
-  sprite2dCtrl.stop();
   petEnergy = 0;
   petTarget = 0;
   petDir = 0;
@@ -1890,68 +1595,15 @@ window.showMascot = async function(payload) {
   setPettingAll(0, 0);
   if (petFx) petFx.innerHTML = "";
 
-  const text = (payload.summary || payload.greeting || "콘콘키츠네~! 완료됐어요! 🌽✨").trim();
+  const text = (payload.summary || payload.greeting || "콘콘키츠네~! 새 알림이 왔어요! 🌽").trim();
 
-  if (model.kind === "vrm") {
-    vrmCanvas.style.display = "block";
-    try {
-      await vrmCtrl.loadAndPlay(model, mood, motion, side, anchor);
-    } catch (err) {
-      console.error("VRM load error:", err);
-      vrmCanvas.style.display = "none";
-    }
-  } else if (model.kind === "toon3d" || model.kind === "3d") {
-    toon3dCanvas.style.display = "block";
-    try {
-      await toon3dCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
-      if (payload.pose && typeof toon3dCtrl.setPose === "function") {
-        toon3dCtrl.setPose(payload.pose);
-      }
-    } catch (err) {
-      console.error("Toon3D load error:", err);
-      toon3dCanvas.style.display = "none";
-    }
-  } else if (model.kind === "mmd") {
-    mmdCanvas.style.display = "block";
-    try {
-      await mmdCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
-    } catch (err) {
-      console.error("MMD load error:", err);
-      mmdCanvas.style.display = "none";
-    }
-  } else if (model.kind === "live2d") {
-    live2dCanvas.style.display = "block";
-    try {
-      await live2dCtrl.loadAndPlay({ ...model, isQuestion: hasQuestion }, mood, motion, side, anchor, framingMode);
-      live2dCtrl.setQuestionMode(hasQuestion);
-    } catch (err) {
-      console.error("Live2D load error:", err && (err.message || (err.target && err.target.src) || err));
-      live2dCanvas.style.display = "none";
-    }
-  } else if (model.kind === "pixel") {
-    pixelCanvas.style.display = "block";
-    try {
-      await pixelCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
-    } catch (err) {
-      console.error("Pixel rig error:", err);
-      pixelCanvas.style.display = "none";
-    }
-  } else if (model.kind === "sd") {
-    sdCanvas.style.display = "block";
-    try {
-      await sdCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
-    } catch (err) {
-      console.error("SD rig error:", err);
-      sdCanvas.style.display = "none";
-    }
-  } else if (model.kind === "2d") {
-    sprite2dCanvas.style.display = "block";
-    try {
-      await sprite2dCtrl.loadAndPlay(model, mood);
-    } catch (err) {
-      console.error("2D sprite error:", err);
-      sprite2dCanvas.style.display = "none";
-    }
+  live2dCanvas.style.display = "block";
+  try {
+    await live2dCtrl.loadAndPlay({ ...model, isQuestion: hasQuestion }, mood, motion, side, anchor, framingMode);
+    live2dCtrl.setQuestionMode(hasQuestion);
+  } catch (err) {
+    console.error("Live2D load error:", err && (err.message || (err.target && err.target.src) || err));
+    live2dCanvas.style.display = "none";
   }
 
   preloadedIds.add(model.id);
@@ -1987,9 +1639,7 @@ window.showMascot = async function(payload) {
   if (isExiting || currentPayload !== payload) return;
 
   bundle.classList.remove(`pre-slide-${anchor}`);
-  if (!(model.kind === "vrm" && motion === "taskbar_climb")) {
-    bundle.classList.add(`slide-in-${anchor}`);
-  }
+  bundle.classList.add(`slide-in-${anchor}`);
   void bubble.offsetWidth;
   bubble.classList.add("pop-in");
 
@@ -1998,10 +1648,10 @@ window.showMascot = async function(payload) {
   reportHitmap(hasQuestion);
   hitmapTimer = setTimeout(() => { hitmapTimer = null; refreshSlotRect(); reportHitmap(true); }, 420);
 
-  if (payload.play_voice !== false && model.kind === "live2d") {
+  if (payload.play_voice !== false) {
     voicePlayer.playForEvent({
       modelSpec: model,
-      category: hasQuestion ? "question" : mood,
+      category: payload.voice_category || (hasQuestion ? "question" : mood),
       clipId: payload.voice_id || null,
     }).catch(() => {});
   }
@@ -2010,19 +1660,16 @@ window.showMascot = async function(payload) {
     setTalkingAll(true);
     talkStopTimer = setTimeout(() => {
       talkStopTimer = null;
-      if (!voicePlayer.lastSample?.playing || !voicePlayer.lastSample?.hasSignal) {
-        setTalkingAll(false);
-      }
+      setTalkingAll(false);
     }, 900);
     scheduleDismiss(0);
   } else {
-    // Type concise 1-sentence speech synced to lip-sync!
     typeStartTimer = setTimeout(() => { typeStartTimer = null; typeText(text); }, 220);
     scheduleDismiss(payload.duration_ms ?? 11000);
   }
 };
 
-// Click character -> cycle rigged motion/expression! (suppressed right after a drag!)
+// Click character -> cycle rigged motion/expression & voice! (suppressed right after a drag!)
 window.__SUPPRESS_NEXT_CLICK__ = false;
 charSlot.addEventListener("click", () => {
   if (window.__SUPPRESS_NEXT_CLICK__) {
@@ -2030,70 +1677,10 @@ charSlot.addEventListener("click", () => {
     return;
   }
   if (!currentPayload) return;
-  const k = currentPayload.model.kind;
-  if (k === "vrm") vrmCtrl.cyclePose();
-  else if (k === "toon3d" || k === "3d") {
-    const pose = toon3dCtrl.cyclePose();
-    fetch("/api/sync_state", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ walk_pose: pose }),
-    }).catch(() => {});
-  }
-  else if (k === "mmd") mmdCtrl.cyclePose();
-  else if (k === "live2d") {
-    live2dCtrl.cycleMotion();
-    voicePlayer.playInteraction(currentPayload.model, "tap");
-  }
-  else if (k === "pixel") pixelCtrl.cyclePose();
-  else if (k === "2d") sprite2dCtrl.cyclePose();
-  else if (k === "sd") {
-    const preOff = sdCtrl.getHeadGlobalOffsetToFull();
-    const res = sdCtrl.cyclePose();
-    if (res === "bust_lean") bundle.dataset.peek = "bust";
-    else if (res === "full_body") {
-      bundle.dataset.peek = "full";
-      currentAnchor = "bottom";
-      stage.className = "anchor-bottom";
-      charSlot.className = `orient-bottom${currentPayload.framing_mode === "full" ? " full-body" : ""}`;
-      refreshSlotRect();
-      fetch("/api/sync_state", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ release_peek: true, dx: preOff.dx, dy: preOff.dy }),
-      }).catch(() => {});
-    }
-  }
+  live2dCtrl.cycleMotion();
+  voicePlayer.playInteraction(currentPayload.model, "tap");
   setTimeout(() => reportHitmap(true), 120);
 });
-
-window.setWalkState = function(walking, dir = 1) {
-  toon3dCtrl.setWalkState(Boolean(walking), Number(dir) || 1);
-  sdCtrl.setWalkState(false, Number(dir) || 1);
-};
-
-window.setDragState = function(dragging, vx = 0) {
-  toon3dCtrl.setDragState(Boolean(dragging), Number(vx) || 0);
-  sdCtrl.setDragState(Boolean(dragging), Number(vx) || 0);
-};
-
-window.releasePeekToFullBody = function() {
-  if (!currentPayload) return;
-  if (currentPayload.model.kind === "sd") {
-    sdCtrl.releasePeekToFullBody();
-  }
-  currentAnchor = "bottom";
-  stage.className = "anchor-bottom";
-  const isFull = currentPayload.framing_mode === "full";
-  bundle.dataset.peek = isFull ? "full" : "bust";
-  charSlot.className = `orient-bottom${isFull ? " full-body" : ""}`;
-  refreshSlotRect();
-  reportHitmap(true);
-};
-
-window.setDragDetachedUpright = function() {
-  window.releasePeekToFullBody();
-};
 
 window.setBustEdgeAnchor = function(anchor, side) {
   if (!currentPayload) return;
@@ -2110,7 +1697,7 @@ window.setBustEdgeAnchor = function(anchor, side) {
   reportHitmap(true);
 };
 
-// Right-click character -> switch style!
+// Right-click character -> switch Fubuki style!
 charSlot.addEventListener("contextmenu", (e) => {
   e.preventDefault();
   fetch("/api/next_style", { method: "POST" }).catch(() => {});
@@ -2127,8 +1714,6 @@ window.addEventListener("mousemove", (e) => {
   lastNativeMoveTs = performance.now();
   handlePointerAtClient(e.clientX, e.clientY, true, true);
 });
-
-// Bubble dragging is driven natively at 125Hz in app/mascot_app.py for zero-latency cross-monitor drags!
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
@@ -2148,7 +1733,6 @@ window.__FPS_STATS__ = { fps: 0, maxFPS: 120, samples: 0, activeMaxFPS: 120 };
   const _fpsLoop = (now) => {
     const dt = now - _lastFpsTs;
     _lastFpsTs = now;
-    // Continuous 120 FPS critically-damped head-patting spring physics (zero 55ms sawtooth!)
     const pdt = clampVal((now - lastPetStepTs) / 1000, 0.001, 0.05);
     lastPetStepTs = now;
     if (now > petHoldUntil) {
@@ -2171,17 +1755,13 @@ window.__FPS_STATS__ = { fps: 0, maxFPS: 120, samples: 0, activeMaxFPS: 120 };
       setPettingAll(petEnergy, petDir);
       lastPatWasActive = patNowActive;
     }
-    if (currentPayload && !isExiting && currentPayload.model?.kind === "live2d") {
+    if (currentPayload && !isExiting) {
       const vs = voicePlayer.sampleLipSync(pdt);
       if (vs.playing && vs.hasSignal) {
         live2dCtrl.setAudioLipSync(true, vs.open, vs.form);
-        live2dCtrl.setTalking(true);
         _voiceWasDriving = true;
       } else if (_voiceWasDriving) {
         live2dCtrl.setAudioLipSync(false, 0, 0);
-        if (!typingTimer && !talkStopTimer) {
-          live2dCtrl.setTalking(false);
-        }
         _voiceWasDriving = false;
       }
     } else if (_voiceWasDriving) {
@@ -2194,30 +1774,23 @@ window.__FPS_STATS__ = { fps: 0, maxFPS: 120, samples: 0, activeMaxFPS: 120 };
       const avg = _frameTimes.reduce((a, b) => a + b, 0) / _frameTimes.length;
       window.__FPS_STATS__.fps = Math.round((1000 / Math.max(avg, 0.1)) * 10) / 10;
       window.__FPS_STATS__.samples = _frameTimes.length;
-      const ek = currentPayload?.model?.kind;
-      const activeTicker =
-        (ek === "live2d" && live2dCtrl.app?.ticker) ||
-        (ek === "sd" && sdCtrl.app?.ticker) ||
-        null;
+      const activeTicker = live2dCtrl.app?.ticker || null;
       window.__FPS_STATS__.activeMaxFPS = activeTicker ? activeTicker.maxFPS : 120;
     }
     requestAnimationFrame(_fpsLoop);
   };
   requestAnimationFrame(_fpsLoop);
 }
-// Debug hook to force blink / gaze / pose cleanly in off-screen tests
-window.__CAPTURE_TOON3D_THUMB__ = async function(modelSpec) {
-  return await toon3dCtrl.renderBustThumbDataURL(modelSpec, 320, 200);
-};
-window.__DEBUG_CTRLS__ = { live2dCtrl, sdCtrl, toon3dCtrl, pixelCtrl, mmdCtrl, vrmCtrl, sprite2dCtrl, voicePlayer };
+
+window.__DEBUG_CTRLS__ = { live2dCtrl, voicePlayer };
 window.__VOICE_STATE__ = () => voicePlayer.getState();
 window.setVoiceSettings = (enabled, volumePct) => voicePlayer.setSettings(enabled, volumePct);
 window.playFubukiVoiceSample = (modelSpec, category) => voicePlayer.playForEvent({
   modelSpec: modelSpec || currentPayload?.model,
-  category: category || "happy",
+  category: category || "greeting",
   force: true,
 });
-window.__DEBUG_STATE__ = () => ({ isExiting, isHovering, dismissDeferredByHover, dismissDeadline, currentAnchor, currentModelId: currentPayload?.model?.id || null });
+window.__DEBUG_STATE__ = () => ({ isExiting, isHovering, dismissDeferredByHover, dismissDeadline, currentAnchor, currentScale, currentModelId: currentPayload?.model?.id || null });
 window.__QUESTION_STATE__ = () => ({
   active: hasPendingQuestion(),
   questionId: activeQuestion?.question_id || null,

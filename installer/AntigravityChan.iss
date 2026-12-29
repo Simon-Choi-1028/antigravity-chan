@@ -1,7 +1,7 @@
 #define MyAppName "알림 허브 · 후부키 에디션 (Antigravity-chan)"
 #define MyAppShort "Antigravity-chan"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.3.0"
+  #define MyAppVersion "1.4.0"
 #endif
 #define MyAppPublisher "Simon-Choi-1028"
 #define MyAppURL "https://github.com/Simon-Choi-1028/antigravity-chan"
@@ -38,6 +38,13 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "바탕화면에 알림 허브 바로가기 만들기"; GroupDescription: "추가 옵션:"
 Name: "startup"; Description: "Windows 시작 시 트레이에 자동 실행"; GroupDescription: "추가 옵션:"; Flags: unchecked
+
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\_internal\models"
+Type: filesandordirs; Name: "{app}\models"
+Type: filesandordirs; Name: "{app}\_internal\app\web"
+Type: filesandordirs; Name: "{app}\app\web"
+Type: filesandordirs; Name: "{app}\custom_models"
 
 [Files]
 Source: "..\dist\Antigravity-chan\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
