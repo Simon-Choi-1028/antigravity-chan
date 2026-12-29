@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSlider,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -213,6 +214,24 @@ QCheckBox::indicator:checked {
     background-color: #0284c7;
     border-color: #38bdf8;
     image: url("__CHECK_ICON_PATH__");
+}
+QSlider::groove:horizontal {
+    height: 6px;
+    background-color: #0f172a;
+    border: 1px solid #334155;
+    border-radius: 3px;
+}
+QSlider::sub-page:horizontal {
+    background-color: #0284c7;
+    border-radius: 3px;
+}
+QSlider::handle:horizontal {
+    width: 16px;
+    height: 16px;
+    margin: -6px 0;
+    border-radius: 8px;
+    background-color: #38bdf8;
+    border: 2px solid #f8fafc;
 }
 QComboBox, QLineEdit {
     background-color: #0f172a;
@@ -457,8 +476,9 @@ class ControlPanelWindow(QMainWindow):
         autostart_cmd: str,
         app_icon: QIcon | None = None,
         on_install_hooks: Callable[[], str] | None = None,
-        app_version: str = "1.1.0",
+        app_version: str = "1.2.0",
         on_check_update: Callable[[bool], None] | None = None,
+        on_preview_voice: Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
         self._get_models = get_models
@@ -475,13 +495,14 @@ class ControlPanelWindow(QMainWindow):
         self._on_install_hooks = on_install_hooks
         self._app_version = app_version
         self._on_check_update = on_check_update
+        self._on_preview_voice = on_preview_voice
 
         self._cards: list[ModelCard] = []
         self._src_checks: dict[str, QCheckBox] = {}
         self._building = False
 
-        self.setWindowTitle(f"안티그래비티-쨩 제어판 v{app_version}")
-        self.resize(880, 650)
+        self.setWindowTitle(f"홀로라이브 후부키 마스코트 제어판 v{app_version}")
+        self.resize(880, 680)
         if app_icon and not app_icon.isNull():
             self.setWindowIcon(app_icon)
         self.setStyleSheet(QSS.replace("__CHECK_ICON_PATH__", (root_dir / "app" / "web" / "check_white.svg").as_posix()))
@@ -498,7 +519,7 @@ class ControlPanelWindow(QMainWindow):
         header.setObjectName("header")
         h_lay = QHBoxLayout(header)
         h_lay.setContentsMargins(20, 14, 20, 14)
-        title = QLabel(f"✨ 안티그래비티-쨩 제어판  v{app_version}")
+        title = QLabel(f"🦊 홀로라이브 후부키 마스코트 제어판  v{app_version}")
         title.setObjectName("title")
         h_lay.addWidget(title)
         h_lay.addSpacing(10)
@@ -517,8 +538,8 @@ class ControlPanelWindow(QMainWindow):
 
         # Tabs
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_models_tab(), "🎭 캐릭터 · 스타일")
-        self.tabs.addTab(self._build_settings_tab(), "⚙️ 알림 · 인터랙션")
+        self.tabs.addTab(self._build_models_tab(), "🎭 후부키 모델 · 스타일")
+        self.tabs.addTab(self._build_settings_tab(), "⚙️ 알림 · 보이스 · 인터랙션")
         main_lay.addWidget(self.tabs, 1)
 
         # Footer quick-test bar
@@ -531,7 +552,7 @@ class ControlPanelWindow(QMainWindow):
         msg_lbl = QLabel("테스트 대사")
         msg_lbl.setStyleSheet("color:#94a3b8; font-weight:700;")
         msg_row.addWidget(msg_lbl)
-        self.msg_input = QLineEdit("요청하신 작업이 완료되었어요! ✨")
+        self.msg_input = QLineEdit("콘콘키츠네~! 요청하신 작업 다 끝났어요! 🌽✨")
         self.msg_input.setPlaceholderText("말풍선에 띄울 테스트 메시지를 입력하세요")
         msg_row.addWidget(self.msg_input, 1)
         f_lay.addLayout(msg_row)
@@ -539,14 +560,12 @@ class ControlPanelWindow(QMainWindow):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(6)
         quick_defs = [
-            ("✨ 안티그래비티", {"persona": "antigravity", "mood": "happy"}),
-            ("🟢 코덱스", {"persona": "codex", "mood": "explain"}),
-            ("🟠 클로드코드", {"persona": "claude", "mood": "explain"}),
+            ("🌽 백여우 후부키", {"model_id": "fubuki-live2d", "mood": "happy"}),
+            ("👓 안경 후부키", {"model_id": "fubuki-glasses-live2d", "mood": "explain"}),
+            ("🖤 쿠로카미", {"model_id": "fubuki-kurokami-live2d", "mood": "happy"}),
             ("👀 창 위 빼꼼", {"motion": "window_top_peek", "mood": "happy"}),
-            ("🚶 3D 산책", {"motion": "taskbar_walk", "mood": "happy"}),
-            ("💃 3D 춤 테스트", {"motion": "taskbar_walk", "pose": "dance", "mood": "happy", "summary": "3D 관절·춤 동작 테스트 중이에요! 💃✨"}),
-            ("🐉 히스이", {"model_id": "hisui-tenya", "motion": "taskbar_bust_lean", "mood": "happy"}),
-            ("🦊 후부키", {"model_id": "fubuki-live2d", "mood": "happy"}),
+            ("🖐️ 손만 빼꼼", {"motion": "taskbar_eye_peek", "mood": "happy"}),
+            ("💦 야바이!", {"mood": "panic", "summary": "야바이~! 에러가 났어요, 잠깐 확인해주세요! 💦"}),
         ]
         for label, extra in quick_defs:
             b = QPushButton(label)
@@ -567,15 +586,15 @@ class ControlPanelWindow(QMainWindow):
         lay.setSpacing(10)
 
         top = QHBoxLayout()
-        self.chk_random = QCheckBox("🎲 매번 랜덤 스타일")
+        self.chk_random = QCheckBox("🎲 매번 랜덤 후부키")
         self.chk_random.toggled.connect(self._on_random_toggled)
         top.addWidget(self.chk_random)
         top.addSpacing(14)
 
-        self.btn_bust = QPushButton("상반신 모드")
+        self.btn_bust = QPushButton("상반신 모드 (권장)")
         self.btn_bust.setProperty("class", "seg")
         self.btn_bust.clicked.connect(lambda: self._on_framing_clicked("bust"))
-        self.btn_full = QPushButton("전신 모드 (기본)")
+        self.btn_full = QPushButton("확대 모드")
         self.btn_full.setProperty("class", "seg")
         self.btn_full.clicked.connect(lambda: self._on_framing_clicked("full"))
         top.addWidget(self.btn_bust)
@@ -590,7 +609,7 @@ class ControlPanelWindow(QMainWindow):
         top.addWidget(btn_folder)
         lay.addLayout(top)
 
-        hint = QLabel("💡 3D 카툰 모델은 작업표시줄 위를 자연스럽게 산책하고, 2D 모델은 손만 빼꼼·창 상단 빼꼼으로 등장해요! (커스텀 Live2D · MMD · VRM · GLB · 2D 추가 지원)")
+        hint = QLabel("💡 기본 내장 3종은 모두 홀로라이브 시라카미 후부키 Live2D(백여우 · 만능 안경 · 쿠로카미) 전용으로 튜닝되어 있으며, 전용 보이스 39종과 실시간 립싱크를 지원합니다.")
         hint.setProperty("class", "hint")
         lay.addWidget(hint)
 
@@ -610,6 +629,38 @@ class ControlPanelWindow(QMainWindow):
         outer = QVBoxLayout(tab)
         outer.setContentsMargins(18, 14, 18, 10)
         outer.setSpacing(12)
+
+        # Voice settings
+        sec_voice = QFrame()
+        sec_voice.setProperty("class", "section")
+        v_lay = QVBoxLayout(sec_voice)
+        v_lay.setContentsMargins(16, 14, 16, 14)
+        v_lay.setSpacing(9)
+        vt = QLabel("🔊 후부키 보이스 & 립싱크")
+        vt.setProperty("class", "section-title")
+        v_lay.addWidget(vt)
+
+        self.chk_voice = QCheckBox("🎤 알림 · 클릭 · 쓰다듬기 시 후부키 음성 재생 (WebAudio 실시간 립싱크)")
+        self.chk_voice.toggled.connect(lambda c: self._patch_if_ready({"voice_enabled": bool(c)}))
+        v_lay.addWidget(self.chk_voice)
+
+        vol_row = QHBoxLayout()
+        vol_row.setSpacing(10)
+        vol_row.addWidget(QLabel("볼륨"))
+        self.sld_volume = QSlider(Qt.Orientation.Horizontal)
+        self.sld_volume.setRange(0, 100)
+        self.sld_volume.setValue(75)
+        self.sld_volume.valueChanged.connect(self._on_volume_changed)
+        vol_row.addWidget(self.sld_volume, 1)
+        self.lbl_volume = QLabel("75%")
+        self.lbl_volume.setFixedWidth(40)
+        self.lbl_volume.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        vol_row.addWidget(self.lbl_volume)
+        self.btn_voice_sample = QPushButton("🔊 보이스 미리듣기")
+        self.btn_voice_sample.clicked.connect(self._handle_preview_voice)
+        vol_row.addWidget(self.btn_voice_sample)
+        v_lay.addLayout(vol_row)
+        outer.addWidget(sec_voice)
 
         # Notification sources
         sec_src = QFrame()
@@ -648,7 +699,7 @@ class ControlPanelWindow(QMainWindow):
         self.chk_tracking.toggled.connect(lambda c: self._patch_if_ready({"mouse_tracking": bool(c)}))
         i_lay.addWidget(self.chk_tracking)
 
-        self.chk_patting = QCheckBox("🖐️ 머리 쓰다듬기 반응 (머리 위를 좌우로 문지르면 하트 · 기쁨 표정)")
+        self.chk_patting = QCheckBox("🖐️ 머리 쓰다듬기 반응 (백여우/안경: 행복 · 쿠로카미: 츤데레 뾰루퉁)")
         self.chk_patting.toggled.connect(lambda c: self._patch_if_ready({"head_patting": bool(c)}))
         i_lay.addWidget(self.chk_patting)
 
@@ -707,6 +758,17 @@ class ControlPanelWindow(QMainWindow):
         outer.addStretch()
         return tab
 
+    def _on_volume_changed(self, value: int) -> None:
+        val = max(0, min(100, int(value)))
+        self.lbl_volume.setText(f"{val}%")
+        self._patch_if_ready({"voice_volume": val})
+
+    def _handle_preview_voice(self) -> None:
+        if self._on_preview_voice is not None:
+            self._on_preview_voice()
+        else:
+            self._emit_test(None, "happy")
+
     def _patch_if_ready(self, patch: dict[str, Any]) -> None:
         if self._building:
             return
@@ -717,12 +779,12 @@ class ControlPanelWindow(QMainWindow):
         try:
             s = self._get_settings()
             models = self._get_models()
-            self.status_pill.setText(f"대기 중 · {len(models)}개 모델 준비됨")
+            self.status_pill.setText(f"대기 중 · 후부키 {len(models)}종 준비됨")
 
             model_mode = s.get("model_mode", "random")
             self.chk_random.setChecked(model_mode == "random")
 
-            frame_mode = s.get("framing_mode", "full")
+            frame_mode = s.get("framing_mode", "bust")
             self.btn_bust.setProperty("active", "true" if frame_mode == "bust" else "false")
             self.btn_full.setProperty("active", "true" if frame_mode == "full" else "false")
             self.btn_bust.style().unpolish(self.btn_bust); self.btn_bust.style().polish(self.btn_bust)
@@ -742,6 +804,12 @@ class ControlPanelWindow(QMainWindow):
                 card.clicked.connect(self._on_card_clicked)
                 self.grid.addWidget(card, idx // 3, idx % 3)
                 self._cards.append(card)
+
+            # Voice settings
+            self.chk_voice.setChecked(bool(s.get("voice_enabled", True)))
+            vol = max(0, min(100, int(s.get("voice_volume", 75))))
+            self.sld_volume.setValue(vol)
+            self.lbl_volume.setText(f"{vol}%")
 
             # Notification sources
             sources = s.get("sources") or {}
@@ -866,7 +934,7 @@ class ControlPanelWindow(QMainWindow):
 
     def _emit_question_test(self) -> None:
         prompt = (self.msg_input.text() or "테스트 작업을 어떤 방식으로 진행할까요?").strip()
-        if prompt == "요청하신 작업이 완료되었어요! ✨":
+        if prompt == "콘콘키츠네~! 요청하신 작업 다 끝났어요! 🌽✨":
             prompt = "테스트 작업을 어떤 방식으로 진행할까요?"
         self._on_trigger(
             {
@@ -881,7 +949,7 @@ class ControlPanelWindow(QMainWindow):
                     "kind": "choice",
                     "agent": "Antigravity",
                     "persona": "antigravity",
-                    "badge": "질문 테스트",
+                    "badge": "질문 테스트 · 후부키",
                     "is_demo": True,
                     "questions": [
                         {

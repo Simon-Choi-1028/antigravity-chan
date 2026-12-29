@@ -475,40 +475,120 @@ class TestSecurityAndCustomModels(unittest.TestCase):
             self.assertFalse(discovered["cust-2d"]["supportsFullBody"])
             self.assertFalse(discovered["cust-2d"]["canWalk"])
 
-    def test_all_13_builtin_thumbs_are_320x200_rgba(self) -> None:
+    def test_only_3_fubuki_builtin_models_and_thumbs(self) -> None:
         reg = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))
-        self.assertEqual(len(reg["models"]), 13)
+        ids = [m["id"] for m in reg["models"]]
+        self.assertEqual(ids, ["fubuki-live2d", "fubuki-glasses-live2d", "fubuki-kurokami-live2d"])
         for m in reg["models"]:
+            self.assertIn(m.get("variant"), ("shirakami", "glasses", "kurokami"))
+            self.assertIn(m.get("voiceProfile"), ("shirakami", "glasses", "kurokami"))
+            greets = m.get("greetings") or {}
+            for mood_key in ("happy", "explain", "question", "panic"):
+                self.assertTrue(greets.get(mood_key), f"{m['id']} missing greetings[{mood_key}]")
             tp = ROOT / "models" / m["id"] / "thumb.png"
             self.assertTrue(tp.exists(), f"Missing {tp}")
             with Image.open(tp) as im:
                 self.assertEqual(im.mode, "RGBA", m["id"])
                 self.assertEqual(im.size, (320, 200), m["id"])
                 self.assertIsNotNone(im.getbbox(), f"Empty alpha box on {m['id']}")
+        for gone in (
+            "antigravity-3d", "antigravity-a", "antigravity-b",
+            "claude-3d", "claude-a", "claude-b",
+            "codex-3d", "codex-a", "codex-b", "hisui-tenya",
+        ):
+            self.assertFalse((ROOT / "models" / gone).exists(), f"Deleted model dir still exists: {gone}")
+        self.assertFalse((ROOT / "assets").exists(), "Legacy assets/ dir should be removed")
+        with mock.patch.object(mascot_app, "CUSTOM_MODELS_DIR", ROOT / "models"):
+            loaded_ids = [m["id"] for m in mascot_app.load_models()]
+        self.assertEqual(loaded_ids, ["fubuki-live2d", "fubuki-glasses-live2d", "fubuki-kurokami-live2d"])
 
-    def test_sd_face_parts_have_zero_uncovered_eyes_and_separated_mouth(self) -> None:
-        reg = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))
-        sd_models = [m for m in reg["models"] if m.get("kind") == "sd"]
-        self.assertEqual(len(sd_models), 7)
-        for m in sd_models:
-            parts = ROOT / "models" / m["id"] / "parts"
-            with Image.open(parts / "eye_whites.png").convert("RGBA") as ew, \
-                 Image.open(parts / "head_blink.png").convert("RGBA") as blink, \
-                 Image.open(parts / "head_smile.png").convert("RGBA") as smile:
-                eb = ew.getbbox()
-                self.assertIsNotNone(eb, m["id"])
-                ewp, bp, sp = ew.load(), blink.load(), smile.load()
-                unc_b = sum(
-                    1 for y in range(eb[1], eb[3]) for x in range(eb[0], eb[2])
-                    if ewp[x, y][3] > 20 and bp[x, y][3] < 245
-                )
-                unc_s = sum(
-                    1 for y in range(eb[1], eb[3]) for x in range(eb[0], eb[2])
-                    if ewp[x, y][3] > 20 and sp[x, y][3] < 245
-                )
-                self.assertEqual(unc_b, 0, f"{m['id']} head_blink leaves {unc_b} eye_whites px uncovered")
-                self.assertEqual(unc_s, 0, f"{m['id']} head_smile leaves {unc_s} eye_whites px uncovered")
-            self.assertTrue((parts / "mouth_closed.png").exists(), f"{m['id']} missing separated mouth_closed.png")
+
+class TestFubukiVoiceAndTuning(unittest.TestCase):
+    def test_voice_manifest_and_mp3_integrity(self) -> None:
+        import hashlib
+
+        vdir = ROOT / "models" / "voices"
+        manifest_path = vdir / "voices.json"
+        self.assertTrue(manifest_path.is_file(), "Missing models/voices/voices.json")
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        clips = data.get("clips") or []
+        self.assertGreaterEqual(len(clips), 30)
+
+        seen_buckets: set[tuple[str, str]] = set()
+        for c in clips:
+            self.assertNotEqual(c.get("file"), "f-064.mp3", "Loud horror scream f-064.mp3 must stay excluded")
+            mp = vdir / c["file"]
+            self.assertTrue(mp.is_file(), f"Missing voice file {mp}")
+            raw = mp.read_bytes()
+            self.assertGreater(len(raw), 4096, f"Voice file too small: {mp}")
+            self.assertTrue(
+                raw[:3] == b"ID3" or (raw[0] == 0xFF and (raw[1] & 0xE0) == 0xE0),
+                f"Invalid MP3 header on {mp}",
+            )
+            if c.get("sha256"):
+                self.assertEqual(hashlib.sha256(raw).hexdigest(), c["sha256"], f"SHA-256 mismatch for {mp}")
+            for prof in c.get("profiles") or []:
+                for cat in c.get("categories") or []:
+                    seen_buckets.add((prof, cat))
+
+        for prof in ("shirakami", "glasses", "kurokami"):
+            for cat in ("happy", "explain", "question", "panic", "pet", "tap"):
+                self.assertIn((prof, cat), seen_buckets, f"Missing voice coverage for {prof}/{cat}")
+
+    def test_http_serves_mp3_and_fubuki_voice_js(self) -> None:
+        vdir = ROOT / "models" / "voices"
+        first_mp3 = sorted(vdir.glob("*.mp3"))[0].name
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), mascot_app.LocalMascotHTTPHandler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/fubuki_voice.js", timeout=3) as r_js:
+                self.assertEqual(r_js.status, 200)
+                self.assertIn("javascript", r_js.headers.get("Content-Type", "").lower())
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/models/voices/{first_mp3}", timeout=3) as r_mp3:
+                self.assertEqual(r_mp3.status, 200)
+                self.assertEqual(r_mp3.headers.get("Content-Type"), "audio/mpeg")
+                self.assertGreater(len(r_mp3.read()), 4096)
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/halo.png", timeout=3)
+            self.assertEqual(ctx.exception.code, 404)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_model_routing_and_legacy_migration(self) -> None:
+        reg_models = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))["models"]
+        dummy = object.__new__(mascot_app.MascotOverlayWindow)
+        dummy.models = reg_models
+        dummy.last_model_id = None
+
+        # Pinned Fubuki model stays pinned regardless of persona
+        dummy.settings = {"model_mode": "fubuki-kurokami-live2d", "framing_mode": "bust", "motion_mode": "random"}
+        picked = mascot_app.MascotOverlayWindow._pick_model(dummy, None, persona="claude", framing_mode="bust", requested_motion=None)
+        self.assertEqual(picked["id"], "fubuki-kurokami-live2d")
+
+        # Deleted legacy model_mode falls back cleanly to one of the 3 Fubuki models
+        dummy.settings = {"model_mode": "hisui-tenya", "framing_mode": "bust", "motion_mode": "random"}
+        picked_fb = mascot_app.MascotOverlayWindow._pick_model(dummy, None, persona="antigravity", framing_mode="bust", requested_motion=None)
+        self.assertIn(picked_fb["id"], {"fubuki-live2d", "fubuki-glasses-live2d", "fubuki-kurokami-live2d"})
+
+        # Legacy taskbar_walk maps cleanly to taskbar_bust_lean for Live2D
+        mo = mascot_app.MascotOverlayWindow._pick_motion(dummy, "taskbar_walk", picked_fb)
+        self.assertEqual(mo, "taskbar_bust_lean")
+
+        # _load_settings defaults + migration of taskbar_walk & clamping voice_volume
+        with tempfile.TemporaryDirectory() as td:
+            sp = Path(td) / "settings.json"
+            with mock.patch.object(mascot_app, "SETTINGS_PATH", sp):
+                dflt = mascot_app.MascotOverlayWindow._load_settings(dummy)
+                self.assertEqual(dflt["framing_mode"], "bust")
+                self.assertTrue(dflt["voice_enabled"])
+                self.assertEqual(dflt["voice_volume"], 75)
+
+                sp.write_text(json.dumps({"motion_mode": "taskbar_walk", "voice_volume": 140}), encoding="utf-8")
+                mig = mascot_app.MascotOverlayWindow._load_settings(dummy)
+                self.assertEqual(mig["motion_mode"], "random")
+                self.assertEqual(mig["voice_volume"], 100)
 
 
 class TestHeadlessChromeWebGLE2E(unittest.TestCase):
@@ -600,21 +680,12 @@ class TestHeadlessChromeWebGLE2E(unittest.TestCase):
                 }
                 ws.eval_js(f"window.showMascot({json.dumps(payload)})", await_promise=True)
 
-            # 1) Toon3D render + charSlot click -> /api/sync_state walk_pose
-            sync_states.clear()
-            show(by_id["antigravity-3d"], "taskbar_walk", "full", "bottom")
-            time.sleep(0.25)
-            ws.eval_js("document.getElementById('char-slot').click()")
-            time.sleep(0.2)
-            self.assertTrue(any("walk_pose" in s for s in sync_states), f"Expected walk_pose sync, got {sync_states}")
-            self.assertEqual(sync_states[-1]["walk_pose"], "stand")
-
-            # 2) SD full edge_hang_top -> hitmap must have active cells in TOP half, NOT bottom half!
+            # 1) Live2D Fubuki edge_hang_top -> hitmap must have active cells in TOP half, NOT bottom half!
             hitmaps.clear()
-            show(by_id["antigravity-a"], "edge_hang_top", "full", "top")
+            show(by_id["fubuki-live2d"], "edge_hang_top", "bust", "top")
             time.sleep(0.55)
             non_clear = [h for h in hitmaps if not h.get("clear") and h.get("grid")]
-            self.assertTrue(non_clear, "Expected non-empty hitmap for SD edge_hang_top")
+            self.assertTrue(non_clear, "Expected non-empty hitmap for Fubuki edge_hang_top")
             grid = non_clear[-1]["grid"]
             gs = int(non_clear[-1]["grid_size"])
             top_hits = sum(1 for y in range(gs // 2) for x in range(gs) if grid[y * gs + x] == "1")
@@ -622,12 +693,20 @@ class TestHeadlessChromeWebGLE2E(unittest.TestCase):
             self.assertGreater(top_hits, 0, f"Expected top-half hits for edge_hang_top, got top={top_hits}, bot={bot_hits}")
             self.assertGreater(top_hits, bot_hits, f"Hitmap appears upside-down! top={top_hits}, bot={bot_hits}")
 
-            # 3) SD bust window_top_peek -> bust_frame_eye
-            show(by_id["antigravity-a"], "window_top_peek", "bust", "bottom")
+            # 2) Variant bubble themes (shirakami / glasses / kurokami dark obsidian)
+            self.assertEqual(ws.eval_js("document.getElementById('bubble').dataset.variant"), "shirakami")
+            show(by_id["fubuki-glasses-live2d"], "taskbar_bust_lean", "bust", "bottom")
             time.sleep(0.2)
-            self.assertEqual(ws.eval_js("window.__CURRENT_PEEK_MODE__"), "bust_frame_eye")
+            self.assertEqual(ws.eval_js("document.getElementById('bubble').dataset.variant"), "glasses")
+            show(by_id["fubuki-kurokami-live2d"], "taskbar_bust_lean", "bust", "bottom")
+            time.sleep(0.2)
+            kuro_info = ws.eval_js(
+                "({ v: document.getElementById('bubble').dataset.variant, bg: getComputedStyle(document.getElementById('bubble')).backgroundColor })"
+            )
+            self.assertEqual(kuro_info["v"], "kurokami")
+            self.assertEqual(kuro_info["bg"], "rgb(20, 23, 34)", f"Expected Kurokami dark bg, got {kuro_info}")
 
-            # 4) Live2D shared model parameter reset:
+            # 3) Live2D shared model parameter reset:
             #    fubuki-live2d's true .moc3 default for ParamHairpinVisible is 1.0.
             #    Override to 0.0 on the shared .model3.json, then switch back to fubuki-live2d (no defaultParams)
             #    and verify live2d_ctrl restores 1.0 inside beforeModelUpdate (before Cubism's post-update loadParameters()).
@@ -641,29 +720,45 @@ class TestHeadlessChromeWebGLE2E(unittest.TestCase):
             hp_restored = ws.eval_js("window.__DEBUG_CTRLS__.live2dCtrl.currentModel._agAppliedParams.ParamHairpinVisible")
             self.assertAlmostEqual(float(hp_restored), 1.0, places=3)
 
-            # 5) Custom 2D sprite & custom 3D GLB (via kind: "3d")
+            # 4) FubukiVoicePlayer catalog load, profile selection, settings & audio lip-sync blend
+            vp_info = ws.eval_js(
+                """(async () => {
+                    const vp = window.__DEBUG_CTRLS__.voicePlayer;
+                    await vp.ensureLoaded();
+                    const sClip = vp._pickClip('shirakami', 'happy');
+                    const kClip = vp._pickClip('kurokami', 'happy');
+                    const gClip = vp._pickClip('glasses', 'explain');
+                    vp.setSettings(false, 42);
+                    const st = vp.getState();
+                    vp.setSettings(true, 75);
+                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
+                    l.setAudioLipSync(true, 0.85, 0.25);
+                    for (let i = 0; i < 14; i++) l._flushModelUpdate(l.currentModel, 16);
+                    const lipOpen = window.__LIVE2D_STATE__.mouthOpen;
+                    l.setAudioLipSync(false, 0, 0);
+                    return { clipCount: st.clipCount, enabled: st.enabled, volumePct: st.volumePct, sClip, kClip, gClip, lipOpen };
+                })()""",
+                await_promise=True,
+            )
+            self.assertGreaterEqual(vp_info["clipCount"], 30)
+            self.assertFalse(vp_info["enabled"])
+            self.assertEqual(vp_info["volumePct"], 42)
+            self.assertIn("shirakami", vp_info["sClip"]["profiles"])
+            self.assertIn("kurokami", vp_info["kClip"]["profiles"])
+            self.assertIn("glasses", vp_info["gClip"]["profiles"])
+            self.assertGreater(vp_info["lipOpen"], 0.5, f"setAudioLipSync did not open mouth: {vp_info}")
+
+            # 5) Custom 2D sprite smoke test (using Fubuki thumb fixture)
             custom_2d = {
                 "id": "test-2d",
                 "kind": "2d",
-                "sprites": {"happy": "/models/antigravity-a/thumb.png"},
+                "sprites": {"happy": "/models/fubuki-live2d/thumb.png"},
                 "supportsFullBody": False,
             }
             show(custom_2d, "taskbar_eye_peek", "bust", "bottom")
             time.sleep(0.2)
             self.assertEqual(ws.eval_js("document.getElementById('sprite2d-canvas').style.display"), "block")
             self.assertTrue(ws.eval_js("window.__DEBUG_CTRLS__.sprite2dCtrl.active"))
-
-            custom_3d = {
-                "id": "test-3d",
-                "kind": "3d",
-                "glb": "/models/antigravity-3d/walk.glb",
-                "supportsFullBody": True,
-                "canWalk": False,
-            }
-            show(custom_3d, "taskbar_eye_peek", "full", "bottom")
-            time.sleep(0.25)
-            self.assertEqual(ws.eval_js("document.getElementById('toon3d-canvas').style.display"), "block")
-            self.assertTrue(ws.eval_js("window.__DEBUG_CTRLS__.toon3dCtrl.active"))
 
             # 6) triggerExit() followed 150ms later by showMascot() must cancel exitTimer
             dismiss_before = dismiss_count
@@ -770,15 +865,16 @@ class TestHeadlessChromeWebGLE2E(unittest.TestCase):
             def _pump_present(wait_timeout: float = 3.0) -> None:
                 payload = present_q.get(timeout=wait_timeout)
                 js_payload = {
-                    "model": by_id["antigravity-a"],
+                    "model": by_id["fubuki-live2d"],
                     "mood": "explain",
                     "motion": payload.get("motion", "taskbar_bust_lean"),
-                    "framing_mode": payload.get("framing_mode", "full"),
+                    "framing_mode": payload.get("framing_mode", "bust"),
                     "bubble_side": payload.get("bubble_side", "left"),
                     "anchor": payload.get("anchor", "bottom"),
                     "greeting": "질문이 있어요!",
                     "summary": payload["summary"],
                     "duration_ms": 0,
+                    "play_voice": False,
                     "question": payload["question"],
                 }
                 ws.eval_js(f"window.showMascot({json.dumps(js_payload, ensure_ascii=False)})", await_promise=True)
@@ -820,13 +916,13 @@ class TestHeadlessChromeWebGLE2E(unittest.TestCase):
 
             # 1) Geometry sweep across full-body (640x560) & bust (640x380) anchors with options + text input
             cases = [
-                (640, 560, by_id["antigravity-3d"], "taskbar_walk", "full", "bottom", "left"),
-                (640, 560, by_id["antigravity-a"], "taskbar_bust_lean", "full", "bottom", "right"),
-                (640, 560, by_id["antigravity-a"], "edge_hang_top", "full", "top", "left"),
-                (640, 560, by_id["antigravity-a"], "edge_peek_left", "full", "left", "right"),
-                (640, 560, by_id["antigravity-a"], "edge_peek_right", "full", "right", "left"),
-                (640, 380, by_id["antigravity-a"], "taskbar_eye_peek", "bust", "bottom", "left"),
-                (640, 380, by_id["antigravity-a"], "edge_hang_top", "bust", "top", "right"),
+                (640, 560, by_id["fubuki-live2d"], "taskbar_bust_lean", "full", "bottom", "left"),
+                (640, 560, by_id["fubuki-glasses-live2d"], "taskbar_bust_lean", "full", "bottom", "right"),
+                (640, 560, by_id["fubuki-kurokami-live2d"], "edge_hang_top", "full", "top", "left"),
+                (640, 560, by_id["fubuki-live2d"], "edge_peek_left", "full", "left", "right"),
+                (640, 560, by_id["fubuki-glasses-live2d"], "edge_peek_right", "full", "right", "left"),
+                (640, 380, by_id["fubuki-kurokami-live2d"], "taskbar_eye_peek", "bust", "bottom", "left"),
+                (640, 380, by_id["fubuki-live2d"], "edge_hang_top", "bust", "top", "right"),
             ]
             for vw, vh, mdl, motion, framing, anchor, side in cases:
                 ws.call("Emulation.setDeviceMetricsOverride", {"width": vw, "height": vh, "deviceScaleFactor": 1, "mobile": False})
@@ -1528,122 +1624,7 @@ class TestAICharacterPipelineAndQA(unittest.TestCase):
             self.assertGreater(ff["voiceOpen"], 0.3)
             self.assertEqual((ff["vGa"], ff["vGu"], ff["vGi"], ff["vGo"], ff["vGe"], ff["vEnO"]), ("aa", "ou", "ih", "oh", "ee", "oh"))
 
-            # 2) Verify Toon3D clay mode, bind-pose face shader differences, dance clavicle lift & foot grounding
-            payload_3d = {
-                "model": by_id["antigravity-3d"],
-                "mood": "happy",
-                "motion": "taskbar_walk",
-                "pose": "dance",
-                "framing_mode": "full",
-                "bubble_side": "left",
-                "anchor": "bottom",
-                "greeting": "테스트",
-                "summary": "가나다라마바사",
-                "duration_ms": 0,
-            }
-            ws.eval_js(f"window.showMascot({json.dumps(payload_3d, ensure_ascii=False)})", await_promise=True)
-            time.sleep(0.3)
-
-            t3d_info = ws.eval_js(
-                """(() => {
-                    const c = window.__DEBUG_CTRLS__.toon3dCtrl;
-                    c.setPose('dance');
-                    const samples = [];
-                    for (let i = 0; i < 24; i++) {
-                        c._step(0.05);
-                        if (window.__TOON3D_TELEMETRY__) samples.push({ ...window.__TOON3D_TELEMETRY__ });
-                    }
-                    // Capture clay vs textured and normal vs smile+mouth face pixels
-                    c.setPose('stand');
-                    c.setViewYaw(0);
-                    c.camera.fov = 18;
-                    c.camera.position.set(0, 1.52, 1.48);
-                    c.camera.lookAt(0, 1.48, 0);
-                    c.camera.updateProjectionMatrix();
-
-                    const snap = () => {
-                        c._step(0.016);
-                        c.renderer.render(c.scene, c.camera);
-                        return document.getElementById('toon3d-canvas').toDataURL('image/png');
-                    };
-                    c.setClayMode(false);
-                    c.setExpressionOverride({ blink: 0, smile: 0, blush: 0, mouthOpen: 0, mouthWidth: 0.8, panic: 0 });
-                    const imgNormal = snap();
-                    c.setExpressionOverride({ blink: 0, smile: 1.0, blush: 0.9, mouthOpen: 0.95, mouthWidth: 0.92, panic: 0 });
-                    const imgSmileOpen = snap();
-                    c.setClayMode(true);
-                    const imgClay = snap();
-                    c.setClayMode(false);
-                    c.setExpressionOverride(null);
-                    return { samples, imgNormal, imgSmileOpen, imgClay };
-                })()"""
-            )
-            samples = t3d_info["samples"]
-            self.assertGreaterEqual(len(samples), 20)
-            max_foot = max(abs(s["footMinY"]) for s in samples)
-            self.assertLess(max_foot, 0.08, f"Foot contact grounding drifted during dance: {max_foot}")
-            clav_span = max(abs(s["clavicleL"]) for s in samples) + max(abs(s["clavicleR"]) for s in samples)
-            self.assertGreater(clav_span, 0.05, f"Expected clavicle lift coupling during dance, got span={clav_span}")
-            self.assertNotEqual(t3d_info["imgNormal"], t3d_info["imgSmileOpen"], "3D face shader did not alter rendered face pixels!")
-            self.assertNotEqual(t3d_info["imgNormal"], t3d_info["imgClay"], "Clay preview mode did not alter rendered pixels!")
-
-            # 3) Verify SDChibiController curved hair ribbon bend, depth parallax & vowel lip-sync
-            payload_sd = {
-                "model": by_id["hisui-tenya"],
-                "mood": "happy",
-                "motion": "taskbar_bust_lean",
-                "framing_mode": "full",
-                "bubble_side": "left",
-                "anchor": "bottom",
-                "greeting": "테스트",
-                "summary": "구아아아",
-                "duration_ms": 0,
-            }
-            ws.eval_js(f"window.showMascot({json.dumps(payload_sd, ensure_ascii=False)})", await_promise=True)
-            time.sleep(0.25)
-            sd_info = ws.eval_js(
-                """(() => {
-                    const sd = window.__DEBUG_CTRLS__.sdCtrl;
-                    sd._debugBlink = 0;
-                    sd.setPetting(0, 0);
-                    sd.setPointer(0.95, 0.1);
-                    sd.setTalking(true);
-                    sd.setViseme('aa', 0.95, 0.92);
-                    for (let i = 0; i < 20; i++) sd._step(0.03);
-                    const stAA = { ...window.__SD_STATE__ };
-                    sd.setViseme('ou', 0.72, 0.36);
-                    for (let i = 0; i < 12; i++) sd._step(0.03);
-                    const stOU = { ...window.__SD_STATE__ };
-                    sd.setTalking(false);
-                    sd.setPetting(0.28, 0.2);
-                    for (let i = 0; i < 6; i++) sd._step(0.03);
-                    const stPetLow = { ...window.__SD_STATE__ };
-                    sd.setPetting(0.85, 0.2);
-                    for (let i = 0; i < 6; i++) sd._step(0.03);
-                    const stPetHi = { ...window.__SD_STATE__ };
-                    sd.setPetting(0, 0);
-                    sd._debugBlink = 0.85;
-                    for (let i = 0; i < 4; i++) sd._step(0.03);
-                    const stBlink = { ...window.__SD_STATE__ };
-                    sd._debugBlink = null;
-                    return { stAA, stOU, stPetLow, stPetHi, stBlink };
-                })()"""
-            )
-            self.assertLess(sd_info["stAA"]["parallaxBackX"], 0, "Back hair must shift opposite to rightward gaze for depth parallax")
-            self.assertGreater(sd_info["stAA"]["parallaxHeadX"], 0, "Head stack must shift forward with rightward gaze")
-            self.assertGreater(abs(sd_info["stAA"]["hairMeshBendX"]), 0.5, "Curved hair mesh ribbon should bend on head turn")
-            self.assertGreater(sd_info["stAA"]["mouthScaleX"], sd_info["stOU"]["mouthScaleX"], "AA vowel should be wider than OU vowel on SD mouth")
-            self.assertFalse(sd_info["stPetLow"]["eyesClosed"])
-            self.assertEqual(sd_info["stPetLow"]["headSmileAlpha"], 0)
-            self.assertTrue(sd_info["stPetLow"]["irisVisible"])
-            self.assertTrue(sd_info["stPetHi"]["showSmile"])
-            self.assertEqual(sd_info["stPetHi"]["headSmileAlpha"], 1)
-            self.assertFalse(sd_info["stPetHi"]["irisVisible"], "Irises must hide when SD smile overlay is active")
-            self.assertTrue(sd_info["stBlink"]["showBlink"])
-            self.assertEqual(sd_info["stBlink"]["headBlinkAlpha"], 1)
-            self.assertFalse(sd_info["stBlink"]["irisVisible"], "Irises must hide when SD blink overlay is active")
-
-            # 4) Verify Live2D vowel lip-sync + post-talk mouthForm recovery, petting recovery & 0-lag glasses alignment
+            # 2) Verify Live2D Fubuki vowel lip-sync, post-talk mouthForm recovery, petting recovery, ear twitch, panic fright, question mode & Kurokami tsundere pout
             payload_l2d = {
                 "model": by_id["fubuki-live2d"],
                 "mood": "happy",
@@ -1654,6 +1635,7 @@ class TestAICharacterPipelineAndQA(unittest.TestCase):
                 "greeting": "QA",
                 "summary": "",
                 "duration_ms": 0,
+                "play_voice": False,
             }
             ws.eval_js(f"window.showMascot({json.dumps(payload_l2d)})", await_promise=True)
             time.sleep(0.3)
@@ -1677,7 +1659,10 @@ class TestAICharacterPipelineAndQA(unittest.TestCase):
                         maxPostPetEyeL = Math.max(maxPostPetEyeL, window.__LIVE2D_STATE__.eyeL || 0);
                     }
                     const stPostPet = { ...window.__LIVE2D_STATE__, maxEyeL: maxPostPetEyeL };
-                    return { stAA, stOU, stPostTalk, stPet, stPostPet };
+                    l.setQuestionMode(true);
+                    const stQuestion = step(10);
+                    l.setQuestionMode(false);
+                    return { stAA, stOU, stPostTalk, stPet, stPostPet, stQuestion };
                 })()"""
             )
             self.assertGreater(l2d_states["stAA"]["mouthOpen"], 0.7)
@@ -1686,6 +1671,37 @@ class TestAICharacterPipelineAndQA(unittest.TestCase):
             self.assertGreater(l2d_states["stPostTalk"]["mouthForm"], 0.3, "Post-talk ParamMouthForm stuck pouting!")
             self.assertLess(l2d_states["stPet"]["eyeL"], 0.1)
             self.assertGreater(l2d_states["stPostPet"]["maxEyeL"], 0.7)
+            self.assertIn("earL", l2d_states["stQuestion"])
+
+            # Verify panic mood engages ParamFright on Fubuki
+            payload_panic = dict(payload_l2d, mood="panic")
+            ws.eval_js(f"window.showMascot({json.dumps(payload_panic)})", await_promise=True)
+            time.sleep(0.25)
+            panic_st = ws.eval_js(
+                """(() => {
+                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
+                    for (let i = 0; i < 8; i++) l._flushModelUpdate(l.currentModel, 16);
+                    return { ...window.__LIVE2D_STATE__ };
+                })()"""
+            )
+            self.assertGreater(panic_st.get("fright", 0), 0.15, f"Expected ParamFright during panic mood: {panic_st}")
+
+            # Verify Kurokami tsundere headpat drives ParamPout
+            payload_kuro = dict(payload_l2d, model=by_id["fubuki-kurokami-live2d"])
+            ws.eval_js(f"window.showMascot({json.dumps(payload_kuro)})", await_promise=True)
+            time.sleep(0.25)
+            kuro_pet = ws.eval_js(
+                """(() => {
+                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
+                    l.setPetting(0.95, 0.3);
+                    for (let i = 0; i < 12; i++) l._flushModelUpdate(l.currentModel, 16);
+                    const st = { ...window.__LIVE2D_STATE__ };
+                    l.setPetting(0, 0);
+                    return st;
+                })()"""
+            )
+            self.assertEqual(kuro_pet.get("variant"), "kurokami")
+            self.assertGreater(kuro_pet.get("pout", 0), 0.2, f"Expected Kurokami ParamPout during petting: {kuro_pet}")
 
             payload_gl = {
                 "model": by_id["fubuki-glasses-live2d"],
@@ -1697,6 +1713,7 @@ class TestAICharacterPipelineAndQA(unittest.TestCase):
                 "greeting": "QA",
                 "summary": "",
                 "duration_ms": 0,
+                "play_voice": False,
             }
             ws.eval_js(f"window.showMascot({json.dumps(payload_gl)})", await_promise=True)
             time.sleep(0.3)

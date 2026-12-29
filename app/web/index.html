@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Antigravity-chan</title>
+<title>Antigravity-chan · Shirakami Fubuki Edition</title>
 <script type="importmap">
 {
   "imports": {
@@ -357,6 +357,20 @@
   #bubble[data-persona="fubuki"]:not(.theme-pixel) {
     border-color: #38bdf8;
   }
+  #bubble[data-variant="shirakami"]:not(.theme-pixel) {
+    border-color: #38bdf8;
+    box-shadow: 0 10px 26px rgba(14, 165, 233, 0.22), 0 2px 6px rgba(15, 23, 42, 0.10);
+  }
+  #bubble[data-variant="glasses"]:not(.theme-pixel) {
+    border-color: #f87171;
+    box-shadow: 0 10px 26px rgba(220, 38, 38, 0.18), 0 2px 6px rgba(15, 23, 42, 0.10);
+  }
+  #bubble[data-variant="kurokami"]:not(.theme-pixel) {
+    background: #141722;
+    color: #f8fafc;
+    border-color: #ef4444;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(239, 68, 68, 0.22);
+  }
 
   /* Authentic stepped pixel-art speech balloon (inspired by dotpict!) */
   #bubble.theme-pixel {
@@ -476,6 +490,65 @@
   #bubble[data-persona="claude"] { --q-accent: #ea580c; --q-accent-soft: #ffedd5; --q-accent-text: #c2410c; }
   #bubble[data-persona="hisui"]  { --q-accent: #0d9488; --q-accent-soft: #ccfbf1; --q-accent-text: #0f766e; }
   #bubble[data-persona="fubuki"] { --q-accent: #0284c7; --q-accent-soft: #e0f2fe; --q-accent-text: #0369a1; }
+  #bubble[data-variant="shirakami"] { --q-accent: #0284c7; --q-accent-soft: #e0f2fe; --q-accent-text: #0369a1; }
+  #bubble[data-variant="glasses"]   { --q-accent: #dc2626; --q-accent-soft: #fee2e2; --q-accent-text: #b91c1c; }
+  #bubble[data-variant="kurokami"]  { --q-accent: #ef4444; --q-accent-soft: rgba(239, 68, 68, 0.20); --q-accent-text: #fca5a5; }
+  #bubble[data-variant="kurokami"] #btn-close {
+    background: #1e2436;
+    border-color: #475569;
+    color: #e2e8f0;
+  }
+  #bubble[data-variant="kurokami"] #btn-close:hover {
+    background: #334155;
+    color: #ffffff;
+  }
+  #bubble[data-variant="kurokami"] .q-opt-btn {
+    background: #1e2436;
+    border-color: #3b445e;
+    color: #f8fafc;
+  }
+  #bubble[data-variant="kurokami"] .q-opt-btn:hover {
+    background: rgba(239, 68, 68, 0.22);
+    border-color: #ef4444;
+  }
+  #bubble[data-variant="kurokami"] .q-opt-btn[aria-pressed="true"] {
+    background: rgba(239, 68, 68, 0.26);
+    border-color: #ef4444;
+    color: #fecaca;
+  }
+  #bubble[data-variant="kurokami"] .q-opt-desc {
+    color: #cbd5e1;
+  }
+  #bubble[data-variant="kurokami"] .q-opt-btn.q-approve {
+    background: #ef4444;
+    border-color: #ef4444;
+    color: #ffffff;
+  }
+  #bubble[data-variant="kurokami"] .q-opt-btn.q-deny {
+    background: #2b1d28;
+    border-color: #7f1d1d;
+    color: #fda4af;
+  }
+  #bubble[data-variant="kurokami"] .q-opt-btn.q-deny:hover {
+    background: #3f2230;
+    border-color: #ef4444;
+  }
+  #bubble[data-variant="kurokami"] #question-input {
+    background: #0f1320;
+    border-color: #475569;
+    color: #f8fafc;
+  }
+  #bubble[data-variant="kurokami"] #question-input::placeholder {
+    color: #94a3b8;
+  }
+  #bubble[data-variant="kurokami"] #question-footer,
+  #bubble[data-variant="kurokami"] #question-skip {
+    color: #cbd5e1;
+  }
+  #bubble[data-variant="kurokami"] #question-skip:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.08);
+  }
 
   #bubble.has-question {
     width: 268px;
@@ -767,7 +840,7 @@
 <body>
 <div id="stage" class="anchor-bottom">
   <div id="mascot-bundle" class="bubble-left">
-    <div id="char-slot" class="orient-bottom" title="클릭: 모션/포즈 변경 · 우클릭: 스타일 전환">
+    <div id="char-slot" class="orient-bottom" title="클릭: 모션/보이스 변경 · 우클릭: 후부키 스타일 전환">
       <canvas id="vrm-canvas" width="360" height="360"></canvas>
       <canvas id="toon3d-canvas" width="360" height="540"></canvas>
       <canvas id="mmd-canvas" width="360" height="360"></canvas>
@@ -806,8 +879,10 @@ import { MMD3DController } from "/mmd3d.js";
 import { Live2DController } from "/live2d_ctrl.js";
 import { PixelDeformeController } from "/pixel_rig.js";
 import { SDChibiController } from "/sd_rig.js";
+import { FubukiVoicePlayer } from "/fubuki_voice.js";
 import { charToViseme, OneEuroFilter, DualConditionBlinkGate, VoiceNoiseGate, VISEME_SHAPES } from "/facial_filter.js";
 window.__FACIAL_FILTERS__ = { charToViseme, OneEuroFilter, DualConditionBlinkGate, VoiceNoiseGate, VISEME_SHAPES };
+const voicePlayer = new FubukiVoicePlayer();
 
 class Simple2DController {
   constructor() {
@@ -1128,6 +1203,7 @@ let lastPetHeartTs = 0;
 let petHeartbeatTs = 0;
 let lastPetStepTs = performance.now();
 let lastPatWasActive = false;
+let petVoiceArmed = true;
 let lastNativeMoveTs = 0;
 let cachedSlotRect = null;
 
@@ -1140,11 +1216,25 @@ function refreshSlotRect() {
 
 window.addEventListener("resize", refreshSlotRect);
 
+function currentVariant() {
+  const m = currentPayload?.model;
+  if (m?.variant) return String(m.variant).toLowerCase();
+  const id = String(m?.id || "").toLowerCase();
+  if (id.includes("kurokami")) return "kurokami";
+  if (id.includes("glasses")) return "glasses";
+  return "shirakami";
+}
+
 function spawnPetHeart(xPx, yPx) {
   if (!petFx) return;
   const el = document.createElement("div");
   el.className = "pet-heart" + (Math.random() < 0.28 ? " sparkle" : "");
-  const glyphs = ["♥", "♡", "✨", "♪"];
+  const v = currentVariant();
+  const glyphs = v === "kurokami"
+    ? ["🖤", "⚡", "💢", "✨", "♪"]
+    : v === "glasses"
+      ? ["👓", "🌽", "✨", "♥", "♪"]
+      : ["🌽", "🦊", "♥", "✨", "♪"];
   el.textContent = glyphs[Math.floor(Math.random() * glyphs.length)];
   el.style.left = `${Math.round(clampVal(xPx, 55, 305))}px`;
   el.style.top = `${Math.round(clampVal(yPx, 18, 490))}px`;
@@ -1202,6 +1292,10 @@ function handlePointerAtClient(lx, ly, trackEnabled, patEnabled) {
           if (petEnergy > 0.25 && now - lastPetHeartTs >= 320) {
             lastPetHeartTs = now;
             spawnPetHeart(lx - r.left, Math.max(24, (ly - r.top) - 18));
+          }
+          if (petEnergy > 0.58 && petVoiceArmed) {
+            petVoiceArmed = false;
+            voicePlayer.playInteraction(currentPayload.model, "pet");
           }
           if (now - petHeartbeatTs > 1500) {
             petHeartbeatTs = now;
@@ -1264,7 +1358,7 @@ function typeText(fullText) {
   if (typingTimer) { clearInterval(typingTimer); typingTimer = null; }
   if (talkStopTimer) { clearTimeout(talkStopTimer); talkStopTimer = null; }
   summaryText.textContent = "";
-  const text = (fullText || "완료됐어요! ✨").trim();
+  const text = (fullText || "콘콘키츠네~! 완료됐어요! 🌽✨").trim();
   const chars = Array.from(text);
   let i = 0;
   setTalkingAll(chars.length > 0);
@@ -1275,7 +1369,12 @@ function typeText(fullText) {
     if (i >= chars.length) {
       clearInterval(typingTimer);
       typingTimer = null;
-      talkStopTimer = setTimeout(() => { talkStopTimer = null; setTalkingAll(false); }, 380);
+      talkStopTimer = setTimeout(() => {
+        talkStopTimer = null;
+        if (!voicePlayer.lastSample?.playing || !voicePlayer.lastSample?.hasSignal) {
+          setTalkingAll(false);
+        }
+      }, 380);
     }
   }, 28);
 }
@@ -1303,10 +1402,11 @@ async function preloadAllModels() {
   preloadRunning = true;
   const tStart = performance.now();
   try {
+    voicePlayer.ensureLoaded().catch(() => {});
     const res = await fetch("/api/models");
     const data = await res.json();
     const list = Array.isArray(data.models) ? data.models : [];
-    const priority = ["hisui-tenya", "fubuki-live2d", "fubuki-glasses-live2d", "fubuki-kurokami-live2d"];
+    const priority = ["fubuki-live2d", "fubuki-glasses-live2d", "fubuki-kurokami-live2d"];
     list.sort((a, b) => {
       const ia = priority.indexOf(a.id);
       const ib = priority.indexOf(b.id);
@@ -1614,6 +1714,10 @@ function triggerExit() {
   isExiting = true;
   activeQuestion = null;
   questionSubmitted = false;
+  voicePlayer.stop();
+  live2dCtrl.setAudioLipSync(false, 0, 0);
+  live2dCtrl.setQuestionMode(false);
+  petVoiceArmed = true;
   hideQuestionUI();
   clearPendingTimers();
   dismissDeadline = 0;
@@ -1654,6 +1758,8 @@ window.showMascot = async function(payload) {
   const t0 = performance.now();
   preloadPaused = true;
   clearPendingTimers();
+  voicePlayer.stop();
+  petVoiceArmed = true;
   activeQuestion = null;
   questionStepIdx = 0;
   questionAnswers = {};
@@ -1665,9 +1771,13 @@ window.showMascot = async function(payload) {
   isHovering = false;
   dismissDeadline = 0;
   dismissDeferredByHover = false;
+  if (typeof payload.voice_enabled === "boolean" || typeof payload.voice_volume === "number") {
+    voicePlayer.setSettings(payload.voice_enabled, payload.voice_volume);
+  }
   const model = payload.model;
-  const mood = payload.mood || "happy";
-  const motion = payload.motion || "taskbar_climb";
+  const hasQuestion = Boolean(payload.question && typeof payload.question === "object");
+  const mood = payload.mood || (hasQuestion ? "explain" : "happy");
+  const motion = payload.motion || "taskbar_bust_lean";
   const side = payload.bubble_side || "left";
   const anchor = payload.anchor || "bottom";
   const framingMode = payload.framing_mode || "bust";
@@ -1686,10 +1796,12 @@ window.showMascot = async function(payload) {
     : motion === "edge_hang_top" ? "top"
     : "bust"
   );
-  bundle.dataset.kind = model.kind || "sd";
+  bundle.dataset.kind = model.kind || "live2d";
   stage.className = `anchor-${anchor}`;
   bubble.className = `theme-${model.theme || model.style || "anime"}`;
-  bubble.dataset.persona = model.persona || "antigravity";
+  bubble.dataset.persona = model.persona || "fubuki";
+  const midLow = String(model.id || "").toLowerCase();
+  bubble.dataset.variant = model.variant || (midLow.includes("kurokami") ? "kurokami" : (midLow.includes("glasses") ? "glasses" : "shirakami"));
   bundle.className = `${side === "right" ? "bubble-right" : "bubble-left"}${isFull ? " full-body" : ""} pre-slide-${anchor}`;
   charSlot.className = `${orientClassForAnchor(anchor)}${isFull ? " full-body" : ""}`;
 
@@ -1717,7 +1829,7 @@ window.showMascot = async function(payload) {
   setPettingAll(0, 0);
   if (petFx) petFx.innerHTML = "";
 
-  const text = (payload.summary || payload.greeting || "완료했어요! ✨").trim();
+  const text = (payload.summary || payload.greeting || "콘콘키츠네~! 완료됐어요! 🌽✨").trim();
 
   if (model.kind === "vrm") {
     vrmCanvas.style.display = "block";
@@ -1749,7 +1861,8 @@ window.showMascot = async function(payload) {
   } else if (model.kind === "live2d") {
     live2dCanvas.style.display = "block";
     try {
-      await live2dCtrl.loadAndPlay(model, mood, motion, side, anchor, framingMode);
+      await live2dCtrl.loadAndPlay({ ...model, isQuestion: hasQuestion }, mood, motion, side, anchor, framingMode);
+      live2dCtrl.setQuestionMode(hasQuestion);
     } catch (err) {
       console.error("Live2D load error:", err && (err.message || (err.target && err.target.src) || err));
       live2dCanvas.style.display = "none";
@@ -1783,7 +1896,6 @@ window.showMascot = async function(payload) {
   preloadedIds.add(model.id);
   window.__LAST_SHOW_MS__ = Math.round((performance.now() - t0) * 10) / 10;
 
-  const hasQuestion = Boolean(payload.question && typeof payload.question === "object");
   if (hasQuestion) {
     activeQuestion = payload.question;
     questionStepIdx = 0;
@@ -1810,9 +1922,22 @@ window.showMascot = async function(payload) {
   reportHitmap(hasQuestion);
   hitmapTimer = setTimeout(() => { hitmapTimer = null; refreshSlotRect(); reportHitmap(true); }, 420);
 
+  if (payload.play_voice !== false && model.kind === "live2d") {
+    voicePlayer.playForEvent({
+      modelSpec: model,
+      category: hasQuestion ? "question" : mood,
+      clipId: payload.voice_id || null,
+    }).catch(() => {});
+  }
+
   if (hasQuestion) {
     setTalkingAll(true);
-    talkStopTimer = setTimeout(() => { talkStopTimer = null; setTalkingAll(false); }, 900);
+    talkStopTimer = setTimeout(() => {
+      talkStopTimer = null;
+      if (!voicePlayer.lastSample?.playing || !voicePlayer.lastSample?.hasSignal) {
+        setTalkingAll(false);
+      }
+    }, 900);
     scheduleDismiss(0);
   } else {
     // Type concise 1-sentence speech synced to lip-sync!
@@ -1840,7 +1965,10 @@ charSlot.addEventListener("click", () => {
     }).catch(() => {});
   }
   else if (k === "mmd") mmdCtrl.cyclePose();
-  else if (k === "live2d") live2dCtrl.cycleMotion();
+  else if (k === "live2d") {
+    live2dCtrl.cycleMotion();
+    voicePlayer.playInteraction(currentPayload.model, "tap");
+  }
   else if (k === "pixel") pixelCtrl.cyclePose();
   else if (k === "2d") sprite2dCtrl.cyclePose();
   else if (k === "sd") {
@@ -1940,6 +2068,7 @@ window.__FPS_STATS__ = { fps: 0, maxFPS: 120, samples: 0, activeMaxFPS: 120 };
 {
   const _frameTimes = [];
   let _lastFpsTs = performance.now();
+  let _voiceWasDriving = false;
   const _fpsLoop = (now) => {
     const dt = now - _lastFpsTs;
     _lastFpsTs = now;
@@ -1952,6 +2081,9 @@ window.__FPS_STATS__ = { fps: 0, maxFPS: 120, samples: 0, activeMaxFPS: 120 };
     }
     petEnergy += (petTarget - petEnergy) * (1 - Math.exp(-9.0 * pdt));
     petDir += (petVelTarget - petDir) * (1 - Math.exp(-7.5 * pdt));
+    if (petEnergy < 0.35) {
+      petVoiceArmed = true;
+    }
     if (petEnergy < 0.005 && petTarget < 0.005) {
       petEnergy = 0;
       petTarget = 0;
@@ -1962,6 +2094,23 @@ window.__FPS_STATS__ = { fps: 0, maxFPS: 120, samples: 0, activeMaxFPS: 120 };
     if (patNowActive || lastPatWasActive) {
       setPettingAll(petEnergy, petDir);
       lastPatWasActive = patNowActive;
+    }
+    if (currentPayload && !isExiting && currentPayload.model?.kind === "live2d") {
+      const vs = voicePlayer.sampleLipSync(pdt);
+      if (vs.playing && vs.hasSignal) {
+        live2dCtrl.setAudioLipSync(true, vs.open, vs.form);
+        live2dCtrl.setTalking(true);
+        _voiceWasDriving = true;
+      } else if (_voiceWasDriving) {
+        live2dCtrl.setAudioLipSync(false, 0, 0);
+        if (!typingTimer && !talkStopTimer) {
+          live2dCtrl.setTalking(false);
+        }
+        _voiceWasDriving = false;
+      }
+    } else if (_voiceWasDriving) {
+      live2dCtrl.setAudioLipSync(false, 0, 0);
+      _voiceWasDriving = false;
     }
     if (dt > 0 && dt < 500) {
       _frameTimes.push(dt);
@@ -1980,11 +2129,18 @@ window.__FPS_STATS__ = { fps: 0, maxFPS: 120, samples: 0, activeMaxFPS: 120 };
   };
   requestAnimationFrame(_fpsLoop);
 }
-// Debug hook to force Hisui blink / gaze / pose cleanly in off-screen tests
+// Debug hook to force blink / gaze / pose cleanly in off-screen tests
 window.__CAPTURE_TOON3D_THUMB__ = async function(modelSpec) {
   return await toon3dCtrl.renderBustThumbDataURL(modelSpec, 320, 200);
 };
-window.__DEBUG_CTRLS__ = { live2dCtrl, sdCtrl, toon3dCtrl, pixelCtrl, mmdCtrl, vrmCtrl, sprite2dCtrl };
+window.__DEBUG_CTRLS__ = { live2dCtrl, sdCtrl, toon3dCtrl, pixelCtrl, mmdCtrl, vrmCtrl, sprite2dCtrl, voicePlayer };
+window.__VOICE_STATE__ = () => voicePlayer.getState();
+window.setVoiceSettings = (enabled, volumePct) => voicePlayer.setSettings(enabled, volumePct);
+window.playFubukiVoiceSample = (modelSpec, category) => voicePlayer.playForEvent({
+  modelSpec: modelSpec || currentPayload?.model,
+  category: category || "happy",
+  force: true,
+});
 window.__DEBUG_STATE__ = () => ({ isExiting, isHovering, dismissDeferredByHover, dismissDeadline, currentAnchor, currentModelId: currentPayload?.model?.id || null });
 window.__QUESTION_STATE__ = () => ({
   active: hasPendingQuestion(),

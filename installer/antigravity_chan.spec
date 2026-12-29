@@ -12,17 +12,6 @@ datas = [
     (str(ROOT / "install_hook.py"), "."),
 ]
 
-# Bundle assets/meshy_live2d/*.png
-halo_dir = ROOT / "assets" / "meshy_live2d"
-if halo_dir.exists():
-    for p in halo_dir.glob("*.png"):
-        datas.append((str(p), "assets/meshy_live2d"))
-
-# Bundle raw master icon PNG if present (used for tray icon fallback)
-master_png = halo_dir / "raw" / "00_master.png"
-if master_png.exists():
-    datas.append((str(master_png), "assets/meshy_live2d/raw"))
-
 # Bundle models/ preserving exact folder tree, skipping temporary extraction artifacts
 models_dir = ROOT / "models"
 for p in models_dir.rglob("*"):

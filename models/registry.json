@@ -1,219 +1,11 @@
 {
   "models": [
     {
-      "id": "antigravity-3d",
-      "persona": "antigravity",
-      "name": "안티그래비티-쨩 (3D 카툰 · 산책)",
-      "kind": "toon3d",
-      "style": "anime",
-      "theme": "anime",
-      "supportsFullBody": true,
-      "canWalk": true,
-      "walkGlb": "/models/antigravity-3d/walk.glb",
-      "rigGlb": "/models/antigravity-3d/rig.glb",
-      "hasPrismHalo": true,
-      "targetHeight": 1.64,
-      "faceRig": {
-        "eyeX": 0.056,
-        "eyeY": 1.696,
-        "eyeRX": 0.036,
-        "eyeRY": 0.024,
-        "mouthY": 1.624,
-        "mouthRX": 0.017,
-        "mouthRY": 0.010,
-        "cheekX": 0.062,
-        "cheekY": 1.662,
-        "skinRGB": [241, 206, 190]
-      },
-      "greetings": {
-        "happy": ["산책하면서 보고드려요! ✨", "안티그래비티-쨩 3D 등장!"],
-        "explain": ["요청하신 작업 끝났어요."],
-        "panic": ["어?! 에러가 났어요! 💦"]
-      }
-    },
-    {
-      "id": "codex-3d",
-      "persona": "codex",
-      "name": "코덱스-쨩 (3D 카툰 · 산책)",
-      "kind": "toon3d",
-      "style": "anime",
-      "theme": "anime",
-      "supportsFullBody": true,
-      "canWalk": true,
-      "walkGlb": "/models/codex-3d/walk.glb",
-      "rigGlb": "/models/codex-3d/rig.glb",
-      "targetHeight": 1.66,
-      "faceRig": {
-        "eyeX": 0.050,
-        "eyeY": 1.646,
-        "eyeRX": 0.032,
-        "eyeRY": 0.022,
-        "mouthY": 1.578,
-        "mouthRX": 0.016,
-        "mouthRY": 0.010,
-        "cheekX": 0.056,
-        "cheekY": 1.612,
-        "skinRGB": [241, 211, 199]
-      },
-      "greetings": {
-        "happy": ["Codex 완료했어요! 🟢"],
-        "explain": ["코드 작업 끝났습니다."],
-        "panic": ["오류가 감지됐어요! 💦"]
-      }
-    },
-    {
-      "id": "claude-3d",
-      "persona": "claude",
-      "name": "클로드코드-쨩 (3D 카툰 · 산책)",
-      "kind": "toon3d",
-      "style": "anime",
-      "theme": "anime",
-      "supportsFullBody": true,
-      "canWalk": true,
-      "walkGlb": "/models/claude-3d/walk.glb",
-      "rigGlb": "/models/claude-3d/rig.glb",
-      "targetHeight": 1.66,
-      "faceRig": {
-        "eyeX": 0.058,
-        "eyeY": 1.697,
-        "eyeRX": 0.035,
-        "eyeRY": 0.024,
-        "mouthY": 1.625,
-        "mouthRX": 0.018,
-        "mouthRY": 0.010,
-        "cheekX": 0.062,
-        "cheekY": 1.662,
-        "skinRGB": [244, 202, 179]
-      },
-      "greetings": {
-        "happy": ["Claude Code 완료했어요! ✳"],
-        "explain": ["요청하신 작업 정리해 두었어요."],
-        "panic": ["어머, 에러가 났어요! 💦"]
-      }
-    },
-    {
-      "id": "antigravity-a",
-      "persona": "antigravity",
-      "name": "안티그래비티-쨩 (아스트랄 제로-G 아이돌)",
-      "kind": "sd",
-      "style": "anime",
-      "theme": "anime",
-      "supportsFullBody": true,
-      "canWalk": false,
-      "assetsDir": "/models/antigravity-a",
-      "haloUrl": null,
-      "greetings": {
-        "happy": ["다 끝났어요! ✨", "안티그래비티-쨩 왔어요!"],
-        "explain": ["요청하신 작업 끝났어요."],
-        "panic": ["어?! 에러가 났어요! 💦"]
-      }
-    },
-    {
-      "id": "antigravity-b",
-      "persona": "antigravity",
-      "name": "안티그래비티-쨩 (스타라이트 리서치 메이드)",
-      "kind": "sd",
-      "style": "anime",
-      "theme": "anime",
-      "supportsFullBody": true,
-      "canWalk": false,
-      "assetsDir": "/models/antigravity-b",
-      "haloUrl": null,
-      "greetings": {
-        "happy": ["연구 완료했어요! ✨", "잘 정리해 두었어요!"],
-        "explain": ["결과 보고드립니다."],
-        "panic": ["앗! 오류가 감지됐어요! 💦"]
-      }
-    },
-    {
-      "id": "codex-a",
-      "persona": "codex",
-      "name": "코덱스-쨩 (백룡 아키텍트 규수)",
-      "kind": "sd",
-      "style": "anime",
-      "theme": "anime",
-      "supportsFullBody": true,
-      "canWalk": false,
-      "assetsDir": "/models/codex-a",
-      "haloUrl": null,
-      "greetings": {
-        "happy": ["Codex 완료했어요! 🟢"],
-        "explain": ["코드 작업 끝났습니다."],
-        "panic": ["오류가 감지됐어요! 💦"]
-      }
-    },
-    {
-      "id": "codex-b",
-      "persona": "codex",
-      "name": "코덱스-쨩 (에메랄드 사이버 코더)",
-      "kind": "sd",
-      "style": "anime",
-      "theme": "anime",
-      "supportsFullBody": true,
-      "canWalk": false,
-      "assetsDir": "/models/codex-b",
-      "haloUrl": null,
-      "greetings": {
-        "happy": ["빌드 클리어! 🟢"],
-        "explain": ["구현 마쳤어요. 확인해 보세요."],
-        "panic": ["에러 발견! 바로 잡죠! 💦"]
-      }
-    },
-    {
-      "id": "claude-a",
-      "persona": "claude",
-      "name": "클로드코드-쨩 (테라코타 문학소녀)",
-      "kind": "sd",
-      "style": "anime",
-      "theme": "anime",
-      "supportsFullBody": true,
-      "canWalk": false,
-      "assetsDir": "/models/claude-a",
-      "haloUrl": null,
-      "greetings": {
-        "happy": ["Claude Code 완료했어요! ✳"],
-        "explain": ["요청하신 작업 정리해 두었어요."],
-        "panic": ["어머, 에러가 났어요! 💦"]
-      }
-    },
-    {
-      "id": "claude-b",
-      "persona": "claude",
-      "name": "클로드코드-쨩 (아틀리에 엔지니어)",
-      "kind": "sd",
-      "style": "anime",
-      "theme": "anime",
-      "supportsFullBody": true,
-      "canWalk": false,
-      "assetsDir": "/models/claude-b",
-      "haloUrl": null,
-      "greetings": {
-        "happy": ["깔끔하게 마감했어요! ✳"],
-        "explain": ["세부 작업 마쳤습니다."],
-        "panic": ["잠시만요, 오류가 있어요! 💦"]
-      }
-    },
-    {
-      "id": "hisui-tenya",
-      "persona": "hisui",
-      "name": "히스이 텐야 (2관절 · 아이 리깅)",
-      "kind": "sd",
-      "style": "anime",
-      "theme": "anime",
-      "supportsFullBody": true,
-      "canWalk": false,
-      "assetsDir": "/models/hisui-tenya",
-      "haloUrl": null,
-      "greetings": {
-        "happy": ["히스이 텐야, 왔어요! 🐉", "잘 마무리됐어요~! ✨"],
-        "explain": ["요청하신 작업 끝났어요. 확인해 보세요!"],
-        "panic": ["어라?! 에러가 났어요! 💦"]
-      }
-    },
-    {
       "id": "fubuki-live2d",
       "persona": "fubuki",
-      "name": "시라카미 후부키 (Live2D · 기본 백여우)",
+      "variant": "shirakami",
+      "voiceProfile": "shirakami",
+      "name": "시라카미 후부키 (Live2D · 기본 백여우 🌽)",
       "kind": "live2d",
       "style": "anime",
       "theme": "anime",
@@ -221,6 +13,7 @@
       "canWalk": false,
       "model3": "/models/fubuki-live2d/Live 2D.model3.json",
       "gripHandsUrl": "/models/fubuki-live2d/grip_hands.png",
+      "defaultParams": { "ParamHairpinVisible": 1.0 },
       "framing": {
         "scaleMul": 1.15,
         "focusY": 0.34,
@@ -228,14 +21,31 @@
         "posY": 26
       },
       "greetings": {
-        "happy": ["콘콘키츠네~! 끝났어요! 🌽"],
-        "explain": ["후부키가 완료 보고드려요! 🦊"],
-        "panic": ["야바이!! 에러 났어요! 💦"]
+        "happy": [
+          "콘콘키츠네~! 작업 다 끝났어요! 🌽",
+          "해냈다! 완수했어요! 콘콘~ 🦊",
+          "네, 작업 끝~! 확인해 보세요! ✨"
+        ],
+        "explain": [
+          "후부키가 완료 보고드려요! 🦊",
+          "그렇답니다~ 깔끔하게 정리했어요! 🌽",
+          "이거다! 요청하신 결과예요! ✨"
+        ],
+        "question": [
+          "어라라? 어떻게 진행할지 골라 주세요! 🦊",
+          "이건 어떻게 할까요? 콘콘~ 🌽"
+        ],
+        "panic": [
+          "야바이!! 에러가 났어요! 도와주세요! 💦",
+          "에엣?! 뭐야 뭐야?! 오류가 떴어요! 💦"
+        ]
       }
     },
     {
       "id": "fubuki-glasses-live2d",
       "persona": "fubuki",
+      "variant": "glasses",
+      "voiceProfile": "glasses",
       "name": "시라카미 후부키 (Live2D · 만능 안경 👓)",
       "kind": "live2d",
       "style": "anime",
@@ -256,14 +66,29 @@
         "haloEyeOffsetY": 4.2
       },
       "greetings": {
-        "happy": ["안경은 정말 만능이랍니다! 👓✨"],
-        "explain": ["안경 후부키가 정리해드릴게요! 🦊"],
-        "panic": ["안경이 김 서렸어요! 에러! 💦"]
+        "happy": [
+          "안경은 정말 만능이랍니다! 작업 완료! 👓✨",
+          "콘콘키츠네~! 안경 후부키가 완수했어요! 👓🌽"
+        ],
+        "explain": [
+          "시라카미의 브리핑 교실 시작해요~! 👓",
+          "안경 후부키가 꼼꼼히 정리해드릴게요! 🦊"
+        ],
+        "question": [
+          "분석 결과, 선택이 필요해요! 어느 쪽일까요? 👓",
+          "어라, 혹시 이 중에서 골라 주실 수 있나요? 👓"
+        ],
+        "panic": [
+          "안경이 김 서렸어요! 에러 발생! 💦",
+          "앗, 야바이! 계산과 다른 오류가 났어요! 👓💦"
+        ]
       }
     },
     {
       "id": "fubuki-kurokami-live2d",
       "persona": "fubuki",
+      "variant": "kurokami",
+      "voiceProfile": "kurokami",
       "name": "쿠로카미 후부키 (Live2D · 흑여우 얼터 🖤)",
       "kind": "live2d",
       "style": "anime",
@@ -280,9 +105,23 @@
         "posY": 26
       },
       "greetings": {
-        "happy": ["흥, 끝내놨다. 감사하라고. 🖤"],
-        "explain": ["쿠로카미가 깔끔하게 마쳤다."],
-        "panic": ["칫… 에러가 났잖아! ⚡"]
+        "happy": [
+          "흥, 끝내놨다. 감사하라고. 🖤",
+          "기운 내라고, 바보야. 수고했어. 🖤",
+          "잘 끝났다. 콜라라도 마실래? 🖤"
+        ],
+        "explain": [
+          "쿠로카미가 깔끔하게 마쳤다. 확인해 봐.",
+          "마무리됐다. 뭐, 별거 아니었지만. 🖤"
+        ],
+        "question": [
+          "뭐야, 결정할 게 있잖아. 빨리 골라.",
+          "그게 뭔데? 네가 직접 정해. 🖤"
+        ],
+        "panic": [
+          "후—부—키—!! 에러가 났잖아! ⚡",
+          "칫, 방금 에러는 못 본 걸로 해라! ⚡"
+        ]
       }
     }
   ]

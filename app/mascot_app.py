@@ -117,11 +117,9 @@ def clear_file_cache() -> None:
 
 def _warm_asset_cache() -> None:
     targets: list[Path] = []
-    for base in (MODELS_DIR, ROOT_DIR / "assets" / "meshy_live2d"):
-        if not base.exists():
-            continue
-        for p in base.rglob("*"):
-            if p.is_file() and p.suffix.lower() in (".json", ".moc3", ".png", ".jpg", ".glb", ".vrm"):
+    if MODELS_DIR.exists():
+        for p in MODELS_DIR.rglob("*"):
+            if p.is_file() and p.suffix.lower() in (".json", ".moc3", ".png", ".jpg", ".glb", ".vrm", ".mp3", ".ogg", ".wav", ".m4a"):
                 targets.append(p)
     for p in targets:
         try:
@@ -141,6 +139,10 @@ def _warm_asset_cache() -> None:
                 ".json": "application/json; charset=utf-8",
                 ".glb": "model/gltf-binary",
                 ".vrm": "model/gltf-binary",
+                ".mp3": "audio/mpeg",
+                ".ogg": "audio/ogg",
+                ".wav": "audio/wav",
+                ".m4a": "audio/mp4",
             }.get(ext, "application/octet-stream")
             with _FILE_CACHE_LOCK:
                 _FILE_CACHE[p] = (st.st_mtime, ctype, data)
@@ -171,21 +173,20 @@ SOURCE_ALIASES: dict[str, str] = {
 }
 AI_PERSONA_KEYS: tuple[str, ...] = ("antigravity", "codex", "claude")
 SOURCE_MENU_ITEMS: list[tuple[str, str, str]] = [
-    ("antigravity", "✨ 안티그래비티 알림 (안티그래비티-쨩)", "✨ 안티그래비티"),
-    ("codex", "🟢 코덱스 / OpenAI 알림 (코덱스-쨩)", "🟢 코덱스"),
-    ("claude", "🟠 클로드 코드 알림 (클로드코드-쨩)", "🟠 클로드코드"),
-    ("messengers", "💬 메신저 알림 (카카오톡 · Discord · Slack · Telegram)", "💬 메신저"),
-    ("phone_link", "📱 Windows 휴대폰과 연결 (문자 · 모바일 카톡 · 앱)", "📱 휴대폰과 연결"),
+    ("antigravity", "✨ Antigravity / Gemini 알림", "Antigravity"),
+    ("codex", "🟢 Codex / OpenAI 알림", "Codex"),
+    ("claude", "🟠 Claude Code 알림", "Claude Code"),
+    ("messengers", "💬 메신저 알림 (카카오톡 · Discord · Slack · Telegram)", "메신저"),
+    ("phone_link", "📱 Windows 휴대폰과 연결 (문자 · 모바일 카톡 · 앱)", "휴대폰과 연결"),
 ]
 
 MOTIONS: list[tuple[str, str]] = [
     ("taskbar_eye_peek", "작업표시줄 잡고 손만 빼꼼"),
     ("taskbar_bust_lean", "작업표시줄 짚고 상반신 내밀기"),
     ("window_top_peek", "열려있는 창 상단 잡고 빼꼼"),
-    ("taskbar_walk", "작업표시줄 위 3D 카툰 산책"),
     ("edge_peek_right", "오른쪽 베젤 잡고 빼꼼"),
     ("edge_peek_left", "왼쪽 베젤 잡고 빼꼼"),
-    ("edge_hang_top", "화면 상단에서 반중력 빼꼼"),
+    ("edge_hang_top", "화면 상단에서 거꾸로 빼꼼"),
 ]
 MOTION_LABELS = dict(MOTIONS)
 
@@ -369,7 +370,7 @@ def load_models() -> list[dict[str, Any]]:
             print(f"[WARN] Failed reading registry.json: {exc}")
 
     # Auto-discover any extra custom models dropped in models/<folder>/ or %LOCALAPPDATA%\Antigravity-chan\custom_models\<folder>\
-    legacy_skip = {"anime-2d", "pixel-retro", "shared_hands"}
+    legacy_skip = {"anime-2d", "pixel-retro", "shared_hands", "voices"}
     if os.environ.get("AG_ALLOW_MMD_SMOKE") != "1":
         legacy_skip.add("_mmd_smoke_test")
     scan_roots: list[tuple[Path, str]] = [(MODELS_DIR, "/models")]
@@ -973,6 +974,10 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
                 ".vpd": "application/octet-stream",
                 ".moc3": "application/octet-stream",
                 ".json": "application/json; charset=utf-8",
+                ".mp3": "audio/mpeg",
+                ".ogg": "audio/ogg",
+                ".wav": "audio/wav",
+                ".m4a": "audio/mp4",
             }.get(ext, "application/octet-stream")
             data = path.read_bytes()
             if cacheable and len(data) <= 24 * 1024 * 1024:
@@ -1009,11 +1014,8 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         if req_path == "/" or req_path == "/index.html":
             self._serve_file(WEB_DIR / "index.html", cacheable=False)
             return
-        if req_path in ("/live2d_ctrl.js", "/toon3d.js", "/vrm3d.js", "/mmd3d.js", "/pixel_rig.js", "/sd_rig.js", "/facial_filter.js"):
+        if req_path in ("/live2d_ctrl.js", "/fubuki_voice.js", "/toon3d.js", "/vrm3d.js", "/mmd3d.js", "/pixel_rig.js", "/sd_rig.js", "/facial_filter.js"):
             self._serve_file(WEB_DIR / req_path.lstrip("/"), cacheable=False)
-            return
-        if req_path in ("/halo.png", "/halo_codex.png", "/halo_claude.png", "/horns_codex.png", "/flower_claude.png"):
-            self._serve_file(ROOT_DIR / "assets" / "meshy_live2d" / req_path.lstrip("/"), cacheable=True)
             return
         if req_path.startswith("/vendor/"):
             target = _resolve_case_insensitive(WEB_DIR, req_path)
@@ -1867,11 +1869,13 @@ class MascotOverlayWindow(QMainWindow):
         defaults: dict[str, Any] = {
             "model_mode": "random",  # "random" or specific model id
             "motion_mode": "random",  # "random" or specific motion key
-            "framing_mode": "full",  # "full" (default unclipped) or "bust"
+            "framing_mode": "bust",  # "bust" (recommended for Live2D) or "full"
             "click_through": False,  # True = always pass all clicks through
             "mouse_tracking": True,  # Global desktop gaze tracking
-            "head_patting": True,  # Head-patting reaction + hearts
+            "head_patting": True,  # Head-patting reaction + particles
             "bubble_reply": True,  # Interactive agent question/approval reply inside speech bubble
+            "voice_enabled": True,  # Authentic Fubuki voice pack playback + WebAudio lip-sync
+            "voice_volume": 75,  # 0..100 playback volume
             "auto_update_check": True,  # Check GitHub Releases automatically on startup
             "monitor_mode": "all",  # "primary" or "all"
             "duration_ms": 12000,  # 0 = manual close
@@ -1892,6 +1896,13 @@ class MascotOverlayWindow(QMainWindow):
                     defaults["sources"] = merged
             except Exception:
                 pass
+        if defaults.get("motion_mode") == "taskbar_walk":
+            defaults["motion_mode"] = "random"
+        try:
+            defaults["voice_volume"] = max(0, min(100, int(defaults.get("voice_volume", 75))))
+        except Exception:
+            defaults["voice_volume"] = 75
+        defaults["voice_enabled"] = bool(defaults.get("voice_enabled", True))
         return defaults
 
     def is_source_enabled(self, source: str) -> bool:
@@ -1940,6 +1951,8 @@ class MascotOverlayWindow(QMainWindow):
         persona: str | None = None,
         framing_mode: str | None = None,
         requested_motion: str | None = None,
+        mood: str | None = None,
+        is_question: bool = False,
     ) -> dict[str, Any]:
         if not self.models:
             self.models = load_models()
@@ -1948,60 +1961,33 @@ class MascotOverlayWindow(QMainWindow):
                 if m["id"] == requested_id:
                     return m
 
-        want_walk = (requested_motion == "taskbar_walk")
-        want_peek = requested_motion in (
-            "taskbar_eye_peek", "taskbar_bust_lean", "window_top_peek",
-            "edge_peek_right", "edge_peek_left", "edge_hang_top",
-        )
         mode = self.settings.get("model_mode", "random")
-        eff_framing = str(framing_mode or self.settings.get("framing_mode", "full")).lower()
+        eff_framing = str(framing_mode or self.settings.get("framing_mode", "bust")).lower()
 
-        if want_walk:
+        # Respect explicitly pinned model (including any of the 3 Fubuki variants) regardless of agent persona!
+        # If `mode` points to a deleted legacy non-Fubuki model ID, fall back cleanly to random selection.
+        if mode and mode != "random":
+            pinned = next((m for m in self.models if m["id"] == mode), None)
+            if pinned is not None:
+                return pinned
+
+        # Handle custom 3D walker models if the user adds one
+        if requested_motion == "taskbar_walk":
             walkers = [m for m in self.models if _is_3d_walking_model(m)]
-            if persona in AI_PERSONA_KEYS:
-                pw = [m for m in walkers if m.get("persona") == persona]
-                if pw:
-                    return pw[0]
             if walkers:
                 cands_w = [m for m in walkers if m["id"] != self.last_model_id] or walkers
                 return random.choice(cands_w)
 
-        if want_peek:
-            if mode and mode != "random" and not persona:
-                pinned = next((m for m in self.models if m["id"] == mode), None)
-                if pinned and not _is_3d_walking_model(pinned) and (eff_framing != "full" or pinned.get("supportsFullBody", True)):
-                    return pinned
-            peekers = [m for m in self.models if not _is_3d_walking_model(m) and (eff_framing != "full" or m.get("supportsFullBody", True))]
-            if persona in AI_PERSONA_KEYS:
-                pp = [m for m in peekers if m.get("persona") == persona]
-                if pp:
-                    return random.choice(pp)
-            if peekers:
-                cands_p = [m for m in peekers if m["id"] != self.last_model_id] or peekers
-                return random.choice(cands_p)
-
-        # Alarm-type persona routing (Antigravity-chan / Codex-chan / Claude Code-chan)
-        if persona in AI_PERSONA_KEYS:
-            p_models = [m for m in self.models if m.get("persona") == persona]
-            if p_models:
-                if mode and mode != "random":
-                    pinned = next((m for m in self.models if m["id"] == mode), None)
-                    if pinned:
-                        same_kind = [m for m in p_models if m.get("kind") == pinned.get("kind")]
-                        if same_kind:
-                            return same_kind[0]
-                cands = [m for m in p_models if m["id"] != self.last_model_id] or p_models
-                return random.choice(cands)
-
-        if mode and mode != "random":
-            for m in self.models:
-                if m["id"] == mode:
-                    return m
-        candidates = [m for m in self.models if m["id"] != self.last_model_id] or self.models
+        candidates = [m for m in self.models if m["id"] != self.last_model_id] or list(self.models)
         if eff_framing == "full":
             full_cands = [m for m in candidates if m.get("supportsFullBody", True)]
             if full_cands:
                 candidates = full_cands
+
+        # Favor glasses Fubuki slightly on explain/question notifications when randomizing
+        if is_question or mood == "explain":
+            weights = [2.2 if m.get("variant") == "glasses" or "glasses" in m["id"] else 1.0 for m in candidates]
+            return random.choices(candidates, weights=weights, k=1)[0]
         return random.choice(candidates)
 
     def _pick_motion(self, requested_motion: str | None, model: dict[str, Any]) -> str:
@@ -2009,20 +1995,19 @@ class MascotOverlayWindow(QMainWindow):
         if str(model.get("kind", "")).lower() == "toon3d":
             return "taskbar_walk"
         m = requested_motion or self.settings.get("motion_mode", "random")
+        if m == "taskbar_walk" and not can_walk:
+            return "taskbar_bust_lean"
         if m and m != "random" and m in MOTION_LABELS:
-            if m == "taskbar_walk" and not can_walk:
-                return "taskbar_eye_peek"
             return m
         if can_walk:
             return "taskbar_walk"
-        # Strict 2D motion pool: HANDS-ONLY peeks & bust-lean (ZERO crab-walk!)
-        if str(self.settings.get("framing_mode", "full")).lower() == "bust":
+        if str(self.settings.get("framing_mode", "bust")).lower() == "bust":
             weighted_pool = [
-                ("taskbar_bust_lean", 50),
+                ("taskbar_bust_lean", 48),
                 ("taskbar_eye_peek", 16),
                 ("window_top_peek", 12),
-                ("edge_peek_right", 9),
-                ("edge_peek_left", 9),
+                ("edge_peek_right", 10),
+                ("edge_peek_left", 10),
                 ("edge_hang_top", 4),
             ]
         else:
@@ -2144,15 +2129,22 @@ class MascotOverlayWindow(QMainWindow):
         self.last_notification = dict(raw)
         self._notif_seq += 1
         cur_seq = self._notif_seq
-        req_framing = str(raw.get("framing_mode") or self.settings.get("framing_mode", "full")).lower()
+        req_framing = str(raw.get("framing_mode") or self.settings.get("framing_mode", "bust")).lower()
         req_motion = raw.get("motion")
-        model = self._pick_model(raw.get("model_id"), persona=persona, framing_mode=req_framing, requested_motion=req_motion)
-        self.last_model_id = model["id"]
-        self._current_model_can_walk = _is_3d_walking_model(model)
-
         mood = raw.get("mood") or ("explain" if question_spec else "happy")
         if mood not in ("happy", "explain", "panic"):
             mood = "happy"
+
+        model = self._pick_model(
+            raw.get("model_id"),
+            persona=persona,
+            framing_mode=req_framing,
+            requested_motion=req_motion,
+            mood=mood,
+            is_question=(question_spec is not None),
+        )
+        self.last_model_id = model["id"]
+        self._current_model_can_walk = _is_3d_walking_model(model)
 
         motion = self._pick_motion(req_motion, model)
         use_full = (req_framing == "full" and bool(model.get("supportsFullBody", True))) or (model.get("kind") == "toon3d" and motion == "taskbar_walk")
@@ -2193,8 +2185,10 @@ class MascotOverlayWindow(QMainWindow):
             self._walk_min_x = av_p.left() + 12
             self._walk_max_x = max(self._walk_min_x, av_p.left() + av_p.width() - WINDOW_W - 12)
 
-        greetings = model.get("greetings", {}).get(mood) or model.get("greetings", {}).get("happy") or [
-            "작업 완료됐어요! ✨"
+        greet_map = model.get("greetings", {})
+        greet_key = "question" if (question_spec is not None and greet_map.get("question")) else mood
+        greetings = greet_map.get(greet_key) or greet_map.get(mood) or greet_map.get("happy") or [
+            "콘콘키츠네~! 작업 완료됐어요! 🌽✨"
         ]
         greeting = str(raw.get("title") or random.choice(greetings)).strip()
         raw_summary = str(raw.get("summary") or "").strip()
@@ -2214,7 +2208,12 @@ class MascotOverlayWindow(QMainWindow):
             "greeting": greeting,
             "summary": summary,
             "duration_ms": duration_ms,
+            "voice_enabled": bool(self.settings.get("voice_enabled", True)),
+            "voice_volume": max(0, min(100, int(self.settings.get("voice_volume", 75)))),
+            "play_voice": True if raw.get("play_voice") is None else bool(raw.get("play_voice")),
         }
+        if raw.get("voice_id"):
+            js_payload["voice_id"] = str(raw["voice_id"])
         if raw.get("pose"):
             js_payload["pose"] = str(raw["pose"])
         if question_spec is not None:
@@ -2395,9 +2394,9 @@ class MascotOverlayWindow(QMainWindow):
 
 def make_tray_icon() -> QIcon:
     for icon_src in (
-        MODELS_DIR / "hisui-tenya" / "thumb.png",
+        MODELS_DIR / "fubuki-live2d" / "icon.png",
         MODELS_DIR / "fubuki-live2d" / "thumb.png",
-        ROOT_DIR / "assets" / "meshy_live2d" / "raw" / "00_master.png",
+        ROOT_DIR / "installer" / "app_icon.ico",
     ):
         if icon_src.exists():
             pix = QPixmap(str(icon_src))
@@ -2447,7 +2446,7 @@ class AntigravityTrayApp:
         self.watcher.start()
 
         self.tray = QSystemTrayIcon(make_tray_icon(), self.app)
-        self.tray.setToolTip(f"안티그래비티-쨩 v{APP_VERSION} (클릭: 제어판 열기)")
+        self.tray.setToolTip(f"시라카미 후부키 마스코트 v{APP_VERSION} (클릭: 제어판 열기)")
         self._available_update: updater.ReleaseInfo | None = None
         self._update_busy: bool = False
         self.panel = self._create_panel()
@@ -2472,7 +2471,7 @@ class AntigravityTrayApp:
                 lambda: self.window.handle_notification(
                     {
                         "mood": "happy",
-                        "summary": "안티그래비티-쨩이 시스템 트레이에서 대기 중이에요!\nAntigravity 작업이 완료되면 무작위 위치에서 뿅 등장해 설명해드릴게요 ✨",
+                        "summary": "콘콘키츠네~! 시라카미 후부키가 시스템 트레이에서 대기 중이에요! 🌽✨\n작업이 끝나면 바로 뿅 등장해 알려드릴게요!",
                     }
                 ),
             )
@@ -2645,6 +2644,31 @@ class AntigravityTrayApp:
         else:
             self.window.handle_notification(payload)
 
+    def _preview_voice(self) -> None:
+        if not self.window.page_ready:
+            return
+        mid = self.window.settings.get("model_mode", "random")
+        if mid == "random":
+            mid = self.window.last_model_id or "fubuki-live2d"
+        model = next((m for m in self.window.models if m["id"] == mid), None) or (self.window.models[0] if self.window.models else {"id": "fubuki-live2d", "voiceProfile": "shirakami"})
+        if not self.window.isVisible():
+            self.window.handle_notification(
+                {
+                    "model_id": model["id"],
+                    "mood": "happy",
+                    "summary": "콘콘키츠네~! 후부키 보이스 테스트예요! 🌽🔊",
+                    "force": True,
+                    "play_voice": True,
+                }
+            )
+            return
+        try:
+            self.window.view.page().runJavaScript(
+                f"window.playFubukiVoiceSample && window.playFubukiVoiceSample({json.dumps(model, ensure_ascii=False)}, 'happy');"
+            )
+        except Exception:
+            pass
+
     def _create_panel(self):
         from control_panel import ControlPanelWindow
         autostart_cmd = f'"{sys.executable}"' if IS_FROZEN else f'"{sys.executable}" "{Path(__file__).resolve()}"'
@@ -2664,6 +2688,7 @@ class AntigravityTrayApp:
             on_install_hooks=self._install_hooks_from_panel,
             app_version=APP_VERSION,
             on_check_update=self.check_for_updates,
+            on_preview_voice=self._preview_voice,
         )
 
     def open_panel(self) -> None:
@@ -2681,9 +2706,9 @@ class AntigravityTrayApp:
 
     def _trigger_demo(self, model_id: str | None = None) -> None:
         samples = [
-            "코드 리팩토링과 단위 테스트 12건을 모두 통과시켰어요!\n변경된 파일 3개가 정상 저장되었습니다.",
-            "빌드가 에러 없이 완료되었고, 데스크톱 마스코트 모션 8종이 준비되었어요!",
-            "API 연동 검증 및 문서 정리를 마쳤어요. 바로 확인해 보실 수 있습니다!",
+            "콘콘키츠네~! 코드 리팩토링이랑 테스트 전부 통과했어요! 🌽✨",
+            "빌드 에러 제로~! 빼꼼 대기 중인 후부키가 알려드려요!",
+            "문서 정리랑 검증까지 깔끔하게 끝났어요! 바로 확인해 보세요!",
         ]
         self.window.handle_notification(
             {
@@ -2696,45 +2721,46 @@ class AntigravityTrayApp:
     def _build_menu(self) -> None:
         menu = QMenu()
 
-        act_panel = QAction("⚙️ 제어판 열기 (캐릭터 · 설정)", menu)
+        act_panel = QAction("⚙️ 후부키 제어판 열기 (모델 · 보이스 · 설정)", menu)
         act_panel.triggered.connect(self.open_panel)
         menu.addAction(act_panel)
         menu.addSeparator()
 
-        act_test = QAction("✨ 랜덤 스타일로 테스트 등장", menu)
+        act_test = QAction("✨ 랜덤 후부키로 테스트 등장", menu)
         act_test.triggered.connect(lambda: self._trigger_demo())
         menu.addAction(act_test)
+
+        act_fb_w = QAction("🌽 기본 백여우 후부키", menu)
+        act_fb_w.triggered.connect(lambda: self.window.handle_notification({"model_id": "fubuki-live2d", "mood": "happy", "summary": "콘콘키츠네~! 백여우 후부키 등장! 🌽✨"}))
+        menu.addAction(act_fb_w)
+
+        act_fb_g = QAction("👓 만능 안경 후부키", menu)
+        act_fb_g.triggered.connect(lambda: self.window.handle_notification({"model_id": "fubuki-glasses-live2d", "mood": "explain", "summary": "안경은 정말 만능이에요! 설명해 드릴게요 👓"}))
+        menu.addAction(act_fb_g)
+
+        act_fb_k = QAction("🖤 쿠로카미 후부키", menu)
+        act_fb_k.triggered.connect(lambda: self.window.handle_notification({"model_id": "fubuki-kurokami-live2d", "mood": "happy", "summary": "흥, 끝났으니까 빨리 확인해 보라고. 🖤"}))
+        menu.addAction(act_fb_k)
+
+        act_panic = QAction("💦 야바이(패닉) 연출 테스트", menu)
+        act_panic.triggered.connect(
+            lambda: self.window.handle_notification(
+                {
+                    "mood": "panic",
+                    "summary": "야바이~! 테스트용 에러 알림이에요!\n실제 오류가 나면 귀를 접고 깜짝 놀라며 알려드려요 💦",
+                }
+            )
+        )
+        menu.addAction(act_panic)
 
         act_qtest = QAction("❓ 질문 말풍선 테스트", menu)
         act_qtest.triggered.connect(self.window.trigger_demo_question)
         menu.addAction(act_qtest)
 
-        act_ag = QAction("✨ 안티그래비티-쨩 테스트", menu)
-        act_ag.triggered.connect(lambda: self.window.handle_notification({"persona": "antigravity", "mood": "happy", "summary": "안티그래비티 작업이 완료되었어요! ✨"}))
-        menu.addAction(act_ag)
-
-        act_cx = QAction("🟢 코덱스-쨩 테스트", menu)
-        act_cx.triggered.connect(lambda: self.window.handle_notification({"persona": "codex", "mood": "explain", "summary": "Codex 작업 완료! 테스트 통과했어요."}))
-        menu.addAction(act_cx)
-
-        act_cl = QAction("🟠 클로드코드-쨩 테스트", menu)
-        act_cl.triggered.connect(lambda: self.window.handle_notification({"persona": "claude", "mood": "explain", "summary": "Claude Code 작업 완료했어요! ✳"}))
-        menu.addAction(act_cl)
-
-        act_hi = QAction("🐉 히스이 텐야 테스트 (빼꼼)", menu)
-        act_hi.triggered.connect(lambda: self.window.handle_notification({"model_id": "hisui-tenya", "framing_mode": "full", "motion": "taskbar_bust_lean", "mood": "happy", "summary": "히스이 텐야 등장! 용 꼬리 흔들~ 🐉"}))
-        menu.addAction(act_hi)
-
-        act_panic = QAction("💦 에러(패닉) 연출 테스트", menu)
-        act_panic.triggered.connect(
-            lambda: self.window.handle_notification(
-                {
-                    "mood": "panic",
-                    "summary": "테스트용 에러 알림이에요!\n실제 작업 중 오류가 나면 이렇게 깜짝 놀라며 알려드려요.",
-                }
-            )
-        )
-        menu.addAction(act_panic)
+        act_voice = QAction("🔊 후부키 음성 켜기", menu, checkable=True)
+        act_voice.setChecked(bool(self.window.settings.get("voice_enabled", True)))
+        act_voice.triggered.connect(lambda checked: self._apply_settings_patch({"voice_enabled": bool(checked)}))
+        menu.addAction(act_voice)
 
         menu.addSeparator()
 
@@ -2751,12 +2777,12 @@ class AntigravityTrayApp:
         menu.addSeparator()
 
         # Model / Style Submenu
-        style_menu = QMenu("🎭 모델 / 스타일 선택", menu)
+        style_menu = QMenu("🎭 후부키 모델 선택", menu)
         style_group = QActionGroup(style_menu)
         style_group.setExclusive(True)
 
         cur_model = self.window.settings.get("model_mode", "random")
-        act_rand_m = QAction("🎲 매번 랜덤 스타일 (기본)", style_menu, checkable=True)
+        act_rand_m = QAction("🎲 매번 랜덤 후부키 (기본)", style_menu, checkable=True)
         act_rand_m.setChecked(cur_model == "random")
         act_rand_m.triggered.connect(lambda: self._set_setting("model_mode", "random"))
         style_group.addAction(act_rand_m)
@@ -2772,11 +2798,11 @@ class AntigravityTrayApp:
         menu.addMenu(style_menu)
 
         # Framing Mode Submenu (Bust / Full-body)
-        frame_menu = QMenu("📏 표시 크기 (상반신 / 전신)", menu)
+        frame_menu = QMenu("📏 표시 크기 (상반신 / 확대)", menu)
         frame_group = QActionGroup(frame_menu)
         frame_group.setExclusive(True)
-        cur_frame = self.window.settings.get("framing_mode", "full")
-        for val, lbl in (("bust", "상반신 모드"), ("full", "전신 모드 (기본)")):
+        cur_frame = self.window.settings.get("framing_mode", "bust")
+        for val, lbl in (("bust", "상반신 모드 (권장)"), ("full", "확대 모드")):
             act = QAction(lbl, frame_menu, checkable=True)
             act.setChecked(cur_frame == val)
             act.triggered.connect(functools.partial(self._set_framing_and_preview, val))
@@ -2895,9 +2921,27 @@ class AntigravityTrayApp:
                 elif nk in DEFAULT_SOURCES:
                     sources[nk] = bool(v)
             self.window.settings["sources"] = sources
-        for key in ("model_mode", "motion_mode", "framing_mode", "click_through", "mouse_tracking", "head_patting", "bubble_reply", "auto_update_check", "monitor_mode", "duration_ms"):
+        bool_keys = ("click_through", "mouse_tracking", "head_patting", "bubble_reply", "auto_update_check", "voice_enabled")
+        for key in ("model_mode", "motion_mode", "framing_mode", "monitor_mode", "duration_ms", "voice_volume", *bool_keys):
             if key in patch:
-                self.window.settings[key] = bool(patch[key]) if key in ("click_through", "mouse_tracking", "head_patting", "bubble_reply", "auto_update_check") else patch[key]
+                if key in bool_keys:
+                    self.window.settings[key] = bool(patch[key])
+                elif key == "voice_volume":
+                    try:
+                        self.window.settings[key] = max(0, min(100, int(patch[key])))
+                    except Exception:
+                        pass
+                else:
+                    self.window.settings[key] = patch[key]
+        if "voice_enabled" in patch or "voice_volume" in patch:
+            ve = bool(self.window.settings.get("voice_enabled", True))
+            vv = max(0, min(100, int(self.window.settings.get("voice_volume", 75))))
+            try:
+                self.window.view.page().runJavaScript(
+                    f"window.setVoiceSettings && window.setVoiceSettings({json.dumps(ve)}, {vv});"
+                )
+            except Exception:
+                pass
         self.window.save_settings()
         self._sync_ui_views()
 
@@ -2916,7 +2960,7 @@ class AntigravityTrayApp:
                 "framing_mode": mode,
                 "motion": "taskbar_walk" if (mode == "full" and _is_3d_walking_model(target_m)) else ("taskbar_bust_lean" if mode == "bust" else "taskbar_eye_peek"),
                 "mood": "happy",
-                "summary": "전신 모드로 전환했어요! ✨" if mode == "full" else "상반신 모드로 전환했어요! ✨",
+                "summary": "확대 모드로 전환했어요! ✨" if mode == "full" else "상반신 모드로 전환했어요! ✨",
                 "duration_ms": 4500,
                 "force": True,
             }

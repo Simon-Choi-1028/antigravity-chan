@@ -37,6 +37,7 @@ jobs:
           python -m unittest -v `
             tests.test_mascot_suite.TestStopHookAndInstaller `
             tests.test_mascot_suite.TestSecurityAndCustomModels `
+            tests.test_mascot_suite.TestFubukiVoiceAndTuning `
             tests.test_mascot_suite.TestQuestionBrokerAndSecurity `
             tests.test_mascot_suite.TestInteractiveQuestionHooks `
             tests.test_mascot_suite.TestUpdater
@@ -80,7 +81,7 @@ jobs:
             gh release create $tag `
               dist\AntigravityChanSetup.exe `
               dist\SHA256SUMS.txt `
-              --title "Antigravity-chan $tag (Windows Installer + Auto-Update)" `
+              --title "Antigravity-chan $tag (Hololive Fubuki Dedicated Edition + Voice Pack)" `
               --generate-notes
           } else {
             gh release upload $tag `

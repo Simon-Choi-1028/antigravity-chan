@@ -105,12 +105,12 @@ def main() -> None:
     p.add_argument(
         "--model",
         default=None,
-        help="Model ID (antigravity-3d, codex-3d, claude-3d, antigravity-a/b, codex-a/b, claude-a/b, hisui-tenya, fubuki-live2d, fubuki-glasses-live2d, fubuki-kurokami-live2d)",
+        help="Model ID (fubuki-live2d, fubuki-glasses-live2d, fubuki-kurokami-live2d)",
     )
     p.add_argument(
         "--motion",
         default=None,
-        help="Motion key (taskbar_eye_peek, taskbar_bust_lean, window_top_peek, taskbar_walk, edge_peek_right, edge_peek_left, edge_hang_top)",
+        help="Motion key (taskbar_bust_lean, taskbar_eye_peek, window_top_peek, edge_peek_right, edge_peek_left, edge_hang_top)",
     )
     p.add_argument("--framing", default=None, choices=["bust", "full"], help="One-shot framing override (bust or full)")
     p.add_argument("--set-framing", default=None, choices=["bust", "full"], help="Persist default framing_mode (bust or full)")
@@ -118,9 +118,9 @@ def main() -> None:
     p.add_argument("--persona", default=None, choices=["antigravity", "codex", "claude"], help="Route notification by AI agent persona")
     p.add_argument("--source", default="manual", choices=["manual", "ai_agents", "antigravity", "codex", "claude", "messengers", "phone_link"], help="Notification source category for gating tests")
     p.add_argument("--title", default=None, help="Custom greeting line")
-    p.add_argument("--summary", default="테스트 작업이 성공적으로 완료되었어요! ✨")
+    p.add_argument("--summary", default="콘콘키츠네~! 테스트 작업이 완료되었어요! 🌽✨")
     p.add_argument("--duration", type=int, default=12000, help="Duration in ms (0 = manual close)")
-    p.add_argument("--showcase", action="store_true", help="Cycle through active 3D cartoon walk, 2D rigged peek, and Fubuki Live2D models")
+    p.add_argument("--showcase", action="store_true", help="Cycle through all 3 Fubuki Live2D variants across all 6 peek/lean motions")
     p.add_argument("--status", action="store_true", help="Print current notification source settings")
     p.add_argument("--enable", choices=[*SOURCE_KEYS, "ai_agents", "all"], default=None, help="Enable a notification source")
     p.add_argument("--disable", choices=[*SOURCE_KEYS, "ai_agents", "all"], default=None, help="Disable a notification source")
@@ -170,16 +170,12 @@ def main() -> None:
 
     if args.showcase:
         demos = [
-            ("antigravity-3d", "taskbar_walk", "happy", "full", "안티그래비티-쨩 3D 카툰 산책! ✨"),
-            ("codex-3d", "taskbar_walk", "explain", "full", "코덱스-쨩 3D 카툰 산책! 🟢"),
-            ("claude-3d", "taskbar_walk", "explain", "full", "클로드코드-쨩 3D 카툰 산책! ✳"),
-            ("antigravity-a", "taskbar_eye_peek", "happy", "full", "안티그래비티-쨩 손만 빼꼼! ✨"),
-            ("codex-a", "window_top_peek", "explain", "full", "코덱스-쨩 창 상단 빼꼼! 🟢"),
-            ("claude-a", "edge_peek_right", "explain", "full", "클로드코드-쨩 우측 베젤 빼꼼! ✳"),
-            ("hisui-tenya", "taskbar_bust_lean", "happy", "full", "히스이 텐야 작업표시줄 빼꼼! 🐉"),
-            ("fubuki-live2d", "taskbar_eye_peek", "happy", "bust", "콘콘키츠네~! 후부키 빼꼼! 🌽"),
-            ("fubuki-glasses-live2d", "edge_peek_left", "happy", "bust", "만능 안경 후부키! 👓"),
-            ("fubuki-kurokami-live2d", "edge_hang_top", "explain", "bust", "쿠로카미 반중력 빼꼼! 🖤"),
+            ("fubuki-live2d", "taskbar_bust_lean", "happy", "bust", "콘콘키츠네~! 작업표시줄 기대기! 🌽"),
+            ("fubuki-live2d", "taskbar_eye_peek", "happy", "bust", "여~기~야~! 손만 빼꼼! 🦊"),
+            ("fubuki-glasses-live2d", "window_top_peek", "explain", "bust", "안경은 만능! 창 상단 빼꼼! 👓"),
+            ("fubuki-glasses-live2d", "edge_peek_left", "explain", "bust", "왼쪽 베젤에서 브리핑해요! 👓"),
+            ("fubuki-kurokami-live2d", "edge_peek_right", "happy", "bust", "흥, 오른쪽 베젤에서 지켜보고 있다고. 🖤"),
+            ("fubuki-kurokami-live2d", "edge_hang_top", "panic", "bust", "칫… 반중력 빼꼼이잖아! ⚡"),
         ]
         for mid, mot, mood, frm, text in demos:
             send({"model_id": mid, "motion": mot, "mood": mood, "framing_mode": frm, "summary": text, "duration_ms": 5500, "force": True})

@@ -1,0 +1,666 @@
+{
+  "version": "1.2.0",
+  "source_repo": "hanyuu233/fubuki-button",
+  "excluded": [
+    "f-064.mp3"
+  ],
+  "clips": [
+    {
+      "id": "konkon_kitsune",
+      "file": "f-004.mp3",
+      "url": "/models/voices/f-004.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "happy"
+      ],
+      "ja": "うん～こんこん～こんこんきーつね!",
+      "ko": "음~ 콘콘~ 콘콘키츠네!",
+      "sha256": "3dff5fd989cdbef6238205cffcfaba7f668a75052d3f4320908907a94b4adfd6",
+      "size_bytes": 94410,
+      "duration_sec": 5.53
+    },
+    {
+      "id": "yatta_poi",
+      "file": "f-053.mp3",
+      "url": "/models/voices/f-053.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "happy"
+      ],
+      "ja": "やった!やりました!poi~",
+      "ko": "해냈다! 완수했어요!",
+      "sha256": "332442c799bbb6fc52b27f9668b67799c351a73c9d59d6f03c94857c1338ed72",
+      "size_bytes": 57984,
+      "duration_sec": 3.62
+    },
+    {
+      "id": "konban_kitsune",
+      "file": "f-013.mp3",
+      "url": "/models/voices/f-013.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "happy"
+      ],
+      "ja": "こんばんきーつね!",
+      "ko": "콘방키츠네!",
+      "sha256": "8a78103ced270c8098c8f19e94099e07e50e6e2f946136337e058534d7380b6e",
+      "size_bytes": 66471,
+      "duration_sec": 3.79
+    },
+    {
+      "id": "shirakami_intro",
+      "file": "f-040.mp3",
+      "url": "/models/voices/f-040.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "happy"
+      ],
+      "ja": "白上フブキです",
+      "ko": "시라카미 후부키입니다!",
+      "sha256": "ff0e2ac79bb38d718d7e11bb137e1ffb6f2c91374b0bbb4917fc8ea23d058341",
+      "size_bytes": 34944,
+      "duration_sec": 2.18
+    },
+    {
+      "id": "hai_oshimai",
+      "file": "f-139.mp3",
+      "url": "/models/voices/f-139.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "happy"
+      ],
+      "ja": "はい おしまい",
+      "ko": "네, 작업 끝~!",
+      "sha256": "9dfa756e0fce1c8aa37f36b3a99da842be51498170b2dbf51e7d0293f9c3b77a",
+      "size_bytes": 12119,
+      "duration_sec": 0.76
+    },
+    {
+      "id": "kokodayo",
+      "file": "f-057.mp3",
+      "url": "/models/voices/f-057.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "happy"
+      ],
+      "ja": "こ～こ～だ～よ～☆",
+      "ko": "여~기~야~☆",
+      "sha256": "661721cc7d8a64f6da9261cd2e3efd1fa20a00574ad5f9190694b3f4b94bcf5e",
+      "size_bytes": 50572,
+      "duration_sec": 3.16
+    },
+    {
+      "id": "kon_nya_nya_kon",
+      "file": "f-001.mp3",
+      "url": "/models/voices/f-001.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "happy"
+      ],
+      "ja": "こ～んにゃにゃこ～ん~",
+      "ko": "콘~냐냐콘~",
+      "sha256": "f5ac6ebe401c374bfd859772861430e2eb45bd508d359f04d39951ddbfd185b5",
+      "size_bytes": 32833,
+      "duration_sec": 1.68
+    },
+    {
+      "id": "sounandesuyo",
+      "file": "f-052.mp3",
+      "url": "/models/voices/f-052.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "explain"
+      ],
+      "ja": "そうなんですよ～",
+      "ko": "그렇답니다~",
+      "sha256": "dccd60018d5c394b1af5661b612311ef7f3c1e99476a83c1487e7a3e51a7b5c8",
+      "size_bytes": 28800,
+      "duration_sec": 1.8
+    },
+    {
+      "id": "koreda",
+      "file": "f-011.mp3",
+      "url": "/models/voices/f-011.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "explain"
+      ],
+      "ja": "これだ!これだ!",
+      "ko": "이거다! 이거예요!",
+      "sha256": "cbae4d10804fe5ede544ce29ef462c0b37e40571571523a152041b19f5710a6d",
+      "size_bytes": 49513,
+      "duration_sec": 2.72
+    },
+    {
+      "id": "tasukaru",
+      "file": "f-137.mp3",
+      "url": "/models/voices/f-137.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "explain"
+      ],
+      "ja": "たすかる ラスカル",
+      "ko": "정말 큰 도움이 됐어요!",
+      "sha256": "80920713bc2dcb134ea8c4ec42b39422d16a71eb5ee5e9a88a0c00c1464071af",
+      "size_bytes": 44720,
+      "duration_sec": 2.79
+    },
+    {
+      "id": "konnichiwa",
+      "file": "f-112.mp3",
+      "url": "/models/voices/f-112.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "explain"
+      ],
+      "ja": "あ、どうも、こんにちは",
+      "ko": "아, 안녕하세요!",
+      "sha256": "d7abc33fd48a73dda46dd829184c3dff44ceb5d0abb7d66f0e4dd9fbe672cdb5",
+      "size_bytes": 43777,
+      "duration_sec": 2.36
+    },
+    {
+      "id": "ikimasu",
+      "file": "f-056.mp3",
+      "url": "/models/voices/f-056.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "explain"
+      ],
+      "ja": "行きます!",
+      "ko": "갑니다!",
+      "sha256": "290a93e2e137fd5e5c0adda6458d224e00a67a35ec83acfaa0f5719cce45a293",
+      "size_bytes": 19225,
+      "duration_sec": 1.2,
+      "weight": {
+        "glasses": 2.0,
+        "shirakami": 1.0
+      }
+    },
+    {
+      "id": "mattetadayo",
+      "file": "f-073.mp3",
+      "url": "/models/voices/f-073.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "explain"
+      ],
+      "ja": "これを待ってるだよ",
+      "ko": "이걸 기다리고 있었어요!",
+      "sha256": "88ad980b41c60d293ffa1671de4c598fe7fc2a4e6e7af7adbbeddeed216bb30e",
+      "size_bytes": 67708,
+      "duration_sec": 4.23
+    },
+    {
+      "id": "math_class",
+      "file": "f-068.mp3",
+      "url": "/models/voices/f-068.mp3",
+      "profiles": [
+        "glasses"
+      ],
+      "categories": [
+        "explain"
+      ],
+      "ja": "みんなー!白上のさんすう教室はじまるよー！",
+      "ko": "시라카미의 브리핑 교실 시작해요~!",
+      "sha256": "bdc77d40bcaf011d686d9c3121e7eee56206d3bcd9e9ae03664954ad09c2793c",
+      "size_bytes": 216192,
+      "duration_sec": 13.51
+    },
+    {
+      "id": "arere",
+      "file": "f-117.mp3",
+      "url": "/models/voices/f-117.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "question"
+      ],
+      "ja": "あれれ？",
+      "ko": "어라라?",
+      "sha256": "24fa4614a2f208e444ef7c5a1f6b459d4af0d5d3329a2c433d9b5741fb9eeb47",
+      "size_bytes": 25344,
+      "duration_sec": 1.58
+    },
+    {
+      "id": "moshikashite",
+      "file": "f-141.mp3",
+      "url": "/models/voices/f-141.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "question"
+      ],
+      "ja": "あれ もしかして",
+      "ko": "어라, 혹시…?",
+      "sha256": "16fb1e92203d92742f3aa67e6f607b4c594537127a25c698223c2b0116fb45a3",
+      "size_bytes": 20061,
+      "duration_sec": 1.25
+    },
+    {
+      "id": "korewa_nandesuka",
+      "file": "f-030.mp3",
+      "url": "/models/voices/f-030.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "question"
+      ],
+      "ja": "これはなんですか？",
+      "ko": "이건 어떻게 할까요?",
+      "sha256": "e8ebb50ef7ed873e154f9bbd2c931a67edcf9ae29e39696a3d6ae2fb567a7ce2",
+      "size_bytes": 68556,
+      "duration_sec": 3.92
+    },
+    {
+      "id": "nanino_oto",
+      "file": "f-115.mp3",
+      "url": "/models/voices/f-115.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "question"
+      ],
+      "ja": "わー、何の音？",
+      "ko": "앗, 확인이 필요해요!",
+      "sha256": "d8af0c11897a410d745129ddb4be945cd443207e48a8171e4e8f9c3fe8dd1c46",
+      "size_bytes": 46848,
+      "duration_sec": 2.93
+    },
+    {
+      "id": "aya",
+      "file": "f-048.mp3",
+      "url": "/models/voices/f-048.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "panic"
+      ],
+      "ja": "あや!",
+      "ko": "앗, 야바이!",
+      "sha256": "0aa56ba36660a0ef409d849ce6b42035ad75cc9cea20a274f17a481ea11deeb5",
+      "size_bytes": 72576,
+      "duration_sec": 4.54
+    },
+    {
+      "id": "nandanda",
+      "file": "f-060.mp3",
+      "url": "/models/voices/f-060.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "panic"
+      ],
+      "ja": "えぇ?なんだ!?なんだ、なんだ、本当",
+      "ko": "에엣?! 뭐야 뭐야?!",
+      "sha256": "fc3aee735a9b69c2a46c807f5eb7050ac8db2d3b294daa4bd0839615476a00c4",
+      "size_bytes": 104070,
+      "duration_sec": 6.5
+    },
+    {
+      "id": "tasukete",
+      "file": "f-147.mp3",
+      "url": "/models/voices/f-147.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "panic"
+      ],
+      "ja": "あ～ だすけて",
+      "ko": "아~ 도와주세요!",
+      "sha256": "9ef955a6426b52a6d7126af3345443fbc53bfb5e6c641a98ea0cd04525825282",
+      "size_bytes": 28838,
+      "duration_sec": 1.8
+    },
+    {
+      "id": "nigerundayo",
+      "file": "f-149.mp3",
+      "url": "/models/voices/f-149.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "panic"
+      ],
+      "ja": "逃げるんだよォ！",
+      "ko": "도망쳐어어!",
+      "sha256": "79e8f4de997f19749dfe1af7a18385325bba724d5ab6a986d27431fc207982df",
+      "size_bytes": 53758,
+      "duration_sec": 2.77
+    },
+    {
+      "id": "un_ehehe",
+      "file": "f-009.mp3",
+      "url": "/models/voices/f-009.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "pet"
+      ],
+      "ja": "うん~えへへ",
+      "ko": "응~ 에헤헤",
+      "sha256": "4d557ea3b9958e3bb6019cee26edd066a0a67b1eb6339711140f2d4eb7e720d9",
+      "size_bytes": 90240,
+      "duration_sec": 5.27
+    },
+    {
+      "id": "iyasaremasenka",
+      "file": "f-055.mp3",
+      "url": "/models/voices/f-055.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "pet"
+      ],
+      "ja": "狐にいやされませんか？",
+      "ko": "여우에게 치유받지 않으실래요?",
+      "sha256": "f9aab3679668c178fd39fb92baaf99a143f20c9695261944764f839117e2f0f6",
+      "size_bytes": 30510,
+      "duration_sec": 1.91
+    },
+    {
+      "id": "homerareta",
+      "file": "f-096.mp3",
+      "url": "/models/voices/f-096.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "pet"
+      ],
+      "ja": "褒められた へへ ありがとうございます",
+      "ko": "칭찬받았다~ 헤헤 고마워요!",
+      "sha256": "d3abbf9077967ade1344982508ee88aca73ce2f7ef20a9cdaa73615aba2b799e",
+      "size_bytes": 119808,
+      "duration_sec": 7.49
+    },
+    {
+      "id": "neko_janai",
+      "file": "f-018.mp3",
+      "url": "/models/voices/f-018.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "tap"
+      ],
+      "ja": "猫じゃない!",
+      "ko": "고양이 아니야!",
+      "sha256": "f417ed591f5f52525f6c8c4e145e85cf0bbc4b69d4da97e75ebd589b40a354c7",
+      "size_bytes": 32416,
+      "duration_sec": 1.65
+    },
+    {
+      "id": "kitsune_jai",
+      "file": "f-022.mp3",
+      "url": "/models/voices/f-022.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "tap"
+      ],
+      "ja": "狐じゃい!",
+      "ko": "여우라고!",
+      "sha256": "b3be69bb698a2ac3a79dd1b31d783178e994a55b82e85cbeb4f2fdfbeeb9a66f",
+      "size_bytes": 18516,
+      "duration_sec": 0.79
+    },
+    {
+      "id": "a_kawaii",
+      "file": "f-010.mp3",
+      "url": "/models/voices/f-010.mp3",
+      "profiles": [
+        "shirakami",
+        "glasses"
+      ],
+      "categories": [
+        "tap"
+      ],
+      "ja": "あ!かわいい!",
+      "ko": "아! 귀여워!",
+      "sha256": "d45c8dd68b3f349e8ba74ddf514760cc5ed640ef0a264e548b4c7b203d183ef0",
+      "size_bytes": 55629,
+      "duration_sec": 3.11
+    },
+    {
+      "id": "kuro_shigoto",
+      "file": "f-072.mp3",
+      "url": "/models/voices/f-072.mp3",
+      "profiles": [
+        "kurokami"
+      ],
+      "categories": [
+        "happy",
+        "explain"
+      ],
+      "ja": "(黒様) 仕事頑張って",
+      "ko": "일 열심히 해라. 마무리됐으면 확인해 봐.",
+      "sha256": "01a590a105451a3e7b0a0ce81f0ec21c8900dd7dc8fbb6dbc55ac3682b2dcb2f",
+      "size_bytes": 133746,
+      "duration_sec": 8.36
+    },
+    {
+      "id": "kuro_genki",
+      "file": "f-058.mp3",
+      "url": "/models/voices/f-058.mp3",
+      "profiles": [
+        "kurokami"
+      ],
+      "categories": [
+        "happy"
+      ],
+      "ja": "(黒様) 元気出してよ、ばか",
+      "ko": "기운 내라고, 바보야.",
+      "sha256": "2beab65c7e55ab01d49b116f666da7d8c54e1552a8861d5a237dfd52be5b5442",
+      "size_bytes": 26496,
+      "duration_sec": 1.66
+    },
+    {
+      "id": "kuro_cola",
+      "file": "f-071.mp3",
+      "url": "/models/voices/f-071.mp3",
+      "profiles": [
+        "kurokami"
+      ],
+      "categories": [
+        "happy"
+      ],
+      "ja": "(黒様) コーラ飲みますか",
+      "ko": "콜라라도 마실래?",
+      "sha256": "383c501c02fbe7da54de8acff02db6a2acec992f9c4a3f1a22011eef9cfea22c",
+      "size_bytes": 27166,
+      "duration_sec": 1.7
+    },
+    {
+      "id": "kuro_wasurero",
+      "file": "f-080.mp3",
+      "url": "/models/voices/f-080.mp3",
+      "profiles": [
+        "kurokami"
+      ],
+      "categories": [
+        "explain"
+      ],
+      "ja": "(黒様) 忘れろビーム！",
+      "ko": "깔끔하게 처리 완료다.",
+      "sha256": "469a17a43c293f0d9f0f82a1e8aab1752a24cb1c0a839c83635d255b38564978",
+      "size_bytes": 45697,
+      "duration_sec": 2.48
+    },
+    {
+      "id": "kuro_nanisore",
+      "file": "f-074.mp3",
+      "url": "/models/voices/f-074.mp3",
+      "profiles": [
+        "kurokami"
+      ],
+      "categories": [
+        "question"
+      ],
+      "ja": "(黒様) なにそれ?おいしいの?",
+      "ko": "그게 뭔데? 빨리 골라.",
+      "sha256": "ad908b8a90aeea1fb0b68e83dfed7974166547dd2d430120613459a1f1c888ad",
+      "size_bytes": 39287,
+      "duration_sec": 2.46
+    },
+    {
+      "id": "kuro_nandayo",
+      "file": "f-124.mp3",
+      "url": "/models/voices/f-124.mp3",
+      "profiles": [
+        "kurokami"
+      ],
+      "categories": [
+        "question",
+        "tap"
+      ],
+      "ja": "(黒様) なんだよ",
+      "ko": "뭐야, 결정할 게 있잖아.",
+      "sha256": "239467a1276fbc4d83287fc51deafb901fbabe48dd959d24d976a0cf7ce50a79",
+      "size_bytes": 20897,
+      "duration_sec": 1.31
+    },
+    {
+      "id": "kuro_fubuki_angry",
+      "file": "f-127.mp3",
+      "url": "/models/voices/f-127.mp3",
+      "profiles": [
+        "kurokami"
+      ],
+      "categories": [
+        "panic"
+      ],
+      "ja": "(黒様) フーブーキー（怒）",
+      "ko": "후—부—키—!! 에러 났잖아!",
+      "sha256": "f85ef587d9d847333a1609405dd3e437ca1bb682736c5b9625043c01856e3452",
+      "size_bytes": 60603,
+      "duration_sec": 3.79
+    },
+    {
+      "id": "kuro_kikanakatta",
+      "file": "f-079.mp3",
+      "url": "/models/voices/f-079.mp3",
+      "profiles": [
+        "kurokami"
+      ],
+      "categories": [
+        "panic"
+      ],
+      "ja": "(黒様) 聞かなかったことにしろ！",
+      "ko": "칫, 방금 에러는 못 본 걸로 해라!",
+      "sha256": "93bbc4408994b6129edc50025f96cac9fe3cfc81ccb172f248ba77b71aa3ecf3",
+      "size_bytes": 46849,
+      "duration_sec": 2.55
+    },
+    {
+      "id": "kuro_nemui",
+      "file": "f-126.mp3",
+      "url": "/models/voices/f-126.mp3",
+      "profiles": [
+        "kurokami"
+      ],
+      "categories": [
+        "pet"
+      ],
+      "ja": "(黒様) あ～ねみい",
+      "ko": "아~ 졸려… 쓰다듬지 마.",
+      "sha256": "b58ce056b9d88e4ac3938224f3a42a0e9b66a54bcf798c444c30619146d3bb0f",
+      "size_bytes": 28002,
+      "duration_sec": 1.75
+    },
+    {
+      "id": "kuro_intro",
+      "file": "f-088.mp3",
+      "url": "/models/voices/f-088.mp3",
+      "profiles": [
+        "kurokami"
+      ],
+      "categories": [
+        "pet"
+      ],
+      "ja": "(ちびっ黒様) わ...わたしの名前は黒上フ...",
+      "ko": "내… 내 이름은 쿠로카미…!",
+      "sha256": "c955ce808e33165d8e07ffbf8d070b57424f375682d4a6f9788788ca595f39d1",
+      "size_bytes": 67201,
+      "duration_sec": 3.82
+    },
+    {
+      "id": "kuro_jibunde",
+      "file": "f-128.mp3",
+      "url": "/models/voices/f-128.mp3",
+      "profiles": [
+        "kurokami"
+      ],
+      "categories": [
+        "tap"
+      ],
+      "ja": "(黒様) 自分でいくやん 何だよ こいつ",
+      "ko": "자꾸 찌르지 마, 뭐야 이 녀석.",
+      "sha256": "f2c94d6181ce6b68e8c8b23cc8f4aa806a60ea01e64f8d90fff396db3431f093",
+      "size_bytes": 103652,
+      "duration_sec": 6.48
+    }
+  ]
+}
