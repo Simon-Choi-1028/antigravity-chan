@@ -108,6 +108,20 @@ def post_json(path: str, payload: dict[str, Any], base_url: str = DAEMON_BASE) -
         return json.loads(body) if body.strip() else {"ok": True}
 
 
+def _safe_print_json(obj: dict[str, Any]) -> None:
+    if sys.stdout is None:
+        return
+    txt = json.dumps(obj, ensure_ascii=False)
+    try:
+        sys.stdout.write(txt + "\n")
+        sys.stdout.flush()
+    except UnicodeEncodeError:
+        sys.stdout.write(json.dumps(obj, ensure_ascii=True) + "\n")
+        sys.stdout.flush()
+    except Exception:
+        pass
+
+
 def run_cli(argv: list[str], *, root_dir: Path, base_url: str = DAEMON_BASE, auto_spawn: bool = True) -> int:
     # Split `--run ... -- <cmd...>` cleanly before argparse eats child flags
     run_cmd: list[str] = []
@@ -209,7 +223,7 @@ def run_cli(argv: list[str], *, root_dir: Path, base_url: str = DAEMON_BASE, aut
             sec = parse_duration_spec(val)
             patch = {"dnd_enabled": True, "dnd_until_epoch": time.time() + sec}
         res = post_json("/api/settings", patch, base_url=base_url)
-        print(json.dumps(res, ensure_ascii=False))
+        _safe_print_json(res)
         return 0
 
     if args.timer is not None:
@@ -220,7 +234,7 @@ def run_cli(argv: list[str], *, root_dir: Path, base_url: str = DAEMON_BASE, aut
             sec = parse_duration_spec(spec)
             lbl = args.label or args.title or f"타이머 ({format_elapsed(sec)})"
             res = post_json("/api/timers", {"action": "start_timer", "seconds": sec, "label": lbl}, base_url=base_url)
-        print(json.dumps(res, ensure_ascii=False))
+        _safe_print_json(res)
         return 0
 
     if args.notify is not None:
@@ -240,7 +254,7 @@ def run_cli(argv: list[str], *, root_dir: Path, base_url: str = DAEMON_BASE, aut
             },
             base_url=base_url,
         )
-        print(json.dumps(res, ensure_ascii=False))
+        _safe_print_json(res)
         return 0
 
     return 0
