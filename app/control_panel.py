@@ -17,6 +17,7 @@ Designed to feel like a built-in Windows 11 utility (Settings / Clock aesthetic)
 from __future__ import annotations
 
 import ctypes
+from ctypes import wintypes
 import subprocess
 import sys
 import time
@@ -107,13 +108,18 @@ def apply_win11_window_chrome(hwnd: int, is_dark: bool) -> bool:
         return False
     try:
         dwmapi = ctypes.windll.dwmapi
-        h = ctypes.c_void_p(int(hwnd))
+        dwm_set = dwmapi.DwmSetWindowAttribute
+        dwm_set.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        dwm_set.restype = ctypes.c_long
+        nh = int(hwnd) & 0xFFFFFFFFFFFFFFFF
+        if not nh:
+            return False
         dark_val = ctypes.c_int(1 if is_dark else 0)
-        dwmapi.DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(dark_val), ctypes.sizeof(dark_val))
+        dwm_set(nh, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(dark_val), ctypes.sizeof(dark_val))
         corner_val = ctypes.c_int(DWMWCP_ROUND)
-        dwmapi.DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(corner_val), ctypes.sizeof(corner_val))
+        dwm_set(nh, DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(corner_val), ctypes.sizeof(corner_val))
         backdrop_val = ctypes.c_int(DWMSBT_MAINWINDOW)
-        dwmapi.DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, ctypes.byref(backdrop_val), ctypes.sizeof(backdrop_val))
+        dwm_set(nh, DWMWA_SYSTEMBACKDROP_TYPE, ctypes.byref(backdrop_val), ctypes.sizeof(backdrop_val))
         return True
     except Exception:
         return False
@@ -931,6 +937,28 @@ class SettingCard(QFrame):
             self._icon_lbl.setPixmap(draw_fluent_icon(self._icon_name, color, 18).pixmap(18, 18))
 
 
+def _dispose_layout_widget(layout: Any, widget: QWidget | None) -> None:
+    """Safely remove and schedule deletion of a widget without promoting it to a transient top-level HWND."""
+    if widget is None:
+        return
+    try:
+        anim = getattr(widget, "_anim", None)
+        if anim is not None:
+            anim.stop()
+    except Exception:
+        pass
+    try:
+        if layout is not None:
+            layout.removeWidget(widget)
+    except Exception:
+        pass
+    try:
+        widget.hide()
+        widget.deleteLater()
+    except Exception:
+        pass
+
+
 class ModelCard(QFrame):
     clicked = Signal(str)
 
@@ -959,9 +987,9 @@ class ModelCard(QFrame):
 
         badges = QHBoxLayout()
         badges.setSpacing(4)
-        b_kind = QLabel("Live2D")
-        b_kind.setProperty("class", "badge-accent" if selected else "badge")
-        badges.addWidget(b_kind)
+        self._badge_kind = QLabel("Live2D")
+        self._badge_kind.setProperty("class", "badge-accent" if selected else "badge")
+        badges.addWidget(self._badge_kind)
         if model.get("voiceProfile"):
             b_voice = QLabel("음성")
             b_voice.setProperty("class", "badge")
@@ -969,10 +997,21 @@ class ModelCard(QFrame):
         badges.addStretch(1)
         lay.addLayout(badges)
 
+    def set_selected(self, selected: bool) -> None:
+        self.setProperty("selected", "true" if selected else "false")
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self._badge_kind.setProperty("class", "badge-accent" if selected else "badge")
+        self._badge_kind.style().unpolish(self._badge_kind)
+        self._badge_kind.style().polish(self._badge_kind)
+        self.update()
+
     def mousePressEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit(self.model_id)
+        is_left = event.button() == Qt.MouseButton.LeftButton
         super().mousePressEvent(event)
+        if is_left:
+            mid = self.model_id
+            QTimer.singleShot(0, lambda: self.clicked.emit(mid))
 
 
 class AccessoryCard(QFrame):
@@ -1010,10 +1049,18 @@ class AccessoryCard(QFrame):
         text_col.addWidget(lbl_desc)
         lay.addLayout(text_col, 1)
 
+    def set_selected(self, selected: bool) -> None:
+        self.setProperty("selected", "true" if selected else "false")
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
     def mousePressEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit(self.accessory_id)
+        is_left = event.button() == Qt.MouseButton.LeftButton
         super().mousePressEvent(event)
+        if is_left:
+            aid = self.accessory_id
+            QTimer.singleShot(0, lambda: self.clicked.emit(aid))
 
 
 # ---------------------------------------------------------------------------
@@ -1037,7 +1084,7 @@ class ControlPanelWindow(QMainWindow):
         autostart_cmd: str,
         app_icon: QIcon | None = None,
         on_install_hooks: Callable[[], str] | None = None,
-        app_version: str = "1.5.0",
+        app_version: str = "1.5.1",
         on_check_update: Callable[[bool], None] | None = None,
         on_preview_voice: Callable[[], None] | None = None,
         get_monitors: Callable[[], list[dict[str, Any]]] | None = None,
@@ -1067,10 +1114,25 @@ class ControlPanelWindow(QMainWindow):
         self._scheduler = scheduler
 
         self._building = False
+        self._refresh_scheduled = False
         self._current_theme = "dark"
         self._current_accent = "#60CDFF"
         self._cards: list[ModelCard] = []
         self._acc_cards: list[AccessoryCard] = []
+        self._preset_buttons: list[tuple[list[str], QPushButton]] = []
+        self._last_model_grid_sig: tuple[Any, ...] | None = None
+        self._last_acc_grid_sig: tuple[Any, ...] | None = None
+        self._last_preset_sig: tuple[Any, ...] | None = None
+        self._pending_volume_val: int | None = None
+        self._pending_scale_val: int | None = None
+        self._vol_debounce = QTimer(self)
+        self._vol_debounce.setSingleShot(True)
+        self._vol_debounce.setInterval(100)
+        self._vol_debounce.timeout.connect(self._flush_volume_patch)
+        self._scale_debounce = QTimer(self)
+        self._scale_debounce.setSingleShot(True)
+        self._scale_debounce.setInterval(100)
+        self._scale_debounce.timeout.connect(self._flush_scale_patch)
         self._nav_buttons: list[FluentNavButton] = []
         self._setting_cards: list[SettingCard] = []
         self._switches: list[FluentToggleSwitch] = []
@@ -1712,6 +1774,7 @@ class ControlPanelWindow(QMainWindow):
         self.sld_volume.setRange(0, 100)
         self.sld_volume.setFixedWidth(120)
         self.sld_volume.valueChanged.connect(self._on_volume_changed)
+        self.sld_volume.sliderReleased.connect(self._flush_volume_patch)
         self.lbl_volume = QLabel("75%")
         self.lbl_volume.setFixedWidth(36)
         btn_v_prev = QPushButton("미리 듣기")
@@ -1735,6 +1798,7 @@ class ControlPanelWindow(QMainWindow):
         self.sld_scale.setPageStep(10)
         self.sld_scale.setFixedWidth(136)
         self.sld_scale.valueChanged.connect(self._on_scale_changed)
+        self.sld_scale.sliderReleased.connect(self._flush_scale_patch)
         self.lbl_scale = QLabel("100%")
         self.lbl_scale.setFixedWidth(40)
         btn_scale_reset = QPushButton("100%")
@@ -1883,6 +1947,18 @@ class ControlPanelWindow(QMainWindow):
         if self._latest_update_version:
             self.set_update_available(self._latest_update_version)
 
+    def schedule_refresh(self) -> None:
+        """Coalesce multiple refresh requests onto the next event-loop turn (prevents mid-event teardown)."""
+        if self._refresh_scheduled:
+            return
+        self._refresh_scheduled = True
+
+        def _run() -> None:
+            self._refresh_scheduled = False
+            self.refresh_all()
+
+        QTimer.singleShot(0, _run)
+
     # ---- Data Refresh ----
 
     def refresh_all(self) -> None:
@@ -1935,22 +2011,32 @@ class ControlPanelWindow(QMainWindow):
                 b.style().unpolish(b)
                 b.style().polish(b)
 
-            for c in self._cards:
-                c.setParent(None)
-                c.deleteLater()
-            self._cards.clear()
             models = self._get_models()
-            for idx, m in enumerate(models):
-                thumb = _make_card_pixmap(m, self._root_dir, self._custom_models_dir, p["thumb_bg"], w=186, h=110)
-                card = ModelCard(m, thumb, selected=(model_mode == m["id"]), thumb_bg=p["thumb_bg"])
-                card.clicked.connect(self._on_card_clicked)
-                self.grid.addWidget(card, idx // 3, idx % 3)
-                self._cards.append(card)
+            model_sig = (
+                tuple(str(m.get("id") or "") for m in models),
+                self._current_theme,
+                self._current_accent,
+            )
+            if model_sig != self._last_model_grid_sig or len(self._cards) != len(models):
+                for c in self._cards:
+                    _dispose_layout_widget(self.grid, c)
+                self._cards.clear()
+                for idx, m in enumerate(models):
+                    thumb = _make_card_pixmap(m, self._root_dir, self._custom_models_dir, p["thumb_bg"], w=186, h=110)
+                    card = ModelCard(m, thumb, selected=(model_mode == m["id"]), thumb_bg=p["thumb_bg"])
+                    card.clicked.connect(self._on_card_clicked)
+                    self.grid.addWidget(card, idx // 3, idx % 3)
+                    self._cards.append(card)
+                self._last_model_grid_sig = model_sig
+            else:
+                for card in self._cards:
+                    card.set_selected(model_mode == card.model_id)
 
             self.sw_voice.setChecked(bool(s.get("voice_enabled", True)))
             vol = max(0, min(100, int(s.get("voice_volume", 75))))
-            self.sld_volume.setValue(vol)
-            self.lbl_volume.setText(f"{vol}%")
+            if not self.sld_volume.isSliderDown():
+                self.sld_volume.setValue(vol)
+                self.lbl_volume.setText(f"{vol}%")
 
             # Fubuki Accessory Wardrobe
             self._acc_icon_lbl.setPixmap(draw_fluent_icon("sparkle", p["accent"], 18).pixmap(18, 18))
@@ -1968,46 +2054,69 @@ class ControlPanelWindow(QMainWindow):
                 self.lbl_acc_summary.setText("착용 중인 악세사리 없음")
             self.btn_acc_clear.setEnabled(bool(equipped))
 
-            while self._acc_preset_lay.count():
-                pit = self._acc_preset_lay.takeAt(0)
-                pw = pit.widget()
-                if pw is not None:
-                    pw.setParent(None)
-                    pw.deleteLater()
-            for pr in acc_presets:
-                p_items = [str(x) for x in (pr.get("items") or [])]
-                btn_p = QPushButton(str(pr.get("name") or pr.get("id") or "세트"))
-                btn_p.setProperty("class", "seg-btn")
-                btn_p.setProperty("active", "true" if (p_items and set(p_items) == equipped_set) else "false")
-                btn_p.clicked.connect(lambda _c=False, items=p_items: self._on_accessory_preset(items))
-                self._acc_preset_lay.addWidget(btn_p)
+            preset_sig = (
+                tuple((str(pr.get("id") or pr.get("name") or ""), tuple(str(x) for x in (pr.get("items") or []))) for pr in acc_presets),
+                self._current_theme,
+                self._current_accent,
+            )
+            if preset_sig != self._last_preset_sig or len(self._preset_buttons) != len(acc_presets):
+                while self._acc_preset_lay.count():
+                    pit = self._acc_preset_lay.takeAt(0)
+                    _dispose_layout_widget(self._acc_preset_lay, pit.widget())
+                self._preset_buttons.clear()
+                for pr in acc_presets:
+                    p_items = [str(x) for x in (pr.get("items") or [])]
+                    btn_p = QPushButton(str(pr.get("name") or pr.get("id") or "세트"))
+                    btn_p.setProperty("class", "seg-btn")
+                    btn_p.setProperty("active", "true" if (p_items and set(p_items) == equipped_set) else "false")
+                    btn_p.clicked.connect(lambda _c=False, items=p_items: self._on_accessory_preset(items))
+                    self._acc_preset_lay.addWidget(btn_p)
+                    self._preset_buttons.append((p_items, btn_p))
+                self._last_preset_sig = preset_sig
+            else:
+                for p_items, btn_p in self._preset_buttons:
+                    is_act = "true" if (p_items and set(p_items) == equipped_set) else "false"
+                    if btn_p.property("active") != is_act:
+                        btn_p.setProperty("active", is_act)
+                        btn_p.style().unpolish(btn_p)
+                        btn_p.style().polish(btn_p)
 
-            for ac in self._acc_cards:
-                ac.setParent(None)
-                ac.deleteLater()
-            self._acc_cards.clear()
-            for idx, acc in enumerate(acc_items):
-                aid = str(acc.get("id") or "")
-                rel = str(acc.get("url") or "").lstrip("/")
-                ap = self._root_dir / rel
-                pix = QPixmap(40, 40)
-                pix.fill(Qt.GlobalColor.transparent)
-                if ap.is_file():
-                    raw_px = QPixmap(str(ap))
-                    if not raw_px.isNull():
-                        sc_px = raw_px.scaled(38, 38, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                        painter = QPainter(pix)
-                        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-                        painter.drawPixmap((40 - sc_px.width()) // 2, (40 - sc_px.height()) // 2, sc_px)
-                        painter.end()
-                acard = AccessoryCard(acc, pix, selected=(aid in equipped_set), thumb_bg=p["thumb_bg"])
-                acard.clicked.connect(self._on_accessory_clicked)
-                self.acc_grid.addWidget(acard, idx // 3, idx % 3)
-                self._acc_cards.append(acard)
+            acc_sig = (
+                tuple(str(a.get("id") or "") for a in acc_items),
+                self._current_theme,
+                self._current_accent,
+            )
+            if acc_sig != self._last_acc_grid_sig or len(self._acc_cards) != len(acc_items):
+                for ac in self._acc_cards:
+                    _dispose_layout_widget(self.acc_grid, ac)
+                self._acc_cards.clear()
+                for idx, acc in enumerate(acc_items):
+                    aid = str(acc.get("id") or "")
+                    rel = str(acc.get("url") or "").lstrip("/")
+                    ap = self._root_dir / rel
+                    pix = QPixmap(40, 40)
+                    pix.fill(Qt.GlobalColor.transparent)
+                    if ap.is_file():
+                        raw_px = QPixmap(str(ap))
+                        if not raw_px.isNull():
+                            sc_px = raw_px.scaled(38, 38, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                            painter = QPainter(pix)
+                            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                            painter.drawPixmap((40 - sc_px.width()) // 2, (40 - sc_px.height()) // 2, sc_px)
+                            painter.end()
+                    acard = AccessoryCard(acc, pix, selected=(aid in equipped_set), thumb_bg=p["thumb_bg"])
+                    acard.clicked.connect(self._on_accessory_clicked)
+                    self.acc_grid.addWidget(acard, idx // 3, idx % 3)
+                    self._acc_cards.append(acard)
+                self._last_acc_grid_sig = acc_sig
+            else:
+                for acard in self._acc_cards:
+                    acard.set_selected(acard.accessory_id in equipped_set)
 
             sc = max(60, min(150, int(s.get("mascot_scale", 100))))
-            self.sld_scale.setValue(sc)
-            self.lbl_scale.setText(f"{sc}%")
+            if not self.sld_scale.isSliderDown():
+                self.sld_scale.setValue(sc)
+                self.lbl_scale.setText(f"{sc}%")
 
             self.sw_tracking.setChecked(bool(s.get("mouse_tracking", True)))
             self.sw_patting.setChecked(bool(s.get("head_patting", True)))
@@ -2054,10 +2163,7 @@ class ControlPanelWindow(QMainWindow):
     def refresh_history(self) -> None:
         while self.hist_lay.count():
             item = self.hist_lay.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.setParent(None)
-                w.deleteLater()
+            _dispose_layout_widget(self.hist_lay, item.widget())
         today_cnt = self._history_store.today_count() if self._history_store is not None else 0
         self.lbl_today_count.setText(f"오늘 수신 알림 {today_cnt}건")
         if self._history_store is None:
@@ -2125,10 +2231,7 @@ class ControlPanelWindow(QMainWindow):
     def _rebuild_alarms_ui(self, alarms: list[dict[str, Any]]) -> None:
         while self.alarms_lay.count():
             item = self.alarms_lay.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.setParent(None)
-                w.deleteLater()
+            _dispose_layout_widget(self.alarms_lay, item.widget())
         if not alarms:
             lb = QLabel("등록된 알람이 없습니다.")
             lb.setObjectName("card-desc")
@@ -2212,7 +2315,7 @@ class ControlPanelWindow(QMainWindow):
         s = self._get_settings()
         active = bool(s.get("dnd_enabled", False)) and (float(s.get("dnd_until_epoch") or 0.0) <= 0.0 or float(s.get("dnd_until_epoch") or 0.0) > time.time())
         self._on_patch({"dnd_enabled": not active, "dnd_until_epoch": 0.0})
-        self.refresh_all()
+        self.schedule_refresh()
 
     def _on_dnd_toggled(self, checked: bool) -> None:
         if self._building:
@@ -2223,7 +2326,7 @@ class ControlPanelWindow(QMainWindow):
             self._on_patch({"dnd_enabled": True, "dnd_until_epoch": until})
         else:
             self._on_patch({"dnd_enabled": False, "dnd_until_epoch": 0.0})
-        self.refresh_all()
+        self.schedule_refresh()
 
     def _apply_quiet_hours(self) -> None:
         self._on_patch({
@@ -2273,7 +2376,7 @@ class ControlPanelWindow(QMainWindow):
         if nm not in cur:
             cur.append(nm)
             self._on_patch({"muted_apps": cur})
-            self.refresh_all()
+            self.schedule_refresh()
         QMessageBox.information(self, "앱 차단", f"'{nm}' 앱을 차단 목록에 추가했습니다.")
 
     def _start_pomo(self) -> None:
@@ -2285,7 +2388,7 @@ class ControlPanelWindow(QMainWindow):
             auto_dnd=bool(self.sw_pomo_dnd.isChecked()),
         )
         self._refresh_timer_widgets()
-        self.refresh_all()
+        self.schedule_refresh()
 
     def _pause_pomo(self) -> None:
         if self._scheduler is None:
@@ -2298,7 +2401,7 @@ class ControlPanelWindow(QMainWindow):
             return
         self._scheduler.stop_pomodoro()
         self._refresh_timer_widgets()
-        self.refresh_all()
+        self.schedule_refresh()
 
     def _start_quick_timer(self, seconds: int, label: str) -> None:
         if self._scheduler is None:
@@ -2350,7 +2453,7 @@ class ControlPanelWindow(QMainWindow):
         })
         self.txt_alarm_label.clear()
         self._on_patch({"alarms": alarms})
-        self.refresh_all()
+        self.schedule_refresh()
 
     def _toggle_alarm(self, alarm_id: str, enabled: bool) -> None:
         alarms = [dict(a) for a in (self._get_settings().get("alarms") or []) if isinstance(a, dict)]
@@ -2362,7 +2465,7 @@ class ControlPanelWindow(QMainWindow):
     def _delete_alarm(self, alarm_id: str) -> None:
         alarms = [dict(a) for a in (self._get_settings().get("alarms") or []) if isinstance(a, dict) and a.get("id") != alarm_id]
         self._on_patch({"alarms": alarms})
-        self.refresh_all()
+        self.schedule_refresh()
 
     def _refresh_process_combo(self) -> None:
         procs = sorted(list_running_process_names())[:150]
@@ -2392,17 +2495,45 @@ class ControlPanelWindow(QMainWindow):
             pass
 
     def _on_volume_changed(self, value: int) -> None:
-        self.lbl_volume.setText(f"{int(value)}%")
-        if not self._building:
-            self._on_patch({"voice_volume": int(value)})
+        val = max(0, min(100, int(value)))
+        self.lbl_volume.setText(f"{val}%")
+        if self._building:
+            return
+        self._pending_volume_val = val
+        if self.sld_volume.isSliderDown():
+            self._vol_debounce.start()
+        else:
+            self._flush_volume_patch()
+
+    def _flush_volume_patch(self) -> None:
+        self._vol_debounce.stop()
+        if self._pending_volume_val is None:
+            return
+        val = self._pending_volume_val
+        self._pending_volume_val = None
+        self._on_patch({"voice_volume": val})
 
     def _on_scale_changed(self, value: int) -> None:
         val = max(60, min(150, int(value)))
         self.lbl_scale.setText(f"{val}%")
-        if not self._building:
-            self._on_patch({"mascot_scale": val})
+        if self._building:
+            return
+        self._pending_scale_val = val
+        if self.sld_scale.isSliderDown():
+            self._scale_debounce.start()
+        else:
+            self._flush_scale_patch()
+
+    def _flush_scale_patch(self) -> None:
+        self._scale_debounce.stop()
+        if self._pending_scale_val is None:
+            return
+        val = self._pending_scale_val
+        self._pending_scale_val = None
+        self._on_patch({"mascot_scale": val})
 
     def _preview_mascot_scale(self) -> None:
+        self._flush_scale_patch()
         s = self._get_settings()
         sc = max(60, min(150, int(s.get("mascot_scale", 100))))
         mid = s.get("model_mode")
@@ -2434,8 +2565,8 @@ class ControlPanelWindow(QMainWindow):
             slot = str(spec.get("slot") or "head")
             nxt = [x for x in cur if str(by_id[x].get("slot") or "head") != slot]
             nxt.append(str(acc_id))
-        self._on_patch({"accessories": nxt})
-        self.refresh_all()
+        self._on_patch({"accessories": nxt, "_skip_live_push": True})
+        self.schedule_refresh()
         self._preview_accessories(play_voice=False)
 
     def _on_accessory_preset(self, items: list[str]) -> None:
@@ -2452,13 +2583,13 @@ class ControlPanelWindow(QMainWindow):
                 nxt = [x for x in nxt if str(by_id[x].get("slot") or "head") != slot]
             seen_slots.add(slot)
             nxt.append(s_aid)
-        self._on_patch({"accessories": nxt})
-        self.refresh_all()
+        self._on_patch({"accessories": nxt, "_skip_live_push": True})
+        self.schedule_refresh()
         self._preview_accessories(play_voice=False)
 
     def _on_clear_accessories(self) -> None:
-        self._on_patch({"accessories": []})
-        self.refresh_all()
+        self._on_patch({"accessories": [], "_skip_live_push": True})
+        self.schedule_refresh()
         self._preview_accessories(play_voice=False)
 
     def _preview_accessories(self, play_voice: bool = True) -> None:
@@ -2487,7 +2618,7 @@ class ControlPanelWindow(QMainWindow):
 
     def _on_card_clicked(self, model_id: str) -> None:
         self._on_patch({"model_mode": model_id})
-        self.refresh_all()
+        self.schedule_refresh()
         self._emit_test(model_id, "happy")
 
     def _on_random_toggled(self, checked: bool) -> None:
@@ -2499,17 +2630,17 @@ class ControlPanelWindow(QMainWindow):
             models = self._get_models()
             if models:
                 self._on_patch({"model_mode": models[0]["id"]})
-        self.refresh_all()
+        self.schedule_refresh()
 
     def _on_framing_clicked(self, mode: str) -> None:
         self._on_patch({"framing_mode": mode})
-        self.refresh_all()
+        self.schedule_refresh()
         s = self._get_settings()
         mid = s.get("model_mode")
         self._on_trigger({
             "model_id": None if mid == "random" else mid,
             "framing_mode": mode,
-            "motion": "taskbar_bust_lean" if mode == "bust" else "taskbar_eye_peek",
+            "motion": "taskbar_bust_lean",
             "mood": "happy",
             "voice_category": "info",
             "summary": "확대 모드로 전환했어요." if mode == "full" else "상반신 모드로 전환했어요.",

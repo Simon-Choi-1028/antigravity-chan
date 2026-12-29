@@ -755,7 +755,7 @@ class TestFubukiVoiceAndTuning(unittest.TestCase):
 
     def test_accessory_catalog_slots_and_png_assets(self) -> None:
         cat = mascot_app.load_accessory_catalog()
-        self.assertEqual(cat.get("version"), "1.5.0")
+        self.assertEqual(cat.get("version"), mascot_app.APP_VERSION)
         items = cat.get("accessories") or []
         presets = cat.get("presets") or []
         self.assertEqual(len(items), 12)
@@ -1621,7 +1621,7 @@ class TestHeadlessChromeWebGLE2E(unittest.TestCase):
                 "mascot_scale": 100,
             }
             ws.eval_js(f"window.showMascot({json.dumps(payload_l2d)})", await_promise=True)
-            time.sleep(0.3)
+            time.sleep(0.65)
             l2d_states = ws.eval_js(
                 """(async () => {
                     const l = window.__DEBUG_CTRLS__.live2dCtrl;
@@ -2590,7 +2590,7 @@ class TestFluentControlPanel(unittest.TestCase):
                 motions=mascot_app.MOTIONS,
                 source_items=mascot_app.SOURCE_MENU_ITEMS,
                 autostart_cmd="python mascot_app.py",
-                app_version="1.5.0",
+                app_version="1.5.1",
                 history_store=store,
                 scheduler=sched,
             )
@@ -2598,22 +2598,38 @@ class TestFluentControlPanel(unittest.TestCase):
                 self.assertFalse(cp.draw_fluent_icon("bell", "#60CDFF").isNull())
                 self.assertFalse(cp.draw_fluent_icon("monitor", "#60CDFF").isNull())
                 self.assertFalse(cp.draw_fluent_icon("sparkle", "#60CDFF").isNull())
+                panel.show()
                 for idx in range(6):
                     panel.open_page(idx)
                     self.assertEqual(panel.stack.currentIndex(), idx)
 
                 panel.open_page("mascot")
                 self.assertEqual(len(panel._acc_cards), 12)
+                orig_cards = list(panel._acc_cards)
                 panel._on_accessory_clicked("fubuking_crown")
+                app.processEvents()
                 self.assertEqual(settings["accessories"], ["fubuking_crown"])
+                # Cards reused in-place (zero top-level HWND teardown/recreation!)
+                self.assertIs(panel._acc_cards[0], orig_cards[0])
                 panel._on_accessory_clicked("head_sukonbu")
+                app.processEvents()
                 self.assertEqual(settings["accessories"], ["head_sukonbu"])
                 panel._on_accessory_clicked("kitsune_mask")
+                app.processEvents()
                 self.assertEqual(set(settings["accessories"]), {"head_sukonbu", "kitsune_mask"})
                 panel._on_accessory_preset(["gold_glasses", "fox_whiskers", "gamer_mic"])
+                app.processEvents()
                 self.assertEqual(set(settings["accessories"]), {"gold_glasses", "fox_whiskers", "gamer_mic"})
                 panel._on_clear_accessories()
+                app.processEvents()
                 self.assertEqual(settings["accessories"], [])
+
+                # Card click deferral via QTimer.singleShot(0, ...)
+                panel._acc_cards[0].clicked.emit("fubuking_crown")
+                app.processEvents()
+                self.assertEqual(settings["accessories"], ["fubuking_crown"])
+                panel._on_clear_accessories()
+                app.processEvents()
 
                 self.assertEqual(panel.cmb_monitor.count(), 3)
                 self.assertEqual(panel.cmb_monitor.itemData(0), "display:1")
@@ -2633,8 +2649,10 @@ class TestFluentControlPanel(unittest.TestCase):
                 panel.txt_alarm_time.setText("09:00")
                 panel.txt_alarm_label.setText("회의")
                 panel._add_alarm()
+                app.processEvents()
                 self.assertEqual(len(settings["alarms"]), 1)
                 panel._delete_alarm(settings["alarms"][0]["id"])
+                app.processEvents()
                 self.assertEqual(len(settings["alarms"]), 0)
 
                 panel._start_quick_timer(60, "테스트")
@@ -2656,6 +2674,283 @@ class TestFluentControlPanel(unittest.TestCase):
             finally:
                 panel.close()
                 panel.deleteLater()
+
+
+class TestStabilityAndConcurrencyFixes(unittest.TestCase):
+    def test_win32_64bit_ctypes_signatures_and_invalid_handle(self) -> None:
+        import ctypes
+        from unittest import mock
+        import control_panel as cp
+        import notification_hub as nh
+
+        # Verify _norm_win32_handle preserves 64-bit pointers (> 32-bit)
+        hi_hwnd = 0x0000024012345678
+        self.assertEqual(nh._norm_win32_handle(hi_hwnd), hi_hwnd)
+        self.assertEqual(nh._norm_win32_handle(-1), 0xFFFFFFFFFFFFFFFF)
+
+        class _FakeFn:
+            def __init__(self, rv=0):
+                self.argtypes = None
+                self.restype = None
+                self.rv = rv
+                self.calls = []
+
+            def __call__(self, *args):
+                self.calls.append(args)
+                return self.rv
+
+        fake_dwm_set = _FakeFn(0)
+        fake_dwmapi = type("FakeDwmapi", (), {"DwmSetWindowAttribute": fake_dwm_set})()
+        with mock.patch.object(sys, "platform", "win32"), mock.patch.object(ctypes, "windll", type("W", (), {"dwmapi": fake_dwmapi})(), create=True):
+            self.assertTrue(cp.apply_win11_window_chrome(hi_hwnd, True))
+        self.assertIsNotNone(fake_dwm_set.argtypes)
+        self.assertEqual(fake_dwm_set.calls[0][0], hi_hwnd)
+
+        # Verify list_running_process_names rejects INVALID_HANDLE_VALUE (-1 -> 0xFFFFFFFFFFFFFFFF) without calling Process32FirstW
+        fake_snap = _FakeFn(-1)
+        fake_first = _FakeFn(0)
+        fake_next = _FakeFn(0)
+        fake_close = _FakeFn(1)
+        fake_k32 = type("FakeK32", (), {
+            "GetSystemPowerStatus": _FakeFn(0),
+            "GlobalMemoryStatusEx": _FakeFn(0),
+            "CreateToolhelp32Snapshot": fake_snap,
+            "Process32FirstW": fake_first,
+            "Process32NextW": fake_next,
+            "CloseHandle": fake_close,
+        })()
+        fake_u32 = type("FakeU32", (), {
+            "GetForegroundWindow": _FakeFn(0),
+            "GetClassNameW": _FakeFn(0),
+            "GetWindowThreadProcessId": _FakeFn(0),
+            "GetWindowRect": _FakeFn(0),
+            "MonitorFromWindow": _FakeFn(0),
+            "GetMonitorInfoW": _FakeFn(0),
+        })()
+        old_cache = nh._WIN32_HUB_APIS_CACHE
+        nh._WIN32_HUB_APIS_CACHE = None
+        try:
+            with mock.patch.object(sys, "platform", "win32"), mock.patch.object(ctypes, "windll", type("W", (), {"kernel32": fake_k32, "user32": fake_u32})(), create=True):
+                self.assertEqual(nh.list_running_process_names(), set())
+            self.assertEqual(fake_first.calls, [])
+            self.assertEqual(fake_close.calls, [])
+        finally:
+            nh._WIN32_HUB_APIS_CACHE = old_cache
+
+    def test_safe_stdio_none_and_cp949_fallback(self) -> None:
+        import cli_runner
+        import antigravity_stop_hook as hook
+
+        orig_out, orig_err = sys.stdout, sys.stderr
+        try:
+            sys.stdout = None  # type: ignore[assignment]
+            sys.stderr = None  # type: ignore[assignment]
+            cli_runner._ensure_safe_stdio()
+            self.assertIsNotNone(sys.stdout)
+            self.assertIsNotNone(sys.stderr)
+
+            class _Cp949Stream:
+                def __init__(self) -> None:
+                    self.buf = ""
+
+                def write(self, s: str) -> int:
+                    s.encode("cp949")
+                    self.buf += s
+                    return len(s)
+
+                def flush(self) -> None:
+                    pass
+
+            cp_stream = _Cp949Stream()
+            sys.stdout = cp_stream  # type: ignore[assignment]
+            hook._safe_emit_json_str(json.dumps({"decision": "deny", "reason": "후부키 🌽✨"}, ensure_ascii=False))
+            parsed = json.loads(cp_stream.buf)
+            self.assertEqual(parsed["reason"], "후부키 🌽✨")
+        finally:
+            sys.stdout = orig_out
+            sys.stderr = orig_err
+
+    def test_updater_and_iss_single_relaunch_and_closeup_registry(self) -> None:
+        import updater
+
+        cmd = updater.build_silent_installer_cmd(Path("AntigravityChanSetup.exe"))
+        self.assertIn("/VERYSILENT", cmd)
+        self.assertIn("/CLOSEAPPLICATIONS", cmd)
+        self.assertNotIn("/RESTARTAPPLICATIONS", cmd)
+
+        iss_txt = (ROOT / "installer" / "AntigravityChan.iss").read_text(encoding="utf-8")
+        self.assertIn("RestartApplications=no", iss_txt)
+        self.assertIn('MyAppVersion "1.5.1"', iss_txt)
+
+        reg = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))["models"]
+        self.assertEqual(len(reg), 3)
+        for m in reg:
+            self.assertIn("closeupFraming", m)
+            self.assertGreater(m["closeupFraming"]["scaleMul"], m["framing"]["scaleMul"])
+
+    def test_e2e_concurrent_accessories_and_closeup_framing(self) -> None:
+        reg_models = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))["models"]
+        by_id = {m["id"]: m for m in reg_models}
+        acc_cat = mascot_app.load_accessory_catalog()
+        by_acc = {a["id"]: a for a in acc_cat["accessories"]}
+
+        old_sig = mascot_app.LocalMascotHTTPHandler.signals
+        old_gm = mascot_app.LocalMascotHTTPHandler.get_models
+        mascot_app.LocalMascotHTTPHandler.signals = mascot_app.BridgeSignals()
+        mascot_app.LocalMascotHTTPHandler.get_models = staticmethod(lambda: reg_models)
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), mascot_app.LocalMascotHTTPHandler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        tmp_prof = tempfile.mkdtemp(prefix="ag_race_e2e_")
+        proc = subprocess.Popen(
+            [
+                "google-chrome",
+                "--headless=new",
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--enable-webgl",
+                "--ignore-gpu-blocklist",
+                "--use-gl=angle",
+                "--use-angle=swiftshader",
+                "--enable-unsafe-swiftshader",
+                "--window-size=640,560",
+                "--remote-debugging-port=0",
+                f"--user-data-dir={tmp_prof}",
+                f"http://127.0.0.1:{port}/index.html",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        ws: _SimpleCDPClient | None = None
+        try:
+            dt_port = None
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                pf = Path(tmp_prof) / "DevToolsActivePort"
+                if pf.exists() and pf.read_text().strip():
+                    dt_port = int(pf.read_text().splitlines()[0])
+                    break
+                time.sleep(0.1)
+            self.assertIsNotNone(dt_port, "DevToolsActivePort missing")
+            targets = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{dt_port}/json/list", timeout=5).read())
+            page = next(t for t in targets if t.get("type") == "page")
+            ws = _SimpleCDPClient(page["webSocketDebuggerUrl"])
+            ws.call("Runtime.enable")
+            for _ in range(80):
+                if ws.eval_js("Boolean(window.__MASCOT_READY__)"):
+                    break
+                time.sleep(0.15)
+            else:
+                self.fail("index.html did not become ready")
+
+            base = {
+                "model": by_id["fubuki-live2d"],
+                "mood": "happy",
+                "motion": "taskbar_bust_lean",
+                "bubble_side": "left",
+                "anchor": "bottom",
+                "summary": "경합 테스트",
+                "duration_ms": 0,
+                "play_voice": False,
+                "mascot_scale": 100,
+            }
+            # 1) Compare bust vs closeup ("full") framing eye distance & zero taskbar bleed
+            ws.eval_js(f"window.showMascot({json.dumps(dict(base, framing_mode='bust'))})", await_promise=True)
+            time.sleep(0.25)
+            bust_info = ws.eval_js("""(() => {
+                const l = window.__DEBUG_CTRLS__.live2dCtrl;
+                const m = l.currentModel;
+                const p = l._findEyeDrawableIndices(m);
+                const bR = m.internalModel.getDrawableBounds(p.idxR);
+                const bL = m.internalModel.getDrawableBounds(p.idxL);
+                const pR = l.app.stage.toLocal(new window.PIXI.Point(bR.x + bR.width * 0.5, bR.y + bR.height * 0.5), m);
+                const pL = l.app.stage.toLocal(new window.PIXI.Point(bL.x + bL.width * 0.5, bL.y + bL.height * 0.5), m);
+                return { mode: l.framingMode, scale: m.scale.x, eyeDist: Math.hypot(pR.x - pL.x, pR.y - pL.y) };
+            })()""")
+
+            ws.eval_js(f"window.showMascot({json.dumps(dict(base, framing_mode='full'))})", await_promise=True)
+            time.sleep(0.25)
+            close_info = ws.eval_js("""(() => {
+                const l = window.__DEBUG_CTRLS__.live2dCtrl;
+                const m = l.currentModel;
+                l._flushModelUpdate(m, 16);
+                l.app.renderer.render(l.app.stage);
+                const p = l._findEyeDrawableIndices(m);
+                const bR = m.internalModel.getDrawableBounds(p.idxR);
+                const bL = m.internalModel.getDrawableBounds(p.idxL);
+                const pR = l.app.stage.toLocal(new window.PIXI.Point(bR.x + bR.width * 0.5, bR.y + bR.height * 0.5), m);
+                const pL = l.app.stage.toLocal(new window.PIXI.Point(bL.x + bL.width * 0.5, bL.y + bL.height * 0.5), m);
+                return {
+                    mode: l.framingMode,
+                    scale: m.scale.x,
+                    eyeDist: Math.hypot(pR.x - pL.x, pR.y - pL.y),
+                    png: document.getElementById('live2d-canvas').toDataURL('image/png')
+                };
+            })()""")
+            self.assertEqual(close_info["mode"], "closeup")
+            self.assertGreater(close_info["eyeDist"], bust_info["eyeDist"] * 1.12, f"closeup did not zoom in: bust={bust_info} close={close_info}")
+
+            _, b64_c = close_info["png"].split(",", 1)
+            c_rgba = Image.open(io.BytesIO(base64.b64decode(b64_c))).convert("RGBA")
+            top_alpha = sum(1 for yy in range(0, 6) for xx in range(360) if c_rgba.getpixel((xx, yy))[3] > 20)
+            bot_bleed = sum(1 for yy in range(351, 360) for xx in range(360) if c_rgba.getpixel((xx, yy))[3] > 10)
+            self.assertEqual(bot_bleed, 0, f"closeup bled onto taskbar: {bot_bleed}")
+            self.assertLess(top_alpha, 200, f"closeup clipped fox ears heavily at top: {top_alpha}")
+
+            # 2) Rapid concurrent setAccessories + summaryMsg update must leave exact final state with zero orphans
+            set1 = [by_acc["fubuking_crown"], by_acc["neon_shades"], by_acc["fox_burger"]]
+            set2 = [by_acc["head_sukonbu"], by_acc["suzu_bell"]]
+            final_state = ws.eval_js(
+                f"""(async () => {{
+                    const p1 = window.setAccessories({json.dumps(set1)}, 0, "첫 번째");
+                    const p2 = window.setAccessories({json.dumps(set2)}, 0, "두 번째 완료!");
+                    const p3 = window.setAccessories([], 0, "모두 해제!");
+                    await Promise.all([p1, p2, p3]);
+                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
+                    const orphanCount = l.app.stage.children.filter((c) => c && c._agAccId).length;
+                    return {{
+                        orphanCount,
+                        activeLen: l.activeAccessories.length,
+                        summary: document.getElementById('summary-text').textContent,
+                    }};
+                }})()""",
+                await_promise=True,
+            )
+            self.assertEqual(final_state["orphanCount"], 0, f"Orphan accessory sprites left on stage: {final_state}")
+            self.assertEqual(final_state["activeLen"], 0)
+            self.assertEqual(final_state["summary"], "모두 해제!")
+
+            # 3) Concurrent showMascot calls settle strictly on the last model
+            p_fast = dict(base, model=by_id["fubuki-kurokami-live2d"], summary="최종 쿠로카미")
+            last_state = ws.eval_js(
+                f"""(async () => {{
+                    const a = window.showMascot({json.dumps(dict(base, model=by_id['fubuki-live2d']))});
+                    const b = window.showMascot({json.dumps(dict(base, model=by_id['fubuki-glasses-live2d']))});
+                    const c = window.showMascot({json.dumps(p_fast)});
+                    await Promise.all([a, b, c]);
+                    return window.__DEBUG_STATE__();
+                }})()""",
+                await_promise=True,
+            )
+            self.assertEqual(last_state["currentModelId"], "fubuki-kurokami-live2d")
+
+            js_errors = [str(ev.get("params")) for ev in ws.events if ev.get("method") == "Runtime.exceptionThrown"]
+            self.assertEqual(js_errors, [], f"Uncaught JS errors: {js_errors}")
+        finally:
+            if ws is not None:
+                ws.close()
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                proc.kill()
+            srv.shutdown()
+            srv.server_close()
+            shutil.rmtree(tmp_prof, ignore_errors=True)
+            mascot_app.LocalMascotHTTPHandler.signals = old_sig
+            mascot_app.LocalMascotHTTPHandler.get_models = old_gm
 
 
 if __name__ == "__main__":

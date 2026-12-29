@@ -121,28 +121,108 @@ def parse_duration_spec(spec: str | int | float) -> int:
     return max(1, int(round(total)))
 
 
+_WIN32_HUB_APIS_CACHE: dict[str, Any] | None = None
+
+
+def _norm_win32_handle(h: Any) -> int:
+    return (int(h) & 0xFFFFFFFFFFFFFFFF) if h else 0
+
+
+def _win32_hub_apis() -> dict[str, Any]:
+    """Configure explicit 64-bit Win32 ctypes argtypes/restype so HANDLE/HWND/HMONITOR never truncate to c_int."""
+    global _WIN32_HUB_APIS_CACHE
+    if _WIN32_HUB_APIS_CACHE is not None:
+        return _WIN32_HUB_APIS_CACHE
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+
+    get_fg = user32.GetForegroundWindow
+    get_fg.argtypes = []
+    get_fg.restype = wintypes.HWND
+
+    get_cls = user32.GetClassNameW
+    get_cls.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    get_cls.restype = ctypes.c_int
+
+    get_pid = user32.GetWindowThreadProcessId
+    get_pid.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    get_pid.restype = wintypes.DWORD
+
+    get_rect = user32.GetWindowRect
+    get_rect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    get_rect.restype = wintypes.BOOL
+
+    mon_from_win = user32.MonitorFromWindow
+    mon_from_win.argtypes = [wintypes.HWND, wintypes.DWORD]
+    mon_from_win.restype = wintypes.HANDLE
+
+    get_mon_info = user32.GetMonitorInfoW
+    get_mon_info.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    get_mon_info.restype = wintypes.BOOL
+
+    get_pwr = kernel32.GetSystemPowerStatus
+    get_pwr.argtypes = [ctypes.c_void_p]
+    get_pwr.restype = wintypes.BOOL
+
+    glob_mem = kernel32.GlobalMemoryStatusEx
+    glob_mem.argtypes = [ctypes.c_void_p]
+    glob_mem.restype = wintypes.BOOL
+
+    create_snap = kernel32.CreateToolhelp32Snapshot
+    create_snap.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    create_snap.restype = wintypes.HANDLE
+
+    proc_first = kernel32.Process32FirstW
+    proc_first.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    proc_first.restype = wintypes.BOOL
+
+    proc_next = kernel32.Process32NextW
+    proc_next.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    proc_next.restype = wintypes.BOOL
+
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = [wintypes.HANDLE]
+    close_handle.restype = wintypes.BOOL
+
+    _WIN32_HUB_APIS_CACHE = {
+        "GetForegroundWindow": get_fg,
+        "GetClassNameW": get_cls,
+        "GetWindowThreadProcessId": get_pid,
+        "GetWindowRect": get_rect,
+        "MonitorFromWindow": mon_from_win,
+        "GetMonitorInfoW": get_mon_info,
+        "GetSystemPowerStatus": get_pwr,
+        "GlobalMemoryStatusEx": glob_mem,
+        "CreateToolhelp32Snapshot": create_snap,
+        "Process32FirstW": proc_first,
+        "Process32NextW": proc_next,
+        "CloseHandle": close_handle,
+    }
+    return _WIN32_HUB_APIS_CACHE
+
+
 def is_foreground_fullscreen() -> bool:
     """Detect whether the user is currently in a fullscreen game/video/presentation on Windows."""
     if sys.platform != "win32":
         return False
     try:
-        user32 = ctypes.windll.user32
-        hwnd = user32.GetForegroundWindow()
+        w32 = _win32_hub_apis()
+        hwnd = _norm_win32_handle(w32["GetForegroundWindow"]())
         if not hwnd:
             return False
         cls_buf = ctypes.create_unicode_buffer(64)
-        user32.GetClassNameW(wintypes.HWND(hwnd), cls_buf, 64)
+        w32["GetClassNameW"](hwnd, cls_buf, 64)
         if cls_buf.value in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
             return False
         pid = wintypes.DWORD(0)
-        user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+        w32["GetWindowThreadProcessId"](hwnd, ctypes.byref(pid))
         if pid.value == os.getpid():
             return False
         rc = wintypes.RECT()
-        if not user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rc)):
+        if not w32["GetWindowRect"](hwnd, ctypes.byref(rc)):
             return False
         MONITOR_DEFAULTTONEAREST = 2
-        hmon = user32.MonitorFromWindow(wintypes.HWND(hwnd), MONITOR_DEFAULTTONEAREST)
+        hmon = _norm_win32_handle(w32["MonitorFromWindow"](hwnd, MONITOR_DEFAULTTONEAREST))
         if not hmon:
             return False
 
@@ -156,7 +236,7 @@ def is_foreground_fullscreen() -> bool:
 
         mi = _MONITORINFO()
         mi.cbSize = ctypes.sizeof(_MONITORINFO)
-        if not user32.GetMonitorInfoW(wintypes.HANDLE(hmon), ctypes.byref(mi)):
+        if not w32["GetMonitorInfoW"](hmon, ctypes.byref(mi)):
             return False
         mr = mi.rcMonitor
         return (
@@ -184,7 +264,7 @@ def get_battery_status() -> dict[str, Any] | None:
                 ]
 
             st = _SYSTEM_POWER_STATUS()
-            if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(st)):
+            if not _win32_hub_apis()["GetSystemPowerStatus"](ctypes.byref(st)):
                 return None
             # BatteryFlag 128 = No system battery; BatteryLifePercent 255 = Unknown
             if (st.BatteryFlag & 128) or st.BatteryLifePercent < 0 or st.BatteryLifePercent > 100:
@@ -228,7 +308,7 @@ def get_memory_usage_percent() -> float | None:
 
             ms = _MEMORYSTATUSEX()
             ms.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)) and ms.ullTotalPhys > 0:
+            if _win32_hub_apis()["GlobalMemoryStatusEx"](ctypes.byref(ms)) and ms.ullTotalPhys > 0:
                 used = ms.ullTotalPhys - ms.ullAvailPhys
                 return round((used / ms.ullTotalPhys) * 100.0, 1)
         except Exception:
@@ -266,7 +346,7 @@ def list_running_process_names() -> set[str]:
     out: set[str] = set()
     if sys.platform == "win32":
         TH32CS_SNAPPROCESS = 0x00000002
-        INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+        INVALID_HANDLE_VALUE = _norm_win32_handle(ctypes.c_void_p(-1).value)
 
         class _PROCESSENTRY32W(ctypes.Structure):
             _fields_ = [
@@ -282,22 +362,25 @@ def list_running_process_names() -> set[str]:
                 ("szExeFile", wintypes.WCHAR * 260),
             ]
 
-        k32 = ctypes.windll.kernel32
-        snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
-        if snap == INVALID_HANDLE_VALUE or not snap:
-            return out
         try:
-            pe = _PROCESSENTRY32W()
-            pe.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
-            if k32.Process32FirstW(snap, ctypes.byref(pe)):
-                while True:
-                    nm = str(pe.szExeFile or "").strip().lower()
-                    if nm:
-                        out.add(nm)
-                    if not k32.Process32NextW(snap, ctypes.byref(pe)):
-                        break
-        finally:
-            k32.CloseHandle(snap)
+            w32 = _win32_hub_apis()
+            snap = _norm_win32_handle(w32["CreateToolhelp32Snapshot"](TH32CS_SNAPPROCESS, 0))
+            if snap == INVALID_HANDLE_VALUE or not snap:
+                return out
+            try:
+                pe = _PROCESSENTRY32W()
+                pe.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+                if w32["Process32FirstW"](snap, ctypes.byref(pe)):
+                    while True:
+                        nm = str(pe.szExeFile or "").strip().lower()
+                        if nm:
+                            out.add(nm)
+                        if not w32["Process32NextW"](snap, ctypes.byref(pe)):
+                            break
+            finally:
+                w32["CloseHandle"](snap)
+        except Exception:
+            return out
         return out
 
     proc_dir = Path("/proc")

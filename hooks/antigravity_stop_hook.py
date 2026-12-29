@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 from ctypes import wintypes
+import io
 import json
 import os
 import re
@@ -23,6 +24,41 @@ import time
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+
+def _ensure_safe_stdio() -> None:
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is None:
+            setattr(sys, name, io.StringIO())
+            continue
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def _safe_emit_json_str(text: str) -> None:
+    out = sys.stdout
+    if out is None:
+        return
+    try:
+        out.write(text + "\n")
+        out.flush()
+    except UnicodeEncodeError:
+        try:
+            obj = json.loads(text)
+            out.write(json.dumps(obj, ensure_ascii=True) + "\n")
+            out.flush()
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+_ensure_safe_stdio()
 
 IS_FROZEN = getattr(sys, "frozen", False)
 ROOT_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
@@ -115,7 +151,7 @@ def get_foreground_hwnd() -> int:
 def emit_no_decision(persona: str, event_name: str) -> None:
     if persona == "claude" and event_name in ("PreToolUse", "PermissionRequest", "Elicitation"):
         return
-    print("{}")
+    _safe_emit_json_str("{}")
 
 
 def is_daemon_alive() -> bool:
@@ -415,15 +451,15 @@ def handle_antigravity_pre_tool_use(hook_data: dict[str, Any], agent_name: str, 
     tool_call = hook_data.get("toolCall") if isinstance(hook_data.get("toolCall"), dict) else {}
     tool_name = str(tool_call.get("name") or "")
     if tool_name != "ask_question" or not is_bubble_reply_enabled():
-        print("{}")
+        _safe_emit_json_str("{}")
         return
     args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
     qs = _normalize_hook_questions(args.get("questions"))
     if not qs:
-        print("{}")
+        _safe_emit_json_str("{}")
         return
     if not ensure_daemon_running():
-        print("{}")
+        _safe_emit_json_str("{}")
         return
     res = ask_daemon_question(
         {
@@ -448,7 +484,7 @@ def handle_antigravity_pre_tool_use(hook_data: dict[str, Any], agent_name: str, 
     if res and res.get("action") == "answer":
         formatted = _format_answers_text(res)
         if formatted:
-            print(
+            _safe_emit_json_str(
                 json.dumps(
                     {
                         "decision": "deny",
@@ -458,7 +494,7 @@ def handle_antigravity_pre_tool_use(hook_data: dict[str, Any], agent_name: str, 
                 )
             )
             return
-    print("{}")
+    _safe_emit_json_str("{}")
 
 
 def handle_claude_pre_tool_use(hook_data: dict[str, Any], agent_name: str, persona: str) -> None:
@@ -496,7 +532,7 @@ def handle_claude_pre_tool_use(hook_data: dict[str, Any], agent_name: str, perso
         if res and res.get("action") == "answer":
             updated = dict(tool_input)
             updated["answers"] = res.get("answers") or {}
-            print(
+            _safe_emit_json_str(
                 json.dumps(
                     {
                         "hookSpecificOutput": {
@@ -541,7 +577,7 @@ def handle_claude_pre_tool_use(hook_data: dict[str, Any], agent_name: str, perso
             timeout_s=170.0,
         )
         if res and res.get("action") == "approve":
-            print(
+            _safe_emit_json_str(
                 json.dumps(
                     {
                         "hookSpecificOutput": {
@@ -556,7 +592,7 @@ def handle_claude_pre_tool_use(hook_data: dict[str, Any], agent_name: str, perso
             return
         if res and res.get("action") == "deny":
             reason = str(res.get("text") or "").strip() or "User requested plan revision via Antigravity-chan speech bubble."
-            print(
+            _safe_emit_json_str(
                 json.dumps(
                     {
                         "hookSpecificOutput": {
@@ -615,7 +651,7 @@ def handle_permission_request(hook_data: dict[str, Any], agent_name: str, person
         timeout_s=170.0,
     )
     if res and res.get("action") == "approve":
-        print(
+        _safe_emit_json_str(
             json.dumps(
                 {
                     "hookSpecificOutput": {
@@ -629,7 +665,7 @@ def handle_permission_request(hook_data: dict[str, Any], agent_name: str, person
         return
     if res and res.get("action") == "deny":
         msg = str(res.get("text") or "").strip() or "Denied via Antigravity-chan speech bubble."
-        print(
+        _safe_emit_json_str(
             json.dumps(
                 {
                     "hookSpecificOutput": {
@@ -733,7 +769,7 @@ def handle_claude_elicitation(hook_data: dict[str, Any], agent_name: str, person
             emit_no_decision(persona, "Elicitation")
             return
         if content:
-            print(
+            _safe_emit_json_str(
                 json.dumps(
                     {
                         "hookSpecificOutput": {
@@ -747,7 +783,7 @@ def handle_claude_elicitation(hook_data: dict[str, Any], agent_name: str, person
             )
             return
     if res and res.get("action") == "deny":
-        print(
+        _safe_emit_json_str(
             json.dumps(
                 {
                     "hookSpecificOutput": {
@@ -768,10 +804,10 @@ def handle_stop_or_notify(hook_data: dict[str, Any], agent_name: str, persona: s
     error_msg = str(hook_data.get("error", "") or "")
 
     if reason == "USER_CANCELED":
-        print("{}")
+        _safe_emit_json_str("{}")
         return
     if not fully_idle and reason != "ERROR" and not error_msg:
-        print("{}")
+        _safe_emit_json_str("{}")
         return
 
     raw_text = extract_raw_latest_assistant_text(hook_data)
@@ -809,14 +845,14 @@ def handle_stop_or_notify(hook_data: dict[str, Any], agent_name: str, persona: s
                 }
                 if via_argv_notify:
                     ask_daemon_question(q_payload, wait=False, timeout_s=0.0)
-                    print("{}")
+                    _safe_emit_json_str("{}")
                     return
                 res = ask_daemon_question(q_payload, wait=True, timeout_s=45.0)
                 if res and res.get("action") == "answer":
                     ans = _format_answers_text(res)
                     if ans:
                         if persona == "antigravity":
-                            print(
+                            _safe_emit_json_str(
                                 json.dumps(
                                     {
                                         "decision": "continue",
@@ -826,9 +862,9 @@ def handle_stop_or_notify(hook_data: dict[str, Any], agent_name: str, persona: s
                                 )
                             )
                         elif persona == "codex":
-                            print(json.dumps({"decision": "block", "reason": ans}, ensure_ascii=False))
+                            _safe_emit_json_str(json.dumps({"decision": "block", "reason": ans}, ensure_ascii=False))
                         else:
-                            print(
+                            _safe_emit_json_str(
                                 json.dumps(
                                     {
                                         "decision": "block",
@@ -838,11 +874,11 @@ def handle_stop_or_notify(hook_data: dict[str, Any], agent_name: str, persona: s
                                 )
                             )
                         return
-                print("{}")
+                _safe_emit_json_str("{}")
                 return
         except Exception as exc:
             log_debug(f"Stop question handling failed: {exc}")
-        print("{}")
+        _safe_emit_json_str("{}")
         return
 
     mood = "panic" if (reason == "ERROR" or error_msg) else "explain"
@@ -865,7 +901,7 @@ def handle_stop_or_notify(hook_data: dict[str, Any], agent_name: str, persona: s
     except Exception as exc:
         log_debug(f"Notification failed: {exc}")
 
-    print("{}")
+    _safe_emit_json_str("{}")
 
 
 def main() -> None:

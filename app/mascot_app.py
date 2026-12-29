@@ -6,8 +6,28 @@ Antigravity-chan Multi-Style / Multi-Motion Desktop Mascot App
 """
 from __future__ import annotations
 
+import io
 import sys
+import time
 from pathlib import Path
+
+
+def _ensure_safe_stdio() -> None:
+    """Prevent crashes when console=False leaves stdout/stderr as None or cp949 pipes receive Korean/emoji."""
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is None:
+            setattr(sys, name, io.StringIO())
+            continue
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+_ensure_safe_stdio()
 
 # Ultra-fast frozen `--hook` entry point (before heavy PySide6 imports!)
 if "--hook" in sys.argv:
@@ -22,13 +42,21 @@ if "--hook" in sys.argv:
 
 # Fast graceful `--quit` entry point (used by installer/uninstaller before replacing binaries)
 if "--quit" in sys.argv:
+    import urllib.request
     try:
-        import urllib.request
         _req = urllib.request.Request("http://127.0.0.1:47821/api/quit", data=b"{}", method="POST")
         with urllib.request.urlopen(_req, timeout=1.5) as _resp:
             _resp.read()
     except Exception:
         pass
+    _deadline = time.monotonic() + 4.0
+    while time.monotonic() < _deadline:
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:47821/health", timeout=0.25) as _resp:
+                _resp.read()
+            time.sleep(0.08)
+        except Exception:
+            break
     sys.exit(0)
 
 # Ultra-fast pre-Qt CLI entry point (`--notify`, `--run`, `--timer`, `--dnd`)
@@ -39,6 +67,54 @@ if any(fl in sys.argv[1:] for fl in ("--notify", "--run", "--timer", "--dnd")):
         sys.path.insert(0, _app_dir)
     import cli_runner
     sys.exit(cli_runner.run_cli(sys.argv[1:], root_dir=_bundle))
+
+
+def _forward_if_daemon_running(argv: list[str]) -> bool:
+    """If the daemon is already listening on 127.0.0.1:47821, forward action before loading PySide6/QtWebEngine."""
+    import json as _json
+    import urllib.request
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:47821/health", timeout=0.4) as _resp:
+            if _resp.status != 200:
+                return False
+    except Exception:
+        return False
+
+    try:
+        if "--greet" in argv and "--panel" not in argv:
+            _body = _json.dumps(
+                {
+                    "mood": "happy",
+                    "voice_category": "greeting",
+                    "summary": "콘콘키츠네~! 시라카미 후부키가 시스템 트레이에서 대기 중이에요! 🌽✨\n알림이 오면 바로 뿅 등장해 알려드릴게요!",
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+            _req = urllib.request.Request(
+                "http://127.0.0.1:47821/notify",
+                data=_body,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                method="POST",
+            )
+            with urllib.request.urlopen(_req, timeout=1.5) as _resp:
+                _resp.read()
+        else:
+            _body = _json.dumps({"page": 0}, ensure_ascii=False).encode("utf-8")
+            _req = urllib.request.Request(
+                "http://127.0.0.1:47821/api/open_panel",
+                data=_body,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                method="POST",
+            )
+            with urllib.request.urlopen(_req, timeout=1.5) as _resp:
+                _resp.read()
+    except Exception:
+        pass
+    return True
+
+
+if __name__ == "__main__" and _forward_if_daemon_running(sys.argv[1:]):
+    sys.exit(0)
 
 import ctypes
 from ctypes import wintypes
@@ -52,7 +128,6 @@ import socket
 import struct
 import subprocess
 import threading
-import time
 import urllib.parse
 import uuid
 import webbrowser
@@ -90,6 +165,10 @@ os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = _cur_flags
 from PySide6.QtCore import QObject, QPoint, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QCursor, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWebEngineCore import QWebEnginePage
+try:
+    from PySide6.QtWebEngineCore import QWebEngineSettings
+except Exception:
+    QWebEngineSettings = None  # type: ignore[assignment]
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QSystemTrayIcon
 
@@ -750,7 +829,7 @@ class BridgeSignals(QObject):
     settings_changed = Signal(dict)
     hitmap_received = Signal(dict)
     petting_heartbeat = Signal()
-    open_panel_requested = Signal()
+    open_panel_requested = Signal(object)
     ready_received = Signal()
     dismiss_requested = Signal()
     next_style_requested = Signal()
@@ -1492,8 +1571,20 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if req_path == "/api/open_panel":
+            page_arg: Any = None
+            try:
+                length = int(self.headers.get("Content-Length", "0") or 0)
+                if length > 0:
+                    body = self.rfile.read(length)
+                    payload = json.loads(body.decode("utf-8", errors="ignore"))
+                    if isinstance(payload, dict) and "page" in payload:
+                        raw_page = payload.get("page")
+                        if isinstance(raw_page, (int, str)) and not isinstance(raw_page, bool):
+                            page_arg = raw_page
+            except Exception:
+                page_arg = None
             if self.signals:
-                self.signals.open_panel_requested.emit()
+                self.signals.open_panel_requested.emit(page_arg)
             self._send_json(200, {"ok": True})
             return
 
@@ -1649,6 +1740,20 @@ class MascotOverlayWindow(QMainWindow):
         self.view = QWebEngineView(self)
         self.page_obj = LoggingWebPage(self.view)
         self.view.setPage(self.page_obj)
+        self._load_retries: int = 0
+        try:
+            if QWebEngineSettings is not None:
+                ws = self.page_obj.settings()
+                if ws is not None:
+                    ws.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
+        except Exception:
+            pass
+        try:
+            rpt = getattr(self.page_obj, "renderProcessTerminated", None)
+            if rpt is not None:
+                rpt.connect(self._on_render_process_terminated)
+        except Exception:
+            pass
         self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.view.setStyleSheet("background: transparent;")
         self.page_obj.setBackgroundColor(Qt.GlobalColor.transparent)
@@ -2255,6 +2360,7 @@ class MascotOverlayWindow(QMainWindow):
         threading.Thread(target=_warm_asset_cache, daemon=True).start()
 
     def _on_module_ready(self) -> None:
+        self._load_retries = 0
         if not self.page_ready:
             self.page_ready = True
             if self.pending_payload:
@@ -2263,9 +2369,29 @@ class MascotOverlayWindow(QMainWindow):
                 self.handle_notification(payload)
 
     def _on_page_loaded(self, ok: bool) -> None:
-        if not ok or self.page_ready:
+        if self.page_ready:
+            return
+        if not ok:
+            if self._load_retries < 8:
+                self._load_retries += 1
+                QTimer.singleShot(
+                    400,
+                    lambda: (
+                        self.view.load(QUrl(f"http://{HOST}:{PORT}/index.html"))
+                        if not self.page_ready
+                        else None
+                    ),
+                )
             return
         self.page_obj.runJavaScript("Boolean(window.__MASCOT_READY__)", self._on_ready_probe)
+
+    def _on_render_process_terminated(self, _status: Any = None, _exit_code: int = 0) -> None:
+        self.page_ready = False
+        self._load_retries = 0
+        QTimer.singleShot(
+            500,
+            lambda: self.view.load(QUrl(f"http://{HOST}:{PORT}/index.html")),
+        )
 
     def _on_ready_probe(self, ready: Any) -> None:
         if ready:
@@ -2324,12 +2450,12 @@ class MascotOverlayWindow(QMainWindow):
             ]
         else:
             weighted_pool = [
-                ("taskbar_eye_peek", 28),
-                ("taskbar_bust_lean", 22),
-                ("window_top_peek", 22),
-                ("edge_peek_right", 11),
-                ("edge_peek_left", 11),
-                ("edge_hang_top", 6),
+                ("taskbar_bust_lean", 46),
+                ("taskbar_eye_peek", 16),
+                ("window_top_peek", 14),
+                ("edge_peek_right", 10),
+                ("edge_peek_left", 10),
+                ("edge_hang_top", 4),
             ]
         keys = [k for k, _ in weighted_pool]
         weights = [w for _, w in weighted_pool]
@@ -2388,14 +2514,14 @@ class MascotOverlayWindow(QMainWindow):
 
         return QPoint(x, y), bubble_side, anchor
 
-    def push_live_accessories(self, extend_ms: int = 5200) -> bool:
+    def push_live_accessories(self, extend_ms: int = 5200, summary: str = "") -> bool:
         """Hot-swap accessories on the currently visible Live2D mascot without re-sliding."""
         if not self.isVisible() or self._is_exiting or not self.page_ready:
             return False
         specs = resolve_accessory_specs(self.settings.get("accessories", []))
         try:
             self.view.page().runJavaScript(
-                f"window.setAccessories && window.setAccessories({json.dumps(specs, ensure_ascii=False)}, {int(extend_ms)});"
+                f"window.setAccessories && window.setAccessories({json.dumps(specs, ensure_ascii=False)}, {int(extend_ms)}, {json.dumps(str(summary or ''), ensure_ascii=False)});"
             )
             if extend_ms > 0 and self._failsafe_timer.isActive():
                 self._failsafe_timer.start(int(extend_ms) + 3500)
@@ -2408,7 +2534,7 @@ class MascotOverlayWindow(QMainWindow):
             raw.get("live_if_visible")
             and not raw.get("question")
             and (self.broker is None or self.broker.active_question() is None)
-            and self.push_live_accessories(int(raw.get("duration_ms") or 5200))
+            and self.push_live_accessories(int(raw.get("duration_ms") or 5200), summary=str(raw.get("summary") or ""))
         ):
             return
         raw_src = str(raw.get("source") or "").strip().lower()
@@ -2768,51 +2894,67 @@ class AntigravityTrayApp:
         self.app = QApplication(sys.argv)
         self.app.setQuitOnLastWindowClosed(False)
         self.app.setApplicationName("Antigravity-chan")
+        self._quitting: bool = False
 
         self.signals = BridgeSignals()
         LocalMascotHTTPHandler.signals = self.signals
 
         self.history = NotificationHistoryStore(HISTORY_PATH)
-        self.window = MascotOverlayWindow(self.signals)
-        self.window.history = self.history
-        self.broker = QuestionBroker(
-            on_present=lambda payload: self.signals.question_received.emit(payload),
-            on_expired=lambda qid: self.signals.question_expired.emit(qid),
-            can_accept=self._can_accept_question,
-        )
-        self.window.broker = self.broker
-        LocalMascotHTTPHandler.broker = self.broker
         LocalMascotHTTPHandler.history = self.history
-        LocalMascotHTTPHandler.get_settings = lambda: dict(self.window.settings)
-        LocalMascotHTTPHandler.get_models = lambda: list(self.window.models)
-        self.scheduler = HubScheduler(
-            on_notify=lambda payload: self.signals.notify_received.emit(payload),
-            get_settings=lambda: dict(self.window.settings),
-            on_patch_settings=lambda patch: self.signals.settings_changed.emit(patch),
-        )
-        LocalMascotHTTPHandler.scheduler = self.scheduler
-        self.signals.settings_changed.connect(self._apply_settings_patch)
-        self.signals.history_updated.connect(self._on_history_updated)
-        self.scheduler.start()
+        LocalMascotHTTPHandler.get_settings = lambda: {"sources": dict(DEFAULT_SOURCES)}
+        LocalMascotHTTPHandler.get_models = load_models
+        LocalMascotHTTPHandler.broker = None
+        LocalMascotHTTPHandler.scheduler = None
 
-        # Pre-warm static model assets into RAM in background
-        threading.Thread(target=_warm_asset_cache, daemon=True).start()
-
+        # Bind local HTTP server BEFORE instantiating MascotOverlayWindow so QtWebEngine
+        # never races against port 47821 on cold start!
         self.server = ReusableThreadingHTTPServer((HOST, PORT), LocalMascotHTTPHandler)
         self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.server_thread.start()
 
-        def _on_watcher_notify(payload: dict[str, Any]) -> None:
-            if isinstance(payload.get("question"), dict):
-                self.broker.submit(payload, wait=False, timeout_s=0.0)
-            else:
-                self.signals.notify_received.emit(payload)
+        try:
+            self.window = MascotOverlayWindow(self.signals)
+            self.window.history = self.history
+            self.broker = QuestionBroker(
+                on_present=lambda payload: self.signals.question_received.emit(payload),
+                on_expired=lambda qid: self.signals.question_expired.emit(qid),
+                can_accept=self._can_accept_question,
+            )
+            self.window.broker = self.broker
+            LocalMascotHTTPHandler.broker = self.broker
+            LocalMascotHTTPHandler.get_settings = lambda: dict(self.window.settings)
+            LocalMascotHTTPHandler.get_models = lambda: list(self.window.models)
+            self.scheduler = HubScheduler(
+                on_notify=lambda payload: self.signals.notify_received.emit(payload),
+                get_settings=lambda: dict(self.window.settings),
+                on_patch_settings=lambda patch: self.signals.settings_changed.emit(patch),
+            )
+            LocalMascotHTTPHandler.scheduler = self.scheduler
+            self.signals.settings_changed.connect(self._apply_settings_patch)
+            self.signals.history_updated.connect(self._on_history_updated)
+            self.scheduler.start()
 
-        self.watcher = WindowsNotificationWatcher(
-            on_notify=_on_watcher_notify,
-            is_source_enabled=self.window.is_source_enabled,
-        )
-        self.watcher.start()
+            # Pre-warm static model assets into RAM in background
+            threading.Thread(target=_warm_asset_cache, daemon=True).start()
+
+            def _on_watcher_notify(payload: dict[str, Any]) -> None:
+                if isinstance(payload.get("question"), dict):
+                    self.broker.submit(payload, wait=False, timeout_s=0.0)
+                else:
+                    self.signals.notify_received.emit(payload)
+
+            self.watcher = WindowsNotificationWatcher(
+                on_notify=_on_watcher_notify,
+                is_source_enabled=self.window.is_source_enabled,
+            )
+            self.watcher.start()
+        except Exception:
+            try:
+                self.server.shutdown()
+                self.server.server_close()
+            except Exception:
+                pass
+            raise
 
         self.tray = QSystemTrayIcon(make_tray_icon(), self.app)
         self.tray.setToolTip(f"알림 허브 v{APP_VERSION}")
@@ -2941,8 +3083,7 @@ class AntigravityTrayApp:
             try:
                 if can_silent:
                     installer_path = updater.download_and_verify_installer(info)
-                    updater.launch_windows_installer(installer_path)
-                    self.signals.update_install_done.emit(True, "__QUIT_FOR_INSTALLER__")
+                    self.signals.update_install_done.emit(True, f"__INSTALLER__:{installer_path}")
                 else:
                     ok, detail = updater.run_git_pull_update(ROOT_DIR)
                     self.signals.update_install_done.emit(ok, detail)
@@ -2956,6 +3097,22 @@ class AntigravityTrayApp:
         if hasattr(self, "panel"):
             self.panel.btn_update.setEnabled(True)
             self.panel.set_update_available(self._available_update.version if self._available_update else None)
+        if ok and detail.startswith("__INSTALLER__:"):
+            installer_path = Path(detail[len("__INSTALLER__:"):])
+            self._shutdown_resources()
+            try:
+                updater.launch_windows_installer(installer_path)
+            except Exception as exc:
+                from PySide6.QtWidgets import QMessageBox
+                QMessageBox.warning(
+                    self.panel if self.panel.isVisible() else None,
+                    "업데이트 실패",
+                    f"설치파일을 실행하지 못했습니다:\n{exc}",
+                )
+                self.app.quit()
+                return
+            self.app.quit()
+            return
         if ok and detail == "__QUIT_FOR_INSTALLER__":
             self._quit()
             return
@@ -3358,7 +3515,7 @@ class AntigravityTrayApp:
         cat = load_accessory_catalog()
         nxt = toggle_accessory_id(self.window.settings.get("accessories", []), acc_id, cat)
         equipped = acc_id in nxt
-        self._apply_settings_patch({"accessories": nxt})
+        self._apply_settings_patch({"accessories": nxt, "_skip_live_push": True})
         self.window.handle_notification(
             {
                 "source": "manual",
@@ -3378,7 +3535,7 @@ class AntigravityTrayApp:
 
     def _set_accessory_preset_and_preview(self, items: list[str], label: str) -> None:
         nxt = normalize_accessories(items)
-        self._apply_settings_patch({"accessories": nxt})
+        self._apply_settings_patch({"accessories": nxt, "_skip_live_push": True})
         self.window.handle_notification(
             {
                 "source": "manual",
@@ -3430,7 +3587,10 @@ class AntigravityTrayApp:
     def _sync_ui_views(self) -> None:
         self._build_menu()
         if hasattr(self, "panel") and self.panel.isVisible():
-            self.panel.refresh_all()
+            if hasattr(self.panel, "schedule_refresh"):
+                self.panel.schedule_refresh()
+            else:
+                self.panel.refresh_all()
 
     def _set_setting(self, key: str, val: Any) -> None:
         self.window.settings[key] = val
@@ -3512,6 +3672,9 @@ class AntigravityTrayApp:
                     self.window.settings[key] = str(patch[key])
                 else:
                     self.window.settings[key] = patch[key]
+        if "click_through" in patch and bool(self.window.settings.get("click_through", False)):
+            self.window._set_input_focus(False)
+            self.window._set_click_through(True, force=True)
         for lk in list_str_keys:
             if lk in patch and isinstance(patch[lk], list):
                 cleaned: list[str] = []
@@ -3524,7 +3687,8 @@ class AntigravityTrayApp:
             self.window.settings["alarms"] = [dict(a) for a in patch["alarms"] if isinstance(a, dict)]
         if "accessories" in patch:
             self.window.settings["accessories"] = normalize_accessories(patch["accessories"])
-            self.window.push_live_accessories(5200)
+            if not patch.get("_skip_live_push"):
+                self.window.push_live_accessories(5200)
         if "voice_enabled" in patch or "voice_volume" in patch:
             ve = bool(self.window.settings.get("voice_enabled", True))
             vv = max(0, min(100, int(self.window.settings.get("voice_volume", 75))))
@@ -3544,7 +3708,7 @@ class AntigravityTrayApp:
             {
                 "model_id": mid,
                 "framing_mode": mode,
-                "motion": "taskbar_bust_lean" if mode == "bust" else "taskbar_eye_peek",
+                "motion": "taskbar_bust_lean",
                 "mood": "happy",
                 "voice_category": "info",
                 "summary": "확대 모드로 전환했어요!" if mode == "full" else "상반신 모드로 전환했어요!",
@@ -3594,7 +3758,10 @@ class AntigravityTrayApp:
         self.window.reload_models()
         self._sync_ui_views()
 
-    def _quit(self) -> None:
+    def _shutdown_resources(self) -> None:
+        if getattr(self, "_quitting", False):
+            return
+        self._quitting = True
         try:
             self.scheduler.stop()
         except Exception:
@@ -3607,8 +3774,28 @@ class AntigravityTrayApp:
             self.watcher.stop()
         except Exception:
             pass
-        self.tray.hide()
-        self.server.shutdown()
+        try:
+            self.tray.hide()
+        except Exception:
+            pass
+        try:
+            self.window._hit_timer.stop()
+            self.window._failsafe_timer.stop()
+            self.window.hide()
+            self.window.view.load(QUrl("about:blank"))
+        except Exception:
+            pass
+        try:
+            self.server.shutdown()
+        except Exception:
+            pass
+        try:
+            self.server.server_close()
+        except Exception:
+            pass
+
+    def _quit(self) -> None:
+        self._shutdown_resources()
         self.app.quit()
 
     def run(self) -> int:

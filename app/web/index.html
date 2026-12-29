@@ -1491,6 +1491,7 @@ questionForm.addEventListener("submit", (e) => {
 function triggerExit() {
   if (isExiting) return;
   isExiting = true;
+  winAccSeq += 1;
   activeQuestion = null;
   questionSubmitted = false;
   voicePlayer.stop();
@@ -1527,7 +1528,11 @@ function triggerExit() {
   }, 400);
 }
 
+let showSeq = 0;
+let winAccSeq = 0;
 window.showMascot = async function(payload) {
+  const myShowSeq = ++showSeq;
+  winAccSeq += 1;
   const t0 = performance.now();
   preloadPaused = true;
   clearPendingTimers();
@@ -1560,7 +1565,7 @@ window.showMascot = async function(payload) {
   const side = payload.bubble_side || "left";
   const anchor = payload.anchor || "bottom";
   const framingMode = payload.framing_mode || "bust";
-  const isFull = framingMode === "full";
+  const isFull = framingMode === "full" && Boolean(model?.supportsFullBody);
   currentAnchor = anchor;
 
   const peekTag =
@@ -1601,8 +1606,10 @@ window.showMascot = async function(payload) {
   try {
     const accList = Array.isArray(payload.accessories) ? payload.accessories : [];
     await live2dCtrl.loadAndPlay({ ...model, isQuestion: hasQuestion, accessories: accList }, mood, motion, side, anchor, framingMode);
+    if (myShowSeq !== showSeq || isExiting || currentPayload !== payload) return;
     live2dCtrl.setQuestionMode(hasQuestion);
   } catch (err) {
+    if (myShowSeq !== showSeq || isExiting || currentPayload !== payload) return;
     console.error("Live2D load error:", err && (err.message || (err.target && err.target.src) || err));
     live2dCanvas.style.display = "none";
   }
@@ -1637,7 +1644,7 @@ window.showMascot = async function(payload) {
 
   // Double-rAF sync so WebGL frame 0 is committed BEFORE CSS slide-in begins!
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  if (isExiting || currentPayload !== payload) return;
+  if (myShowSeq !== showSeq || isExiting || currentPayload !== payload) return;
 
   bundle.classList.remove(`pre-slide-${anchor}`);
   bundle.classList.add(`slide-in-${anchor}`);
@@ -1786,11 +1793,22 @@ window.__FPS_STATS__ = { fps: 0, maxFPS: 120, samples: 0, activeMaxFPS: 120 };
 window.__DEBUG_CTRLS__ = { live2dCtrl, voicePlayer };
 window.__VOICE_STATE__ = () => voicePlayer.getState();
 window.setVoiceSettings = (enabled, volumePct) => voicePlayer.setSettings(enabled, volumePct);
-window.setAccessories = async function(specs, extendMs = 0) {
+window.setAccessories = async function(specs, extendMs = 0, summaryMsg = "") {
+  const myWinAccSeq = ++winAccSeq;
   const list = Array.isArray(specs) ? specs : [];
-  if (currentPayload) currentPayload.accessories = list;
   await live2dCtrl.setAccessories(list);
+  if (myWinAccSeq !== winAccSeq) {
+    return (window.__ACCESSORY_STATE__ || []).map((a) => a.id);
+  }
+  if (currentPayload) currentPayload.accessories = list;
   if (currentPayload && !isExiting) {
+    if (summaryMsg && !hasPendingQuestion()) {
+      if (typingTimer) { clearInterval(typingTimer); typingTimer = null; }
+      if (talkStopTimer) { clearTimeout(talkStopTimer); talkStopTimer = null; }
+      if (typeStartTimer) { clearTimeout(typeStartTimer); typeStartTimer = null; }
+      summaryText.textContent = String(summaryMsg);
+      currentPayload.summary = String(summaryMsg);
+    }
     refreshSlotRect();
     reportHitmap(true);
     if (extendMs > 0 && !hasPendingQuestion() && dismissDeadline > 0) {

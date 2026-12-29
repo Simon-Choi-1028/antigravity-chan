@@ -99,6 +99,8 @@ export class Live2DController {
     this.petDir = 0;
     this._lastHeadZDeg = 0;
     this.renderScale = 1.0;
+    this._accSeq = 0;
+    this._loadSeq = 0;
     this.currentFraming = { scaleMul: 1.0, focusX: 0.5, focusY: 0.28, posX: 0, posY: 0 };
   }
 
@@ -305,6 +307,7 @@ export class Live2DController {
   }
 
   async setAccessories(specs = []) {
+    const seq = ++this._accSeq;
     const arr = Array.isArray(specs) ? specs : [];
     // Deduplicate by slot (later entry wins) and sort by anatomical Z-order
     const bySlot = new Map();
@@ -330,6 +333,7 @@ export class Live2DController {
       }
     } else if (this._baseHaloUrl) {
       try { await this._ensureHalo(this._baseHaloUrl); } catch {}
+      if (seq !== this._accSeq) return;
     } else if (this.activeHalo && this.app) {
       this.activeHalo.visible = false;
       if (this.activeHalo.parent === this.app.stage) {
@@ -338,27 +342,43 @@ export class Live2DController {
       this.activeHalo = null;
     }
 
-    const nextIds = new Set(deduped.map((s) => s.id));
+    const nextActive = [];
+    for (const spec of deduped) {
+      try {
+        const sprite = await this._loadAccessorySprite(spec);
+        if (seq !== this._accSeq) return;
+        if (!sprite) continue;
+        sprite.visible = false;
+        nextActive.push({ spec, sprite });
+      } catch (err) {
+        if (seq !== this._accSeq) return;
+        console.warn("[Live2D] accessory load failed:", spec.id, err);
+      }
+    }
+    if (seq !== this._accSeq) return;
+
+    // Atomically sweep any stale accessory sprite on stage and mount only nextActive
+    const keepSprites = new Set(nextActive.map((item) => item.sprite));
+    if (this.app?.stage?.children) {
+      for (const ch of this.app.stage.children.slice()) {
+        if (ch && ch._agAccId && !keepSprites.has(ch)) {
+          ch.visible = false;
+          this.app.stage.removeChild(ch);
+        }
+      }
+    }
     for (const prev of this.activeAccessories || []) {
-      if (!nextIds.has(prev.spec.id)) {
+      if (prev?.sprite && !keepSprites.has(prev.sprite)) {
         prev.sprite.visible = false;
         if (this.app && prev.sprite.parent === this.app.stage) {
           this.app.stage.removeChild(prev.sprite);
         }
       }
     }
-
-    const nextActive = [];
-    for (const spec of deduped) {
-      try {
-        const sprite = await this._loadAccessorySprite(spec);
-        if (!sprite) continue;
-        if (this.app && sprite.parent !== this.app.stage) {
-          this.app.stage.addChild(sprite);
-        }
-        nextActive.push({ spec, sprite });
-      } catch (err) {
-        console.warn("[Live2D] accessory load failed:", spec.id, err);
+    for (const { sprite } of nextActive) {
+      sprite.visible = Boolean(this.active);
+      if (this.app && sprite.parent !== this.app.stage) {
+        this.app.stage.addChild(sprite);
       }
     }
     this.activeAccessories = nextActive;
@@ -1067,14 +1087,18 @@ export class Live2DController {
       throw new Error("PIXI.live2d.Live2DModel is not available");
     }
 
+    const loadSeq = ++this._loadSeq;
     const useFull = (framingMode === "full" && Boolean(modelSpec.fullFraming));
+    const useCloseup = (framingMode === "full" && !useFull && Boolean(modelSpec.closeupFraming));
     const viewH = useFull ? 540 : SIZE;
     this.styleMode = modelSpec.style || "anime";
     this.mood = mood || "happy";
     this.bubbleSide = bubbleSide || "left";
     this.anchor = anchor || "bottom";
-    this.framingMode = useFull ? "full" : "bust";
-    this.currentFraming = useFull ? modelSpec.fullFraming : (modelSpec.framing || {});
+    this.framingMode = useFull ? "full" : (useCloseup ? "closeup" : "bust");
+    this.currentFraming = useFull
+      ? modelSpec.fullFraming
+      : (useCloseup ? modelSpec.closeupFraming : (modelSpec.framing || {}));
     this.activeHideParts = Array.isArray(modelSpec.hideParts) ? modelSpec.hideParts : [];
     this.activeDefaultParams = modelSpec.defaultParams || null;
     const rawVar = String(modelSpec.variant || modelSpec.voiceProfile || "").toLowerCase();
@@ -1093,9 +1117,11 @@ export class Live2DController {
       model = await PIXI.live2d.Live2DModel.from(url, {
         autoInteract: false,
       });
+      if (loadSeq !== this._loadSeq) return;
       this._bindPhysicsAndLipSync(model);
       this.modelCache.set(url, model);
     }
+    if (loadSeq !== this._loadSeq) return;
 
     if (this.currentModel && this.currentModel !== model) {
       this.app.stage.removeChild(this.currentModel);
@@ -1224,6 +1250,7 @@ export class Live2DController {
           loadShared("/models/fubuki-live2d/hand_left.png"),
           loadShared("/models/fubuki-live2d/hand_right.png"),
         ]);
+        if (loadSeq !== this._loadSeq) return;
         const twL = Math.max(1, sprL.texture?.orig?.width || 184);
         const twR = Math.max(1, sprR.texture?.orig?.width || 184);
         sprL.scale.set(handW / twL);
@@ -1253,6 +1280,7 @@ export class Live2DController {
 
     this._baseHaloUrl = modelSpec.haloUrl || null;
     await this.setAccessories(Array.isArray(modelSpec.accessories) ? modelSpec.accessories : []);
+    if (loadSeq !== this._loadSeq) return;
     this._syncStageOrder();
 
     if (model.internalModel?.physics && model.internalModel?.coreModel) {
@@ -1417,6 +1445,8 @@ export class Live2DController {
   }
 
   stop() {
+    this._loadSeq += 1;
+    this._accSeq += 1;
     this.active = false;
     this.talking = false;
     this.isQuestion = false;

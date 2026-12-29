@@ -8,13 +8,13 @@ Windows의 모든 앱 알림, 타이머·알람·뽀모도로, CLI/로컬 웹훅
 ## 설치파일로 바로 설치 (Windows 64-bit)
 
 [Releases](https://github.com/Simon-Choi-1028/antigravity-chan/releases) 페이지에서 **`AntigravityChanSetup.exe`** 를 받아 실행하세요 (관리자 권한 불필요 · Python 불필요).
-- 기존 `v1.1.x`–`v1.4.0` 사용자는 트레이 메뉴 또는 **`앱 설정 · 정보` → `업데이트 확인`** 으로 `v1.5.0` 자동 업데이트가 가능합니다 (`AppId` · 설치 경로 · 실행 파일명 유지).
+- 기존 `v1.1.x`–`v1.5.0` 사용자는 트레이 메뉴 또는 **`앱 설정 · 정보` → `업데이트 확인`** 으로 `v1.5.1` 자동 업데이트가 가능합니다 (`AppId` · 설치 경로 · 실행 파일명 유지).
 - 설치 시 Inno Setup `[InstallDelete]`가 이전 버전의 비(非)후부키 잔여 에셋·웹 렌더러(`_internal\models`, `models`, `_internal\app\web`, `app\web`, `custom_models`)를 자동으로 깨끗하게 정리합니다.
 - 시작 메뉴 / 바탕화면에 **`알림 허브 열기`** 바로가기가 생성되며, 트레이 아이콘 좌클릭/더블클릭으로 언제든 열 수 있습니다.
 
 ---
 
-## 주요 기능 (`v1.5.0`)
+## 주요 기능 (`v1.5.1`)
 
 ### 1. 범용 Windows 11 알림 허브
 - **전체 앱 알림 분류**: 메신저·채팅(카카오톡, Discord, Slack, Teams, Telegram, LINE), 휴대폰과 연결, 메일·캘린더(Outlook, Gmail, Notion), 웹 브라우저(Chrome, Edge, 웨일, Firefox), 개발 도구·터미널, 미디어·게임(Steam, Xbox, Spotify, OBS), Windows 시스템, 기타 모든 앱 알림을 자동 분류합니다. (`Microsoft.Copilot` 프로모션 알림 제외)

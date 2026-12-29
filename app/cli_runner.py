@@ -10,6 +10,7 @@ Runs BEFORE importing PySide6 so CLI commands complete in < 40ms:
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import subprocess
@@ -18,6 +19,23 @@ import time
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+
+def _ensure_safe_stdio() -> None:
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is None:
+            setattr(sys, name, io.StringIO())
+            continue
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+_ensure_safe_stdio()
 
 from notification_hub import parse_duration_spec
 
@@ -123,6 +141,7 @@ def _safe_print_json(obj: dict[str, Any]) -> None:
 
 
 def run_cli(argv: list[str], *, root_dir: Path, base_url: str = DAEMON_BASE, auto_spawn: bool = True) -> int:
+    _ensure_safe_stdio()
     # Split `--run ... -- <cmd...>` cleanly before argparse eats child flags
     run_cmd: list[str] = []
     parse_args = list(argv)

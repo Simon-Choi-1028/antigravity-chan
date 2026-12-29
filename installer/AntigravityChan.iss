@@ -1,7 +1,7 @@
 #define MyAppName "알림 허브 · 후부키 에디션 (Antigravity-chan)"
 #define MyAppShort "Antigravity-chan"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.5.0"
+  #define MyAppVersion "1.5.1"
 #endif
 #define MyAppPublisher "Simon-Choi-1028"
 #define MyAppURL "https://github.com/Simon-Choi-1028/antigravity-chan"
@@ -29,7 +29,7 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=force
-RestartApplications=yes
+RestartApplications=no
 
 [Languages]
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
@@ -72,7 +72,7 @@ begin
   if FileExists(ExePath) then
   begin
     Exec(ExePath, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Sleep(400);
+    Sleep(700);
   end;
 end;
 

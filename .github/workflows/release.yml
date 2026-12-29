@@ -43,7 +43,8 @@ jobs:
             tests.test_mascot_suite.TestInteractiveQuestionHooks `
             tests.test_mascot_suite.TestNotificationHubAndCLI `
             tests.test_mascot_suite.TestFluentControlPanel `
-            tests.test_mascot_suite.TestUpdater
+            tests.test_mascot_suite.TestUpdater `
+            tests.test_mascot_suite.TestStabilityAndConcurrencyFixes
 
       - name: Ensure Inno Setup 6 is installed
         shell: pwsh

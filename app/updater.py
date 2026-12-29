@@ -254,7 +254,6 @@ def build_silent_installer_cmd(installer_path: Path) -> list[str]:
         "/SUPPRESSMSGBOXES",
         "/NORESTART",
         "/CLOSEAPPLICATIONS",
-        "/RESTARTAPPLICATIONS",
     ]
 
 

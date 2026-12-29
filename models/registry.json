@@ -18,6 +18,12 @@
         "posX": 0,
         "posY": 26
       },
+      "closeupFraming": {
+        "scaleMul": 1.38,
+        "focusY": 0.28,
+        "posX": 0,
+        "posY": 32
+      },
       "greetings": {
         "happy": [
           "콘콘키츠네~! 새 알림이 왔어요! 🌽",
@@ -61,6 +67,15 @@
         "haloScaleMul": 0.96,
         "haloEyeOffsetY": 4.2
       },
+      "closeupFraming": {
+        "scaleMul": 1.38,
+        "focusY": 0.28,
+        "posX": 0,
+        "posY": 32,
+        "haloAttachToEyes": true,
+        "haloScaleMul": 0.96,
+        "haloEyeOffsetY": 4.2
+      },
       "greetings": {
         "happy": [
           "안경은 정말 만능이랍니다! 새 알림이에요! 👓✨",
@@ -97,6 +112,12 @@
         "focusY": 0.34,
         "posX": 0,
         "posY": 26
+      },
+      "closeupFraming": {
+        "scaleMul": 1.38,
+        "focusY": 0.28,
+        "posX": 0,
+        "posY": 32
       },
       "greetings": {
         "happy": [
