@@ -2789,6 +2789,9 @@ class TestStabilityAndConcurrencyFixes(unittest.TestCase):
             self.assertGreater(m["closeupFraming"]["scaleMul"], m["framing"]["scaleMul"])
 
     def test_e2e_concurrent_accessories_and_closeup_framing(self) -> None:
+        chrome_bin = shutil.which("google-chrome")
+        if sys.platform != "linux" or not chrome_bin:
+            self.skipTest("Headless Chrome WebGL E2E runs on Linux with google-chrome")
         reg_models = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))["models"]
         by_id = {m["id"]: m for m in reg_models}
         acc_cat = mascot_app.load_accessory_catalog()
@@ -2806,7 +2809,7 @@ class TestStabilityAndConcurrencyFixes(unittest.TestCase):
         tmp_prof = tempfile.mkdtemp(prefix="ag_race_e2e_")
         proc = subprocess.Popen(
             [
-                "google-chrome",
+                chrome_bin,
                 "--headless=new",
                 "--no-sandbox",
                 "--disable-dev-shm-usage",
