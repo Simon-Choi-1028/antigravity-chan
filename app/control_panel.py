@@ -614,6 +614,17 @@ def draw_fluent_icon(name: str, color: str, size: int = 18) -> QIcon:
         pt.drawRoundedRect(QRectF(2.5 * u, 3.8 * u, 15 * u, 10 * u), 1.5 * u, 1.5 * u)
         pt.drawLine(p(10, 13.8), p(10, 16.5))
         pt.drawLine(p(6.8, 16.5), p(13.2, 16.5))
+    elif name == "sparkle":
+        star = QPainterPath()
+        star.moveTo(9.2 * u, 3.2 * u)
+        star.quadTo(9.6 * u, 9.2 * u, 15.2 * u, 9.8 * u)
+        star.quadTo(9.6 * u, 10.4 * u, 9.2 * u, 16.4 * u)
+        star.quadTo(8.8 * u, 10.4 * u, 3.2 * u, 9.8 * u)
+        star.quadTo(8.8 * u, 9.2 * u, 9.2 * u, 3.2 * u)
+        star.closeSubpath()
+        pt.drawPath(star)
+        pt.drawLine(p(15.2, 3.5), p(15.2, 6.3))
+        pt.drawLine(p(13.8, 4.9), p(16.6, 4.9))
     else:
         pt.drawEllipse(QRectF(4 * u, 4 * u, 12 * u, 12 * u))
 
@@ -964,6 +975,47 @@ class ModelCard(QFrame):
         super().mousePressEvent(event)
 
 
+class AccessoryCard(QFrame):
+    """Compact Fluent accessory toggle card (58px tall, 40x40 PNG thumbnail)."""
+
+    clicked = Signal(str)
+
+    def __init__(self, accessory: dict[str, Any], thumb: QPixmap, selected: bool, thumb_bg: str) -> None:
+        super().__init__()
+        self.accessory_id = str(accessory["id"])
+        self.setProperty("class", "model-card")
+        self.setProperty("selected", "true" if selected else "false")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(58)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(8, 6, 10, 6)
+        lay.setSpacing(10)
+
+        img_lbl = QLabel()
+        img_lbl.setFixedSize(44, 44)
+        img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        img_lbl.setPixmap(thumb)
+        img_lbl.setStyleSheet(f"border-radius: 6px; background-color: {thumb_bg};")
+        lay.addWidget(img_lbl)
+
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(1)
+        lbl_name = QLabel(str(accessory.get("name") or self.accessory_id))
+        lbl_name.setObjectName("card-title")
+        lbl_desc = QLabel(str(accessory.get("desc") or ""))
+        lbl_desc.setObjectName("card-desc")
+        text_col.addWidget(lbl_name)
+        text_col.addWidget(lbl_desc)
+        lay.addLayout(text_col, 1)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.accessory_id)
+        super().mousePressEvent(event)
+
+
 # ---------------------------------------------------------------------------
 # Main Control Panel Window
 # ---------------------------------------------------------------------------
@@ -985,10 +1037,11 @@ class ControlPanelWindow(QMainWindow):
         autostart_cmd: str,
         app_icon: QIcon | None = None,
         on_install_hooks: Callable[[], str] | None = None,
-        app_version: str = "1.4.0",
+        app_version: str = "1.5.0",
         on_check_update: Callable[[bool], None] | None = None,
         on_preview_voice: Callable[[], None] | None = None,
         get_monitors: Callable[[], list[dict[str, Any]]] | None = None,
+        get_accessory_catalog: Callable[[], dict[str, Any]] | None = None,
         history_store: Any = None,
         scheduler: Any = None,
     ) -> None:
@@ -1009,6 +1062,7 @@ class ControlPanelWindow(QMainWindow):
         self._on_check_update = on_check_update
         self._on_preview_voice = on_preview_voice
         self._get_monitors = get_monitors
+        self._get_accessory_catalog = get_accessory_catalog
         self._history_store = history_store
         self._scheduler = scheduler
 
@@ -1016,6 +1070,7 @@ class ControlPanelWindow(QMainWindow):
         self._current_theme = "dark"
         self._current_accent = "#60CDFF"
         self._cards: list[ModelCard] = []
+        self._acc_cards: list[AccessoryCard] = []
         self._nav_buttons: list[FluentNavButton] = []
         self._setting_cards: list[SettingCard] = []
         self._switches: list[FluentToggleSwitch] = []
@@ -1604,6 +1659,50 @@ class ControlPanelWindow(QMainWindow):
         self.grid.setSpacing(10)
         lay.addWidget(self.grid_widget)
 
+        self._add_section_header(lay, "후부키 악세사리")
+        acc_toolbar = QFrame()
+        acc_toolbar.setProperty("class", "panel-card")
+        acc_tv = QVBoxLayout(acc_toolbar)
+        acc_tv.setContentsMargins(12, 10, 12, 10)
+        acc_tv.setSpacing(8)
+        acc_r1 = QHBoxLayout()
+        acc_r1.setSpacing(8)
+        self._acc_icon_lbl = QLabel()
+        self._acc_icon_lbl.setFixedSize(20, 20)
+        self._acc_icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        acc_r1.addWidget(self._acc_icon_lbl)
+        self.lbl_acc_summary = QLabel("착용 중인 악세사리 없음")
+        self.lbl_acc_summary.setObjectName("card-title")
+        acc_r1.addWidget(self.lbl_acc_summary, 1)
+        self.btn_acc_clear = QPushButton("전부 해제")
+        self.btn_acc_clear.clicked.connect(self._on_clear_accessories)
+        self.btn_acc_preview = QPushButton("미리 보기")
+        self.btn_acc_preview.setObjectName("accent-btn")
+        self.btn_acc_preview.clicked.connect(lambda: self._preview_accessories(play_voice=True))
+        acc_r1.addWidget(self.btn_acc_clear)
+        acc_r1.addWidget(self.btn_acc_preview)
+        acc_tv.addLayout(acc_r1)
+
+        acc_r2 = QHBoxLayout()
+        acc_r2.setSpacing(6)
+        lbl_pr = QLabel("추천 세트")
+        lbl_pr.setObjectName("card-desc")
+        acc_r2.addWidget(lbl_pr)
+        self._acc_preset_wrap = QWidget()
+        self._acc_preset_lay = QHBoxLayout(self._acc_preset_wrap)
+        self._acc_preset_lay.setContentsMargins(0, 0, 0, 0)
+        self._acc_preset_lay.setSpacing(6)
+        acc_r2.addWidget(self._acc_preset_wrap)
+        acc_r2.addStretch(1)
+        acc_tv.addLayout(acc_r2)
+        lay.addWidget(acc_toolbar)
+
+        self.acc_grid_widget = QWidget()
+        self.acc_grid = QGridLayout(self.acc_grid_widget)
+        self.acc_grid.setContentsMargins(0, 2, 0, 4)
+        self.acc_grid.setSpacing(8)
+        lay.addWidget(self.acc_grid_widget)
+
         self._add_section_header(lay, "음성 · 립싱크")
         voice_wrap = QWidget()
         vr = QHBoxLayout(voice_wrap)
@@ -1775,6 +1874,8 @@ class ControlPanelWindow(QMainWindow):
             sw.apply_palette(theme, accent)
         for sc in self._setting_cards:
             sc.refresh_icon(p["text_sec"])
+        if hasattr(self, "_acc_icon_lbl"):
+            self._acc_icon_lbl.setPixmap(draw_fluent_icon("sparkle", p["accent"], 18).pixmap(18, 18))
         try:
             apply_win11_window_chrome(int(self.winId()), is_dark=(theme == "dark"))
         except Exception:
@@ -1850,6 +1951,59 @@ class ControlPanelWindow(QMainWindow):
             vol = max(0, min(100, int(s.get("voice_volume", 75))))
             self.sld_volume.setValue(vol)
             self.lbl_volume.setText(f"{vol}%")
+
+            # Fubuki Accessory Wardrobe
+            self._acc_icon_lbl.setPixmap(draw_fluent_icon("sparkle", p["accent"], 18).pixmap(18, 18))
+            cat = self._get_accessory_catalog() if self._get_accessory_catalog is not None else {}
+            acc_items = list(cat.get("accessories") or [])
+            acc_presets = list(cat.get("presets") or [])
+            equipped = [str(x) for x in (s.get("accessories") or [])]
+            equipped_set = set(equipped)
+            acc_by_id = {str(a.get("id")): a for a in acc_items if a.get("id")}
+            if equipped:
+                names = [str(acc_by_id[a]["name"]) for a in equipped if a in acc_by_id]
+                shown = ", ".join(names[:3]) + (f" 외 {len(names) - 3}개" if len(names) > 3 else "")
+                self.lbl_acc_summary.setText(f"착용 중 {len(names)}개 · {shown}")
+            else:
+                self.lbl_acc_summary.setText("착용 중인 악세사리 없음")
+            self.btn_acc_clear.setEnabled(bool(equipped))
+
+            while self._acc_preset_lay.count():
+                pit = self._acc_preset_lay.takeAt(0)
+                pw = pit.widget()
+                if pw is not None:
+                    pw.setParent(None)
+                    pw.deleteLater()
+            for pr in acc_presets:
+                p_items = [str(x) for x in (pr.get("items") or [])]
+                btn_p = QPushButton(str(pr.get("name") or pr.get("id") or "세트"))
+                btn_p.setProperty("class", "seg-btn")
+                btn_p.setProperty("active", "true" if (p_items and set(p_items) == equipped_set) else "false")
+                btn_p.clicked.connect(lambda _c=False, items=p_items: self._on_accessory_preset(items))
+                self._acc_preset_lay.addWidget(btn_p)
+
+            for ac in self._acc_cards:
+                ac.setParent(None)
+                ac.deleteLater()
+            self._acc_cards.clear()
+            for idx, acc in enumerate(acc_items):
+                aid = str(acc.get("id") or "")
+                rel = str(acc.get("url") or "").lstrip("/")
+                ap = self._root_dir / rel
+                pix = QPixmap(40, 40)
+                pix.fill(Qt.GlobalColor.transparent)
+                if ap.is_file():
+                    raw_px = QPixmap(str(ap))
+                    if not raw_px.isNull():
+                        sc_px = raw_px.scaled(38, 38, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                        painter = QPainter(pix)
+                        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                        painter.drawPixmap((40 - sc_px.width()) // 2, (40 - sc_px.height()) // 2, sc_px)
+                        painter.end()
+                acard = AccessoryCard(acc, pix, selected=(aid in equipped_set), thumb_bg=p["thumb_bg"])
+                acard.clicked.connect(self._on_accessory_clicked)
+                self.acc_grid.addWidget(acard, idx // 3, idx % 3)
+                self._acc_cards.append(acard)
 
             sc = max(60, min(150, int(s.get("mascot_scale", 100))))
             self.sld_scale.setValue(sc)
@@ -2262,6 +2416,70 @@ class ControlPanelWindow(QMainWindow):
             "duration_ms": 4500,
             "force": True,
             "skip_history": True,
+        }
+        if mid and mid != "random":
+            payload["model_id"] = mid
+        self._on_trigger(payload)
+
+    def _on_accessory_clicked(self, acc_id: str) -> None:
+        cat = self._get_accessory_catalog() if self._get_accessory_catalog is not None else {}
+        by_id = {str(a.get("id")): a for a in (cat.get("accessories") or []) if isinstance(a, dict) and a.get("id")}
+        spec = by_id.get(str(acc_id))
+        if not spec:
+            return
+        cur = [str(x) for x in (self._get_settings().get("accessories") or []) if str(x) in by_id]
+        if acc_id in cur:
+            nxt = [x for x in cur if x != acc_id]
+        else:
+            slot = str(spec.get("slot") or "head")
+            nxt = [x for x in cur if str(by_id[x].get("slot") or "head") != slot]
+            nxt.append(str(acc_id))
+        self._on_patch({"accessories": nxt})
+        self.refresh_all()
+        self._preview_accessories(play_voice=False)
+
+    def _on_accessory_preset(self, items: list[str]) -> None:
+        cat = self._get_accessory_catalog() if self._get_accessory_catalog is not None else {}
+        by_id = {str(a.get("id")): a for a in (cat.get("accessories") or []) if isinstance(a, dict) and a.get("id")}
+        nxt: list[str] = []
+        seen_slots: set[str] = set()
+        for aid in items:
+            s_aid = str(aid)
+            if s_aid not in by_id:
+                continue
+            slot = str(by_id[s_aid].get("slot") or "head")
+            if slot in seen_slots:
+                nxt = [x for x in nxt if str(by_id[x].get("slot") or "head") != slot]
+            seen_slots.add(slot)
+            nxt.append(s_aid)
+        self._on_patch({"accessories": nxt})
+        self.refresh_all()
+        self._preview_accessories(play_voice=False)
+
+    def _on_clear_accessories(self) -> None:
+        self._on_patch({"accessories": []})
+        self.refresh_all()
+        self._preview_accessories(play_voice=False)
+
+    def _preview_accessories(self, play_voice: bool = True) -> None:
+        s = self._get_settings()
+        accs = list(s.get("accessories") or [])
+        mid = s.get("model_mode")
+        summary = f"후부키 악세사리 {len(accs)}개를 착용했어요!" if accs else "모든 악세사리를 해제했어요."
+        payload: dict[str, Any] = {
+            "source": "manual",
+            "source_label": "악세사리 미리 보기",
+            "app_name": "알림 허브",
+            "motion": "taskbar_bust_lean",
+            "framing_mode": "bust",
+            "mood": "happy",
+            "voice_category": "greeting" if play_voice else "info",
+            "play_voice": bool(play_voice),
+            "summary": summary,
+            "duration_ms": 5200,
+            "force": True,
+            "skip_history": True,
+            "live_if_visible": not play_voice,
         }
         if mid and mid != "random":
             payload["model_id"] = mid

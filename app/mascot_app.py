@@ -99,6 +99,18 @@ USER_DATA_DIR = (Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Antig
 WEB_DIR = ROOT_DIR / "app" / "web"
 MODELS_DIR = ROOT_DIR / "models"
 REGISTRY_PATH = MODELS_DIR / "registry.json"
+ACCESSORIES_DIR = MODELS_DIR / "accessories"
+ACCESSORIES_MANIFEST_PATH = ACCESSORIES_DIR / "accessories.json"
+ACCESSORY_SLOT_ORDER: tuple[str, ...] = (
+    "shoulder_l",
+    "shoulder_r",
+    "neck",
+    "ear_side",
+    "head",
+    "face",
+    "eyewear",
+    "mic",
+)
 SETTINGS_PATH = USER_DATA_DIR / "settings.json"
 HISTORY_PATH = USER_DATA_DIR / "history.json"
 WEB_CONSOLE_LOG = USER_DATA_DIR / "hooks" / "web_console.log"
@@ -653,6 +665,76 @@ def load_models() -> list[dict[str, Any]]:
     return models
 
 
+def load_accessory_catalog() -> dict[str, Any]:
+    """Load Fubuki Live2D accessory manifest (models/accessories/accessories.json)."""
+    empty: dict[str, Any] = {"version": APP_VERSION, "slots": [], "presets": [], "accessories": []}
+    if not ACCESSORIES_MANIFEST_PATH.exists():
+        return empty
+    try:
+        data = json.loads(ACCESSORIES_MANIFEST_PATH.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return empty
+        valid_items = []
+        for item in data.get("accessories") or []:
+            if not isinstance(item, dict) or not item.get("id") or not item.get("url"):
+                continue
+            rel = str(item["url"]).lstrip("/")
+            if not (ROOT_DIR / rel).exists():
+                continue
+            valid_items.append(item)
+        return {
+            "version": str(data.get("version") or APP_VERSION),
+            "slots": list(data.get("slots") or []),
+            "presets": list(data.get("presets") or []),
+            "accessories": valid_items,
+        }
+    except Exception as exc:
+        print(f"[WARN] Failed reading accessories.json: {exc}")
+        return empty
+
+
+def normalize_accessories(raw_ids: Any, catalog: dict[str, Any] | None = None) -> list[str]:
+    """Validate accessory IDs, enforce 1 item per slot (later wins), and return canonical slot order."""
+    if catalog is None:
+        catalog = load_accessory_catalog()
+    by_id = {str(a["id"]): a for a in (catalog.get("accessories") or []) if isinstance(a, dict) and a.get("id")}
+    if not isinstance(raw_ids, (list, tuple, set)):
+        return []
+    slot_rank = {s: i for i, s in enumerate(ACCESSORY_SLOT_ORDER)}
+    by_slot: dict[str, str] = {}
+    for item in raw_ids:
+        aid = str(item or "").strip()
+        spec = by_id.get(aid)
+        if not spec:
+            continue
+        slot = str(spec.get("slot") or "head")
+        by_slot[slot] = aid
+    ordered_slots = sorted(by_slot.keys(), key=lambda s: slot_rank.get(s, 99))
+    return [by_slot[s] for s in ordered_slots]
+
+
+def toggle_accessory_id(current_ids: Any, acc_id: str, catalog: dict[str, Any] | None = None) -> list[str]:
+    """Toggle an accessory on/off; equipping replaces any existing item sharing the same slot."""
+    if catalog is None:
+        catalog = load_accessory_catalog()
+    cur = normalize_accessories(current_ids, catalog)
+    aid = str(acc_id or "").strip()
+    by_id = {str(a["id"]): a for a in (catalog.get("accessories") or []) if isinstance(a, dict) and a.get("id")}
+    if aid not in by_id:
+        return cur
+    if aid in cur:
+        return [x for x in cur if x != aid]
+    return normalize_accessories([*cur, aid], catalog)
+
+
+def resolve_accessory_specs(acc_ids: Any, catalog: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Resolve normalized accessory IDs to full manifest spec dicts for JS rendering."""
+    if catalog is None:
+        catalog = load_accessory_catalog()
+    by_id = {str(a["id"]): a for a in (catalog.get("accessories") or []) if isinstance(a, dict) and a.get("id")}
+    return [dict(by_id[aid]) for aid in normalize_accessories(acc_ids, catalog) if aid in by_id]
+
+
 class LoggingWebPage(QWebEnginePage):
     def javaScriptConsoleMessage(self, level: Any, message: str, line_number: int, source_id: str) -> None:
         try:
@@ -1183,6 +1265,9 @@ class LocalMascotHTTPHandler(http.server.BaseHTTPRequestHandler):
         if req_path == "/api/models":
             ms = LocalMascotHTTPHandler.get_models() if LocalMascotHTTPHandler.get_models else []
             self._send_json(200, {"models": ms})
+            return
+        if req_path == "/api/accessories":
+            self._send_json(200, load_accessory_catalog())
             return
         if req_path == "/api/history":
             qs = urllib.parse.parse_qs(parsed.query)
@@ -2055,6 +2140,7 @@ class MascotOverlayWindow(QMainWindow):
             "motion_mode": "random",  # "random" or specific motion key
             "framing_mode": "bust",  # "bust" (recommended for Live2D) or "full"
             "mascot_scale": 100,  # 60..150%
+            "accessories": [],  # list of equipped Fubuki accessory IDs (1 per slot)
             "click_through": False,  # True = always pass all clicks through
             "mouse_tracking": True,  # Global desktop gaze tracking
             "head_patting": True,  # Head-patting reaction + particles
@@ -2112,6 +2198,7 @@ class MascotOverlayWindow(QMainWindow):
             defaults["mascot_scale"] = max(60, min(150, int(defaults.get("mascot_scale", 100))))
         except Exception:
             defaults["mascot_scale"] = 100
+        defaults["accessories"] = normalize_accessories(defaults.get("accessories"))
         try:
             defaults["voice_volume"] = max(0, min(100, int(defaults.get("voice_volume", 75))))
         except Exception:
@@ -2301,7 +2388,29 @@ class MascotOverlayWindow(QMainWindow):
 
         return QPoint(x, y), bubble_side, anchor
 
+    def push_live_accessories(self, extend_ms: int = 5200) -> bool:
+        """Hot-swap accessories on the currently visible Live2D mascot without re-sliding."""
+        if not self.isVisible() or self._is_exiting or not self.page_ready:
+            return False
+        specs = resolve_accessory_specs(self.settings.get("accessories", []))
+        try:
+            self.view.page().runJavaScript(
+                f"window.setAccessories && window.setAccessories({json.dumps(specs, ensure_ascii=False)}, {int(extend_ms)});"
+            )
+            if extend_ms > 0 and self._failsafe_timer.isActive():
+                self._failsafe_timer.start(int(extend_ms) + 3500)
+            return True
+        except Exception:
+            return False
+
     def handle_notification(self, raw: dict[str, Any]) -> None:
+        if (
+            raw.get("live_if_visible")
+            and not raw.get("question")
+            and (self.broker is None or self.broker.active_question() is None)
+            and self.push_live_accessories(int(raw.get("duration_ms") or 5200))
+        ):
+            return
         raw_src = str(raw.get("source") or "").strip().lower()
         src = SOURCE_ALIASES.get(raw_src, raw_src) or "manual"
         raw_persona = str(raw.get("persona") or "").strip().lower()
@@ -2440,11 +2549,14 @@ class MascotOverlayWindow(QMainWindow):
             or SOURCE_DISPLAY_LABELS.get(src, "")
         ).strip()
         voice_category = classify_voice_category(raw, src, mood, has_question)
+        raw_accs = raw["accessories"] if "accessories" in raw else self.settings.get("accessories", [])
+        acc_specs = resolve_accessory_specs(raw_accs)
         js_payload: dict[str, Any] = {
             "model": model,
             "mood": mood,
             "voice_category": voice_category,
             "mascot_scale": mascot_scale,
+            "accessories": acc_specs,
             "motion": motion,
             "motion_label": MOTION_LABELS.get(motion, motion),
             "framing_mode": "full" if use_full else "bust",
@@ -2951,6 +3063,7 @@ class AntigravityTrayApp:
             on_check_update=self.check_for_updates,
             on_preview_voice=self._preview_voice,
             get_monitors=list_display_monitors,
+            get_accessory_catalog=load_accessory_catalog,
             history_store=self.history,
             scheduler=self.scheduler,
         )
@@ -3139,6 +3252,53 @@ class AntigravityTrayApp:
             style_menu.addAction(act)
         menu.addMenu(style_menu)
 
+        # Fubuki Accessory Wardrobe Submenu
+        acc_cat = load_accessory_catalog()
+        acc_items = list(acc_cat.get("accessories") or [])
+        acc_presets = list(acc_cat.get("presets") or [])
+        if acc_items:
+            acc_menu = QMenu("후부키 악세사리", menu)
+            cur_accs = set(normalize_accessories(self.window.settings.get("accessories", []), acc_cat))
+            for pr in acc_presets:
+                p_items = [str(x) for x in (pr.get("items") or [])]
+                p_name = str(pr.get("name") or pr.get("id") or "세트")
+                act_p = QAction(f"추천 세트 · {p_name}", acc_menu)
+                act_p.triggered.connect(functools.partial(self._set_accessory_preset_and_preview, p_items, p_name))
+                acc_menu.addAction(act_p)
+            act_acc_clear = QAction("전부 해제", acc_menu)
+            act_acc_clear.setEnabled(bool(cur_accs))
+            act_acc_clear.triggered.connect(functools.partial(self._set_accessory_preset_and_preview, [], "전부 해제"))
+            acc_menu.addAction(act_acc_clear)
+            acc_menu.addSeparator()
+
+            slot_groups = (
+                ("head",),
+                ("eyewear",),
+                ("ear_side", "face", "neck"),
+                ("mic", "shoulder_r", "shoulder_l"),
+            )
+            def _group_idx(slot_name: str) -> int:
+                for gi, grp in enumerate(slot_groups):
+                    if slot_name in grp:
+                        return gi
+                return len(slot_groups)
+
+            prev_grp = None
+            for acc in acc_items:
+                aid = str(acc.get("id") or "")
+                aname = str(acc.get("name") or aid)
+                aicon = str(acc.get("icon") or "")
+                gidx = _group_idx(str(acc.get("slot") or "head"))
+                if prev_grp is not None and gidx != prev_grp:
+                    acc_menu.addSeparator()
+                prev_grp = gidx
+                lbl = f"{aicon} {aname}".strip()
+                act_a = QAction(lbl, acc_menu, checkable=True)
+                act_a.setChecked(aid in cur_accs)
+                act_a.triggered.connect(functools.partial(self._toggle_accessory_and_preview, aid, aname))
+                acc_menu.addAction(act_a)
+            menu.addMenu(acc_menu)
+
         # Mascot Scale Submenu
         scale_menu = QMenu("마스코트 크기", menu)
         scale_group = QActionGroup(scale_menu)
@@ -3193,6 +3353,48 @@ class AntigravityTrayApp:
         menu.addAction(act_quit)
 
         self.tray.setContextMenu(menu)
+
+    def _toggle_accessory_and_preview(self, acc_id: str, label: str) -> None:
+        cat = load_accessory_catalog()
+        nxt = toggle_accessory_id(self.window.settings.get("accessories", []), acc_id, cat)
+        equipped = acc_id in nxt
+        self._apply_settings_patch({"accessories": nxt})
+        self.window.handle_notification(
+            {
+                "source": "manual",
+                "source_label": "악세사리 변경",
+                "mood": "happy",
+                "motion": "taskbar_bust_lean",
+                "framing_mode": "bust",
+                "voice_category": "info",
+                "play_voice": False,
+                "live_if_visible": True,
+                "summary": f"{label}을(를) {'착용했어요!' if equipped else '해제했어요.'}",
+                "duration_ms": 4800,
+                "force": True,
+                "skip_history": True,
+            }
+        )
+
+    def _set_accessory_preset_and_preview(self, items: list[str], label: str) -> None:
+        nxt = normalize_accessories(items)
+        self._apply_settings_patch({"accessories": nxt})
+        self.window.handle_notification(
+            {
+                "source": "manual",
+                "source_label": "악세사리 변경",
+                "mood": "happy",
+                "motion": "taskbar_bust_lean",
+                "framing_mode": "bust",
+                "voice_category": "info",
+                "play_voice": False,
+                "live_if_visible": True,
+                "summary": f"'{label}' 적용 완료!" if nxt else "모든 악세사리를 해제했어요.",
+                "duration_ms": 4800,
+                "force": True,
+                "skip_history": True,
+            }
+        )
 
     def _set_scale_and_preview(self, pct: int) -> None:
         clamped = max(60, min(150, int(pct)))
@@ -3320,6 +3522,9 @@ class AntigravityTrayApp:
                 self.window.settings[lk] = cleaned
         if "alarms" in patch and isinstance(patch["alarms"], list):
             self.window.settings["alarms"] = [dict(a) for a in patch["alarms"] if isinstance(a, dict)]
+        if "accessories" in patch:
+            self.window.settings["accessories"] = normalize_accessories(patch["accessories"])
+            self.window.push_live_accessories(5200)
         if "voice_enabled" in patch or "voice_volume" in patch:
             ve = bool(self.window.settings.get("voice_enabled", True))
             vv = max(0, min(100, int(self.window.settings.get("voice_volume", 75))))

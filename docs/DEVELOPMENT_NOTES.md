@@ -5,44 +5,38 @@
 1. **초기 콘셉트 및 공개 배포 (`v1.0.x`)**: 알람·작업 완료 시 모니터 모서리나 작업표시줄에서 등장해 말풍선으로 알려주는 데스크톱 마스코트를 만들고 공개 GitHub 레포지토리와 Windows 설치파일로 배포.
 2. **말풍선 질문 처리 · Live2D 개선 · 자동 업데이트 (`v1.1.x`–`v1.2.x`)**: AI 에이전트 질문/승인을 말풍선에서 직접 응답할 수 있도록 브로커/훅을 추가하고, GitHub Release 기반 SHA-256 검증 자동 업데이터 구현.
 3. **후부키 단독 범용 알림 허브 개편 (`v1.3.0`)**: 홀로라이브 시라카미 후부키만 남기고 범용 Windows 11 알림 허브(메신저/메일/브라우저/개발도구/타이머·뽀모도로·알람/CLI·웹훅/PC 상태 모니터) 및 네이티브 Fluent UI 제어판으로 전면 개편.
-4. **Live2D 입 정밀 점검 · 보이스 재배치 · 크기 조절 · 디스플레이 1/2 선택 · 잔여 에셋 완전 제거 (`v1.4.0`)**:
-   - 후부키 입이 떠다니는 현상을 Live2D 텍스처·시선·립싱크 전체에서 점검해 수정.
-   - 음성을 알림 맥락과 시간대에 맞게 재배치하고 보강.
-   - 마스코트 크기(`60%~150%`) 조절 기능 추가.
-   - 모니터 선택을 `주 모니터/모든 모니터`에서 Windows `디스플레이 1`, `디스플레이 2`, … 번호별로 전환.
-   - 비(非)후부키 에셋·렌더러·3D 도구·문서 및 업그레이드 잔여 폴더를 100% 제거.
+4. **Live2D 입 정밀 점검 · 보이스 재배치 · 크기 조절 · 디스플레이 1/2 선택 · 잔여 에셋 완전 제거 (`v1.4.0`)**: 입 떠다님(텍스처 잔상·`model.focus()` 단위 원 고정·립싱크) 수정, 42종 상황/시간대별 보이스 재배치, `60%~150%` 크기 조절, Win32 `디스플레이 1, 2` 선택, 비후부키 잔여 에셋 완전 삭제 및 `[InstallDelete]`.
+5. **후부키 악세사리 추가 (`v1.5.0`)**: Live2D 후부키에 자유롭게 조합할 수 있는 악세사리(왕관, 수콘부, 헤일로, 안경/선글라스, 여우 가면, 수염, 마이크, 방울, 오루얀, 폭스 버거)를 추가하고, 제어판과 트레이에서 즉시 착용·해제할 수 있도록 구현.
 
 ---
 
-## 2. 핵심 설계 및 원인 분석 (`v1.4.0`)
+## 2. 핵심 설계 (`v1.5.0`)
 
-- **입이 떠다니던 근본 원인 3가지**:
-  1. `texture_00.png` 내 `ArtMeshMouthClose` 고립 섬 영역에 불투명 흰색 타원 잔상이 남아 있었고, `ArtMeshFace` 윗입술 영역에 어두운 고스트 윤곽선이 남아 있었습니다. 순수 Pillow 기반 `tools/fix_fubuki_mouth_texture.py`로 두 텍스처(시라카미/쿠로카미)에서 턱선과 미소선을 건드리지 않고 잔상만 투명화·복원했습니다.
-  2. `pixi-live2d-display`의 `model.focus(fx, fy)`가 `Math.atan2`로 항상 단위 원(반지름 `1.0`)으로 정규화해 중립 시선에서도 `ParamAngleY=+30°`가 고정되던 문제를 `focusController.focus(gx, gy)` 직접 호출(`_applyGazeFocus`)과 합성 후 각도 클램프(`ParamAngleX ±16°`, `ParamAngleY/Z ±12°`, `ParamBodyAngleX/Z ±8°`)로 해결했습니다.
-  3. 무음 구간에 합성 사인파가 섞이거나 표정(`Surprised`, `Laugh`)이 `ParamMouthOpenY`를 다시 여는 문제를 분리해, 음성 활성 시 순수 WebAudio 진폭만 반영하고 매 프레임 `ParamMouthOpenY`/`ParamA`를 무조건 기록하도록 수정했습니다.
-- **업그레이드 시 비(非)후부키 모델이 되살아나던 원인**:
-  - 기존 Inno Setup `.iss`에 `[InstallDelete]`가 없어 구버전 `_internal\models\*`가 디스크에 남았고, 기존 `load_models()`가 미등록 폴더를 자동 탐색했습니다. `[InstallDelete]` 5개 경로 정리와 `load_models()`의 엄격한 `fubuki-*` 화이트리스트 검증으로 이중 차단했습니다.
-- **Windows 디스플레이 번호 일치**:
-  - `EnumDisplayMonitors` + `GetMonitorInfoW`(`MONITORINFOEXW.szDevice`)와 `QGuiApplication.screens()`를 매칭해 `\\.\DISPLAY1`, `\\.\DISPLAY2` 순서를 따르도록 구현하고, `_compute_placement`와 `_find_open_window_ledge` 양쪽에 동일하게 적용했습니다.
-- **동적 크기 조절과 해상도 유지**:
-  - `compute_scaled_geometry(mascot_scale, use_full, has_question)`으로 `60%~150%` 배율에 맞춰 오버레이 창 크기와 `#char-slot` CSS 변수를 동기화하고, `live2d_ctrl.js`의 `setDisplayScale()`로 WebGL 슈퍼샘플링 해상도를 높여 확대 시에도 선명하게 렌더링합니다.
+- **스튜디오급 4x SVG → PNG 에셋 (`tools/render_fubuki_accessories.py`)**:
+  - `numpy`/`scipy`/`cairosvg` 의존성 없이 Python stdlib + Pillow + Headless Chrome `<canvas>`로 4배 슈퍼샘플링 SVG를 투명 PNG로 렌더링한 뒤 `LANCZOS` 다운샘플링해 `models/accessories/`에 12종 + `accessories.json`(`version: "1.5.0"`)을 생성했습니다.
+  - `fox_whiskers.png`는 중앙 영역(`x=120..240`)을 투명하게 비워 입·코와 겹치지 않도록 설계했습니다.
+- **0-프레임 지연 Live2D 메시 추적 (`app/web/live2d_ctrl.js`)**:
+  - `internal.update` 래퍼 내부에서 `coreModel.update()` 직후 `_updateAccessories(core)`를 실행해 눈(`ArtMeshEyewhiteL/R`)·목/칼라(`ArtMeshNeckwear2`) 변형 좌표에 0-프레임 지연으로 밀착시킵니다.
+  - `SLOT_Z_ORDER`(`shoulder_l`, `shoulder_r`, `neck`, `ear_side`, `head`, `face`, `eyewear`, `mic`) 순으로 `ledgeClearOverlay` **이전**에 배치해 `taskbar_bust_lean`/`taskbar_eye_peek`/`window_top_peek`에서도 작업표시줄 영역(`y > 350`)으로 절대 번지지 않습니다.
+  - `eyewear` 슬롯 착용 시 `fubuki-glasses-live2d`의 기본 `haloUrl`을 자동으로 숨겨 안경 이중 중첩을 방지하고, 해제 시 즉시 복원합니다.
+  - `setAccessories()`와 `window.setAccessories(specs, extendMs)`를 통해 화면에 표시 중인 후부키가 다시 슬라이드하지 않고 실시간으로 갈아입으며 히트맵도 갱신됩니다.
+- **설정·API·제어판·트레이 통합 (`app/mascot_app.py`, `app/control_panel.py`)**:
+  - `load_accessory_catalog()`, `normalize_accessories()`, `toggle_accessory_id()`, `resolve_accessory_specs()`로 슬롯당 1개 규칙과 정합성을 보장하고 `GET /api/accessories`(Origin 검증)를 제공합니다.
+  - 제어판 `마스코트 · 음성` 페이지에 `sparkle` 아이콘, 2행 Fluent 툴바(착용 요약·추천 세트 3종·전부 해제·미리 보기), 3×4 `AccessoryCard` 그리드를 추가했고, 트레이에 **`후부키 악세사리`** 서브메뉴를 추가했습니다.
 
 ---
 
-## 3. 수행 결과 (`v1.4.0`)
+## 3. 수행 결과 (`v1.5.0`)
 
-- **순수 후부키 전용 구성**:
-  - `app/web/`의 `mmd3d.js`, `vrm3d.js`, `toon3d.js`, `pixel_rig.js`, `sd_rig.js`, `check_white.svg`, Three.js/MMD/VRM 벤더 11개, `models/shared_hands/`, `grip_hands.png`, 3D·QA 도구 4종, `docs/AI_CHARACTER_WORKFLOW.md`를 삭제하고 `hand_left.png`/`hand_right.png`를 `models/fubuki-live2d/`로 이동했습니다.
-  - `installer/AntigravityChan.iss`에 `[InstallDelete]`를 추가하고 `app/version.py`와 버전 정보를 `1.4.0`으로 올렸습니다(`AppId`·설치 경로·실행 파일명 유지).
-- **Live2D 텍스처 · 썸네일 · 아이콘 재생성**:
-  - `tools/fix_fubuki_mouth_texture.py` (순수 Pillow, 멱등 확인) 및 `tools/render_fubuki_icons.py`로 `texture_00.png`, `thumb.png` 3종, `icon.png`, `installer/app_icon.ico`를 갱신했습니다.
-  - 헤드리스 Chrome 확대 렌더링으로 시라카미·쿠로카미의 닫힌 입, 중간 열림, 크게 벌린 입, 표정 전환 후 무음 닫힘, 극단적 시선 클램프에서 흰 타원·고스트 윤곽선이 완전히 사라졌음을 확인했습니다.
-- **후부키 보이스 42종 재배치 (`tools/fetch_fubuki_voices.py`, `models/voices/voices.json`, `app/web/fubuki_voice.js`)**:
-  - `f-077.mp3`(`ohayou`), `f-054.mp3`(`oyasumi`), `f-119.mp3`(`kitaze`) 3종을 추가해 총 42클립(`f-064.mp3` 제외 유지)으로 구성했습니다.
-  - 맥락별 카테고리(`message`, `complete`, `timer`, `focus_start`, `info`, `greeting`, `question`, `panic`, `pet`, `tap`), 길이 비례 가중치(`math_class`는 `focus_start` 전용 `0.35`), 시간대 필터(`hours`)를 적용했습니다.
-- **제어판 · 트레이 UI (`app/control_panel.py`, `app/mascot_app.py`)**:
-  - `마스코트 크기` 슬라이더(`60%~150%`, `100%` 초기화, 미리 보기) 및 트레이 서브메뉴 추가.
-  - 동적 `표시할 디스플레이` 드롭다운(`디스플레이 1`, `디스플레이 2`, …, `모든 디스플레이`) 및 트레이 서브메뉴 추가.
-  - 구버전 설정(`model_mode: "hisui-tenya"`, `monitor_mode: "primary"`, `motion_mode: "taskbar_walk"`) 자동 마이그레이션 유지.
-- **검증 및 배포**:
-  - `tests/test_mascot_suite.py`를 `v1.4.0` 기준으로 갱신(비후부키 제거 및 잔여 폴더 무시, 텍스처 픽셀 검증, 보이스 42종/시간대/카테고리, 배율 지오메트리, 디스플레이 매핑, 헤드리스 Chrome E2E, 제어판 위젯 테스트)하고 Windows CI 빌드(`v1.4.0`)를 통해 `AntigravityChanSetup.exe` + `SHA256SUMS.txt`를 배포합니다.
+- **에셋 12종 / 8슬롯 / 추천 세트 3종**:
+  - `head`: `fubuking_crown`, `head_sukonbu`, `star_halo`
+  - `eyewear`: `red_glasses`, `gold_glasses`, `neon_shades`
+  - `ear_side`: `kitsune_mask`
+  - `face`: `fox_whiskers`
+  - `neck`: `suzu_bell`
+  - `mic`: `gamer_mic`
+  - `shoulder_r`: `oruyan_shoulder`
+  - `shoulder_l`: `fox_burger`
+  - 프리셋: `후부킹 세트`, `마스코트 세트`, `방송인 세트`
+- **시각 검수 & 보정**: 헤드리스 Chrome 시트(`scratch/fubuki_accessories_sheet.png`)로 12종 개별 착용, 시라카미·만능 안경(이중 안경 없음)·쿠로카미 조합, 고개 회전(`ptr(1.1,-0.3)`), `taskbar_eye_peek`까지 확인하고 `suzu_bell` 리본 꼬리 확장, `fox_burger` 하이라이트 정리 및 10개 좌표·크기 미세 보정을 완료했습니다.
+- **검증 및 배포**: `tests/test_mascot_suite.py`에 카탈로그/PNG/슬롯/HTTP 테스트, 헤드리스 Chrome 8슬롯·이중 안경 방지·라이브 `setAccessories([])` 복원 E2E 테스트, 오프스크린 실제 `PySide6` 12카드·프리셋·해제 테스트를 추가해 검증 후 Windows CI(`v1.5.0`)로 배포합니다.

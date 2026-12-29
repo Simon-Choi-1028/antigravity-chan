@@ -1,20 +1,20 @@
 # 알림 허브 · 후부키 에디션 (Antigravity-chan)
 
 Windows 11 기본 유틸리티(`설정` · `시계`) 감성의 **네이티브 Fluent UI 범용 알림 허브**입니다.  
-Windows의 모든 앱 알림, 타이머·알람·뽀모도로, CLI/로컬 웹훅, PC 상태 감시를 한곳에 모으고, **홀로라이브 시라카미 후부키 Live2D 3종 & 상황·시간대별 큐레이션 보이스 팩 42종**과 **Windows 11 Fluent Toast 말풍선**으로 자연스럽게 알려줍니다.
+Windows의 모든 앱 알림, 타이머·알람·뽀모도로, CLI/로컬 웹훅, PC 상태 감시를 한곳에 모으고, **홀로라이브 시라카미 후부키 Live2D 3종 · 악세사리 12종(8슬롯) · 상황·시간대별 큐레이션 보이스 팩 42종**과 **Windows 11 Fluent Toast 말풍선**으로 자연스럽게 알려줍니다.
 
 ---
 
 ## 설치파일로 바로 설치 (Windows 64-bit)
 
 [Releases](https://github.com/Simon-Choi-1028/antigravity-chan/releases) 페이지에서 **`AntigravityChanSetup.exe`** 를 받아 실행하세요 (관리자 권한 불필요 · Python 불필요).
-- 기존 `v1.1.x`–`v1.3.0` 사용자는 트레이 메뉴 또는 **`앱 설정 · 정보` → `업데이트 확인`** 으로 `v1.4.0` 자동 업데이트가 가능합니다 (`AppId` · 설치 경로 · 실행 파일명 유지).
-- `v1.4.0` 설치 시 Inno Setup `[InstallDelete]`가 이전 버전의 비(非)후부키 잔여 에셋·웹 렌더러(`_internal\models`, `models`, `_internal\app\web`, `app\web`, `custom_models`)를 자동으로 깨끗하게 정리합니다.
+- 기존 `v1.1.x`–`v1.4.0` 사용자는 트레이 메뉴 또는 **`앱 설정 · 정보` → `업데이트 확인`** 으로 `v1.5.0` 자동 업데이트가 가능합니다 (`AppId` · 설치 경로 · 실행 파일명 유지).
+- 설치 시 Inno Setup `[InstallDelete]`가 이전 버전의 비(非)후부키 잔여 에셋·웹 렌더러(`_internal\models`, `models`, `_internal\app\web`, `app\web`, `custom_models`)를 자동으로 깨끗하게 정리합니다.
 - 시작 메뉴 / 바탕화면에 **`알림 허브 열기`** 바로가기가 생성되며, 트레이 아이콘 좌클릭/더블클릭으로 언제든 열 수 있습니다.
 
 ---
 
-## 주요 기능 (`v1.4.0`)
+## 주요 기능 (`v1.5.0`)
 
 ### 1. 범용 Windows 11 알림 허브
 - **전체 앱 알림 분류**: 메신저·채팅(카카오톡, Discord, Slack, Teams, Telegram, LINE), 휴대폰과 연결, 메일·캘린더(Outlook, Gmail, Notion), 웹 브라우저(Chrome, Edge, 웨일, Firefox), 개발 도구·터미널, 미디어·게임(Steam, Xbox, Spotify, OBS), Windows 시스템, 기타 모든 앱 알림을 자동 분류합니다. (`Microsoft.Copilot` 프로모션 알림 제외)
@@ -37,13 +37,16 @@ Windows의 모든 앱 알림, 타이머·알람·뽀모도로, CLI/로컬 웹훅
 - **PC 상태 모니터**: 배터리 부족 경고, 메모리(RAM)·디스크 여유 공간 경고(30분 쿨다운), 지정 프로세스(`blender.exe`, `ffmpeg.exe` 등) 종료 감지.
 - **AI 코딩 에이전트 훅 (선택 사항)**: `자동화 · 시스템` 페이지에서 Antigravity / Claude Code / Codex 훅을 필요 시에만 연동할 수 있습니다.
 
-### 4. Windows 11 네이티브 Fluent UI & 후부키 전용 Live2D (`v1.4.0` 개편)
-- **Live2D 입 파츠 · 시선 · 립싱크 정밀 보정**: `texture_00.png`의 `ArtMeshMouthClose` 불투명 흰 타원 잔상과 `ArtMeshFace` 고스트 윤곽선을 정리하고, `model.focus()` 단위 원 고정 버그를 `focusController.focus()` 직접 제어로 교체했으며, 무음 구간에 `ParamMouthOpenY`/`ParamA`를 항상 `0`으로 고정해 입이 떠다니는 현상을 제거했습니다.
-- **상황 · 시간대별 후부키 보이스 팩 42종**: `message`, `complete`, `timer`, `focus_start`, `info`, `greeting`, `question`, `panic`, `pet`, `tap` 카테고리와 길이 비례 가중치를 적용하고, 아침(`오하요` 05–12시)·낮(`콘니치와` 11–18시)·저녁/밤(`콘방키츠네` 18–05시)·취침(`오야스미` 22–05시) 시간대 필터링을 추가했습니다.
-- **마스코트 크기 조절 (`60%~150%`)**: 제어판 슬라이더(`100%` 초기화 + 미리 보기) 및 트레이 **`마스코트 크기`** 서브메뉴로 크기를 조절하며, 배율에 맞춘 오버레이 창 크기와 고해상도 WebGL 슈퍼샘플링이 자동 적용됩니다.
-- **Windows 디스플레이 번호별 모니터 선택**: Win32 `EnumDisplayMonitors`/`MONITORINFOEXW` 기반으로 Windows 설정과 동일한 **`디스플레이 1`**, **`디스플레이 2`**, …, **`모든 디스플레이`** 목록을 제공하며, 팝업 배치와 열린 창 상단 빼꼼 모두 선택한 모니터로 제한합니다.
-- **순수 후부키 전용 구성**: 비(非)후부키 모델, 3D/VRM/MMD/Pixel/SD 렌더러 및 불필요한 벤더 라이브러리를 완전히 제거해 패키지를 경량화하고, 제어판과 로더가 오직 내장 후부키 Live2D 3종만 로드하도록 고정했습니다.
-- **제어판 UI (`app/control_panel.py`)**: Win32 DWM 몰입형 다크 모드·둥근 모서리·Mica 힌트, Windows Light/Dark 테마 및 Accent 색상 실시간 동기화, `QPainter` 벡터 라인 아이콘, 애니메이션 토글 스위치, 220px 좌측 NavigationView + 6개 페이지(`알림 및 집중`, `알림 기록`, `타이머 · 집중 세션`, `자동화 · 시스템`, `마스코트 · 음성`, `앱 설정 · 정보`).
+### 4. Windows 11 네이티브 Fluent UI & 후부키 전용 Live2D (`v1.5.0`)
+- **후부키 악세사리 옷장 (12종 · 8슬롯 · 추천 세트 3종)**:
+  - **0-프레임 지연 Live2D 메시 추적**: `머리 위`(`후부킹 왕관`, `머리 위 수콘부`, `여우별 헤일로`), `아이웨어`(`만능 빨간 안경`, `금테 둥근 안경`, `네온 선글라스`), `옆머리`(`여우 가면`), `양볼 장식`(`여우 수염 · 별`), `방송 마이크`(`방송용 마이크`), `목걸이`(`여우 방울`), `오른쪽 어깨`(`어깨 위 오루얀`), `왼쪽 어깨`(`폭스 버거`)를 눈·목 본 좌표에 맞춰 실시간으로 추적합니다.
+  - **안경 중복 방지 & 실시간 교체**: `만능 안경` 버전에서 다른 아이웨어를 착용하면 기본 안경을 자동으로 숨기고 해제 시 복원하며, 제어판/트레이에서 바꾸는 즉시 재슬라이드 없이 화면에 반영됩니다.
+  - **추천 세트 3종**: `후부킹 세트`, `마스코트 세트`, `방송인 세트` 원클릭 적용 및 `전부 해제` 지원.
+  - **제어판 & 트레이 연동**: 제어판 `마스코트 · 음성` 페이지의 3×4 악세사리 카드 그리드와 시스템 트레이 **`후부키 악세사리`** 서브메뉴에서 바로 조합할 수 있습니다.
+- **Live2D 입 파츠 · 시선 · 립싱크 정밀 보정**: `texture_00.png`의 `ArtMeshMouthClose` 흰 타원 잔상과 `ArtMeshFace` 고스트 윤곽선을 정리하고, `focusController.focus()` 직접 제어·각도 클램프·무음 구간 `ParamMouthOpenY`/`ParamA` `0` 고정을 적용했습니다.
+- **상황 · 시간대별 후부키 보이스 팩 42종**: 맥락별 카테고리(`message`, `complete`, `timer`, `focus_start`, `info`, `greeting`, `question`, `panic`, `pet`, `tap`), 길이 비례 가중치, 시간대 필터(`오하요` 05–12시 / `콘니치와` 11–18시 / `콘방키츠네` 18–05시 / `오야스미` 22–05시).
+- **마스코트 크기 조절 (`60%~150%`) & Windows 디스플레이 1, 2 선택**: 제어판 슬라이더 및 트레이 서브메뉴에서 크기 배율(고해상도 WebGL 슈퍼샘플링 포함)과 Win32 `EnumDisplayMonitors`/`MONITORINFOEXW` 기반 디스플레이 번호를 선택할 수 있습니다.
+- **제어판 UI (`app/control_panel.py`)**: Win32 DWM 몰입형 다크 모드·둥근 모서리·Mica 힌트, Windows Light/Dark 테마 및 Accent 색상 실시간 동기화, `QPainter` 벡터 라인 아이콘, 애니메이션 토글 스위치, 6개 NavigationView 페이지.
 - **Fluent Toast 말풍선 (`app/web/index.html`)**: 3px 세로 액센트 바, 상단 소스/시각 헤더, 우상단 내장 닫기 버튼, 쿠로카미 다크 `#202020` 서피스.
 
 ---
@@ -74,6 +77,9 @@ python -m venv .venv
 .venv\Scripts\python tools\trigger_test.py --summary "빌드 완료!" --app "CI"
 .venv\Scripts\python tools\trigger_test.py --timer 10m --title "휴식"
 .venv\Scripts\python tools\trigger_test.py --dnd 30m
+
+# 악세사리 4x SVG -> PNG 재생성 (선택)
+.venv\Scripts\python tools\render_fubuki_accessories.py
 
 # 선택 사항: AI 에이전트 훅 등록 (Antigravity + Claude Code + Codex)
 .venv\Scripts\python install_hook.py --all

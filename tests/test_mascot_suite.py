@@ -753,6 +753,65 @@ class TestFubukiVoiceAndTuning(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_accessory_catalog_slots_and_png_assets(self) -> None:
+        cat = mascot_app.load_accessory_catalog()
+        self.assertEqual(cat.get("version"), "1.5.0")
+        items = cat.get("accessories") or []
+        presets = cat.get("presets") or []
+        self.assertEqual(len(items), 12)
+        self.assertEqual(len(presets), 3)
+
+        for a in items:
+            rel = str(a["url"]).lstrip("/")
+            p = ROOT / rel
+            self.assertTrue(p.is_file(), f"Missing accessory asset: {p}")
+            with Image.open(p) as im:
+                self.assertEqual(im.mode, "RGBA", p.name)
+                self.assertEqual(im.getpixel((0, 0))[3], 0, f"Corner not transparent: {p.name}")
+                self.assertIsNotNone(im.getbbox(), f"Empty accessory bbox: {p.name}")
+                if a["id"] == "fox_whiskers":
+                    self.assertEqual(im.getpixel((180, 55))[3], 0, "fox_whiskers center must remain transparent")
+
+        # Slot deduplication (later item in same slot replaces earlier)
+        norm = mascot_app.normalize_accessories(
+            ["fubuking_crown", "head_sukonbu", "kitsune_mask", "oruyan_shoulder", "fox_burger"], cat
+        )
+        self.assertNotIn("fubuking_crown", norm)
+        self.assertEqual(set(norm), {"head_sukonbu", "kitsune_mask", "oruyan_shoulder", "fox_burger"})
+
+        # Toggle & swap semantics across 8 distinct slots
+        cur = mascot_app.toggle_accessory_id([], "fubuking_crown", cat)
+        self.assertEqual(cur, ["fubuking_crown"])
+        cur = mascot_app.toggle_accessory_id(cur, "head_sukonbu", cat)
+        self.assertEqual(cur, ["head_sukonbu"])
+        cur = mascot_app.toggle_accessory_id(cur, "head_sukonbu", cat)
+        self.assertEqual(cur, [])
+        all8 = mascot_app.normalize_accessories(
+            ["fubuking_crown", "neon_shades", "kitsune_mask", "fox_whiskers", "gamer_mic", "suzu_bell", "oruyan_shoulder", "fox_burger"],
+            cat,
+        )
+        self.assertEqual(len(all8), 8)
+
+        # GET /api/accessories allows localhost and blocks cross-origin
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), mascot_app.LocalMascotHTTPHandler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/accessories", timeout=3) as resp:
+                self.assertEqual(resp.status, 200)
+                body = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(len(body.get("accessories") or []), 12)
+            bad_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/accessories",
+                headers={"Origin": "https://evil.example"},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(bad_req, timeout=3)
+            self.assertEqual(ctx.exception.code, 403)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
     def test_model_routing_and_legacy_migration(self) -> None:
         reg_models = json.loads((ROOT / "models" / "registry.json").read_text(encoding="utf-8"))["models"]
         dummy = types.SimpleNamespace(models=reg_models, last_model_id=None, settings={})
@@ -1718,6 +1777,46 @@ class TestHeadlessChromeWebGLE2E(unittest.TestCase):
             self.assertEqual(center_bleed, 0, f"Live2D window_top_peek hair/chin bled {center_bleed}px below window border!")
             self.assertGreater(hand_overhang, 50, "Expected grip-hand fingertips to overhang below y=350!")
 
+            # 4) Verify all 8 accessory slots on fubuki-glasses-live2d (suppresses base haloUrl, syncs head tilt, 0px bleed, restores halo on clear)
+            all8_ids = [
+                "fubuking_crown", "neon_shades", "kitsune_mask", "fox_whiskers",
+                "gamer_mic", "suzu_bell", "oruyan_shoulder", "fox_burger",
+            ]
+            all8_specs = mascot_app.resolve_accessory_specs(all8_ids)
+            payload_acc = dict(payload_l2d, model=by_id["fubuki-glasses-live2d"], motion="taskbar_bust_lean", accessories=all8_specs)
+            acc_res = ws.eval_js(
+                f"""(async () => {{
+                    await window.showMascot({json.dumps(payload_acc)});
+                    const l = window.__DEBUG_CTRLS__.live2dCtrl;
+                    l.setPointer(1.0, -0.3);
+                    for (let i = 0; i < 16; i++) l._flushModelUpdate(l.currentModel, 16);
+                    l.app.renderer.render(l.app.stage);
+                    const state = (window.__ACCESSORY_STATE__ || []).map((a) => ({{ ...a }}));
+                    const haloVisWithShades = Boolean(l.activeHalo && l.activeHalo.visible);
+                    const canvasUrl = document.getElementById('live2d-canvas').toDataURL('image/png');
+                    const dbgAfter = await window.setAccessories([], 0);
+                    for (let i = 0; i < 4; i++) l._flushModelUpdate(l.currentModel, 16);
+                    const haloVisAfterClear = Boolean(l.activeHalo && l.activeHalo.visible);
+                    const stateAfterClear = (window.__ACCESSORY_STATE__ || []).length;
+                    return {{ state, haloVisWithShades, canvasUrl, dbgAfter, haloVisAfterClear, stateAfterClear, eyeL: l.currentModel._agEyeIdx }};
+                }})()""",
+                await_promise=True,
+            )
+            self.assertEqual(len(acc_res["state"]), 8, f"Expected 8 active accessories, got {acc_res['state']}")
+            self.assertFalse(acc_res["haloVisWithShades"], "Base glasses haloUrl must be suppressed while eyewear slot is active!")
+            for st in acc_res["state"]:
+                self.assertTrue(st["visible"], f"Accessory hidden: {st}")
+                self.assertGreater(st["w"], 10, f"Accessory width too small: {st}")
+                self.assertGreater(st["h"], 10, f"Accessory height too small: {st}")
+            shades_st = next(s for s in acc_res["state"] if s["id"] == "neon_shades")
+            self.assertGreater(abs(shades_st["rotDeg"]), 0.05, f"Expected eyewear rotation on head tilt, got {shades_st}")
+            acc_rgba = Image.open(io.BytesIO(base64.b64decode(acc_res["canvasUrl"].split(",", 1)[1]))).convert("RGBA")
+            acc_bleed = sum(1 for yy in range(351, 360) for xx in range(360) if acc_rgba.getpixel((xx, yy))[3] > 10)
+            self.assertEqual(acc_bleed, 0, f"Accessories bled {acc_bleed}px into bottom 10px taskbar zone!")
+            self.assertEqual(acc_res["dbgAfter"], [])
+            self.assertEqual(acc_res["stateAfterClear"], 0)
+            self.assertTrue(acc_res["haloVisAfterClear"], "Base glasses haloUrl was not restored after clearing eyewear slot!")
+
             js_errors = [str(ev.get("params")) for ev in ws.events if ev.get("method") == "Runtime.exceptionThrown"]
             self.assertEqual(js_errors, [], f"Uncaught JS errors: {js_errors}")
         finally:
@@ -2448,6 +2547,7 @@ class TestFluentControlPanel(unittest.TestCase):
             "motion_mode": "random",
             "monitor_mode": "display:1",
             "mascot_scale": 100,
+            "accessories": [],
             "duration_ms": 12000,
             "voice_enabled": True,
             "voice_volume": 75,
@@ -2484,23 +2584,37 @@ class TestFluentControlPanel(unittest.TestCase):
                 on_patch_settings=lambda p: settings.update(p),
                 on_trigger=lambda _p: None,
                 get_monitors=lambda: list(mock_monitors),
+                get_accessory_catalog=mascot_app.load_accessory_catalog,
                 root_dir=ROOT,
                 models_dir=ROOT / "models",
                 motions=mascot_app.MOTIONS,
                 source_items=mascot_app.SOURCE_MENU_ITEMS,
                 autostart_cmd="python mascot_app.py",
-                app_version="1.4.0",
+                app_version="1.5.0",
                 history_store=store,
                 scheduler=sched,
             )
             try:
                 self.assertFalse(cp.draw_fluent_icon("bell", "#60CDFF").isNull())
                 self.assertFalse(cp.draw_fluent_icon("monitor", "#60CDFF").isNull())
+                self.assertFalse(cp.draw_fluent_icon("sparkle", "#60CDFF").isNull())
                 for idx in range(6):
                     panel.open_page(idx)
                     self.assertEqual(panel.stack.currentIndex(), idx)
 
                 panel.open_page("mascot")
+                self.assertEqual(len(panel._acc_cards), 12)
+                panel._on_accessory_clicked("fubuking_crown")
+                self.assertEqual(settings["accessories"], ["fubuking_crown"])
+                panel._on_accessory_clicked("head_sukonbu")
+                self.assertEqual(settings["accessories"], ["head_sukonbu"])
+                panel._on_accessory_clicked("kitsune_mask")
+                self.assertEqual(set(settings["accessories"]), {"head_sukonbu", "kitsune_mask"})
+                panel._on_accessory_preset(["gold_glasses", "fox_whiskers", "gamer_mic"])
+                self.assertEqual(set(settings["accessories"]), {"gold_glasses", "fox_whiskers", "gamer_mic"})
+                panel._on_clear_accessories()
+                self.assertEqual(settings["accessories"], [])
+
                 self.assertEqual(panel.cmb_monitor.count(), 3)
                 self.assertEqual(panel.cmb_monitor.itemData(0), "display:1")
                 self.assertEqual(panel.cmb_monitor.itemData(1), "display:2")

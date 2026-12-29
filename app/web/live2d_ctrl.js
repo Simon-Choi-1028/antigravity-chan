@@ -28,6 +28,16 @@ function smoothstep(e0, e1, x) {
 }
 
 const SIZE = 360;
+const SLOT_Z_ORDER = {
+  shoulder_l: 10,
+  shoulder_r: 11,
+  neck: 20,
+  ear_side: 30,
+  head: 40,
+  face: 50,
+  eyewear: 60,
+  mic: 70,
+};
 
 export class Live2DController {
   constructor() {
@@ -35,6 +45,10 @@ export class Live2DController {
     this.app = null;
     this.modelCache = new Map();
     this.haloCache = new Map();
+    this.accessoryCache = new Map();
+    this.activeAccessories = [];
+    this.activeAccessorySpecs = [];
+    this._baseHaloUrl = null;
     this.currentModel = null;
     this.currentUrl = null;
     this.activeHideParts = [];
@@ -165,10 +179,12 @@ export class Live2DController {
   _syncStageOrder() {
     if (!this.app) return;
     const st = this.app.stage;
-    // Strict draw order: model -> halo/glasses -> ledgeClearOverlay -> gripHands (L/R)
+    // Strict draw order: model -> halo/glasses -> accessories (sorted by slot) -> ledgeClearOverlay -> gripHands (L/R)
+    const accSprites = (this.activeAccessories || []).map((a) => a.sprite);
     const ordered = [
       this.currentModel,
       this.activeHalo,
+      ...accSprites,
       this.ledgeClearOverlay,
       this.activeGripHandL,
       this.activeGripHandR,
@@ -243,6 +259,266 @@ export class Live2DController {
     if (idxR < 0 || idxL < 0) return null;
     model._agEyeIdx = { idxR, idxL };
     return model._agEyeIdx;
+  }
+
+  _findNeckDrawableIndex(model) {
+    if (model._agNeckIdx !== undefined) return model._agNeckIdx;
+    const core = model?.internalModel?.coreModel;
+    if (!core) return -1;
+    const ids = (typeof core.getDrawableIds === "function" ? core.getDrawableIds() : null)
+      || core._model?.drawables?.ids
+      || [];
+    let found = -1;
+    for (const candidate of ["ArtMeshNeckwear2", "ArtMeshTopwear"]) {
+      for (let i = 0; i < ids.length; i++) {
+        if (ids[i] === candidate) {
+          found = i;
+          break;
+        }
+      }
+      if (found >= 0) break;
+    }
+    model._agNeckIdx = found;
+    return found;
+  }
+
+  async _loadAccessorySprite(spec) {
+    const PIXI = window.PIXI;
+    if (!PIXI || !spec?.id || !spec?.url) return null;
+    let sprite = this.accessoryCache.get(spec.id);
+    if (!sprite) {
+      const tex = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(PIXI.Texture.from(img));
+        img.onerror = () => reject(new Error(`accessory load failed: ${spec.url}`));
+        img.src = spec.url;
+      });
+      sprite = new PIXI.Sprite(tex);
+      sprite._agAccId = spec.id;
+      this.accessoryCache.set(spec.id, sprite);
+    }
+    sprite.anchor.set(
+      Number.isFinite(Number(spec.anchorX)) ? Number(spec.anchorX) : 0.5,
+      Number.isFinite(Number(spec.anchorY)) ? Number(spec.anchorY) : 0.5,
+    );
+    return sprite;
+  }
+
+  async setAccessories(specs = []) {
+    const arr = Array.isArray(specs) ? specs : [];
+    // Deduplicate by slot (later entry wins) and sort by anatomical Z-order
+    const bySlot = new Map();
+    for (const raw of arr) {
+      if (!raw || typeof raw !== "object" || !raw.id || !raw.url) continue;
+      const slot = String(raw.slot || "head");
+      bySlot.set(slot, raw);
+    }
+    const deduped = Array.from(bySlot.values()).sort(
+      (a, b) => (SLOT_Z_ORDER[a.slot] ?? 50) - (SLOT_Z_ORDER[b.slot] ?? 50)
+    );
+    this.activeAccessorySpecs = deduped;
+
+    // Coordinate eyewear slot with variant's built-in haloUrl (never double-stack glasses!)
+    const hasEyewear = deduped.some((s) => s.slot === "eyewear");
+    if (hasEyewear) {
+      if (this.activeHalo && this.app) {
+        this.activeHalo.visible = false;
+        if (this.activeHalo.parent === this.app.stage) {
+          this.app.stage.removeChild(this.activeHalo);
+        }
+        this.activeHalo = null;
+      }
+    } else if (this._baseHaloUrl) {
+      try { await this._ensureHalo(this._baseHaloUrl); } catch {}
+    } else if (this.activeHalo && this.app) {
+      this.activeHalo.visible = false;
+      if (this.activeHalo.parent === this.app.stage) {
+        this.app.stage.removeChild(this.activeHalo);
+      }
+      this.activeHalo = null;
+    }
+
+    const nextIds = new Set(deduped.map((s) => s.id));
+    for (const prev of this.activeAccessories || []) {
+      if (!nextIds.has(prev.spec.id)) {
+        prev.sprite.visible = false;
+        if (this.app && prev.sprite.parent === this.app.stage) {
+          this.app.stage.removeChild(prev.sprite);
+        }
+      }
+    }
+
+    const nextActive = [];
+    for (const spec of deduped) {
+      try {
+        const sprite = await this._loadAccessorySprite(spec);
+        if (!sprite) continue;
+        if (this.app && sprite.parent !== this.app.stage) {
+          this.app.stage.addChild(sprite);
+        }
+        nextActive.push({ spec, sprite });
+      } catch (err) {
+        console.warn("[Live2D] accessory load failed:", spec.id, err);
+      }
+    }
+    this.activeAccessories = nextActive;
+
+    if (this.active && this.currentModel && this.app) {
+      this._updateAccessories(this.currentModel.internalModel?.coreModel);
+      this._syncStageOrder();
+      try { this.app.renderer.render(this.app.stage); } catch {}
+    } else {
+      window.__ACCESSORY_STATE__ = [];
+    }
+  }
+
+  _updateAccessories(core) {
+    const items = this.activeAccessories || [];
+    if (!items.length || !this.active || !core) {
+      window.__ACCESSORY_STATE__ = [];
+      return;
+    }
+    const model = this.currentModel;
+    const internal = model?.internalModel;
+    const PIXI = window.PIXI;
+    if (!model || !internal || typeof internal.getDrawableBounds !== "function" || !PIXI || !this.app) {
+      window.__ACCESSORY_STATE__ = [];
+      return;
+    }
+    const pair = this._findEyeDrawableIndices(model);
+    if (!pair) {
+      window.__ACCESSORY_STATE__ = [];
+      return;
+    }
+    const bR = internal.getDrawableBounds(pair.idxR);
+    const bL = internal.getDrawableBounds(pair.idxL);
+    if (!bR || !bL || bR.width <= 1 || bL.width <= 1) {
+      window.__ACCESSORY_STATE__ = [];
+      return;
+    }
+    const pR = this.app.stage.toLocal(new PIXI.Point(bR.x + bR.width * 0.5, bR.y + bR.height * 0.5), model);
+    const pL = this.app.stage.toLocal(new PIXI.Point(bL.x + bL.width * 0.5, bL.y + bL.height * 0.5), model);
+    const [leftPt, rightPt] = pL.x <= pR.x ? [pL, pR] : [pR, pL];
+    const dx = rightPt.x - leftPt.x;
+    const dy = rightPt.y - leftPt.y;
+    const eyeDist = Math.hypot(dx, dy);
+    if (!Number.isFinite(eyeDist) || eyeDist <= 12) {
+      window.__ACCESSORY_STATE__ = [];
+      return;
+    }
+
+    const rp = this._renderedParams || {};
+    const ax = Number.isFinite(rp.ax) ? clamp(rp.ax, -30, 30) : 0;
+    const ay = Number.isFinite(rp.ay) ? clamp(rp.ay, -30, 30) : 0;
+    const bz = Number.isFinite(rp.bz) ? clamp(rp.bz, -15, 15) : 0;
+    const bodyLean = Number.isFinite(rp.bodyLean) ? clamp(rp.bodyLean, -0.5, 0.5) : 0;
+    const eyeOpenAvg = 0.5 * ((rp.eyeL ?? 1) + (rp.eyeR ?? 1));
+    const closedDrop = clamp((0.6 - eyeOpenAvg) / 0.6, 0, 1) * 1.8;
+    const rot = Math.atan2(dy, dx);
+    const ux = dx / eyeDist;
+    const uy = dy / eyeDist;
+    const vx = -uy;
+    const vy = ux;
+    const mx0 = 0.5 * (leftPt.x + rightPt.x);
+    const my0 = 0.5 * (leftPt.y + rightPt.y);
+    const vertE = 190 * Math.abs(model.scale.y || 1);
+
+    // Body / collar anchor from ArtMeshNeckwear2 (fallback to projected offset below eyes)
+    let neckX = mx0 + vx * (0.92 * eyeDist);
+    let neckY = my0 + vy * (0.92 * eyeDist);
+    const neckIdx = this._findNeckDrawableIndex(model);
+    if (neckIdx >= 0) {
+      const bNeck = internal.getDrawableBounds(neckIdx);
+      if (bNeck && bNeck.width > 1 && bNeck.height > 1) {
+        const pN = this.app.stage.toLocal(new PIXI.Point(bNeck.x + bNeck.width * 0.5, bNeck.y), model);
+        if (Number.isFinite(pN.x) && Number.isFinite(pN.y)) {
+          neckX = pN.x;
+          neckY = pN.y;
+        }
+      }
+    }
+    const bodyRot = (bz * Math.PI) / 180 + bodyLean * 0.16;
+
+    const debugOut = [];
+    for (const { spec, sprite } of items) {
+      const tw = Math.max(1, sprite.texture?.orig?.width || sprite.texture?.width || 100);
+      const th = Math.max(1, sprite.texture?.orig?.height || sprite.texture?.height || 100);
+      const anchorType = String(spec.anchor || "head");
+      const floatAmp = Number(spec.floatAmp || 0);
+      const floatFreq = Number(spec.floatFreq || 2.5);
+      const bob = floatAmp !== 0 ? Math.sin(this.totalTime * floatFreq) * floatAmp * (eyeDist / 70.0) : 0;
+
+      if (anchorType === "eyes") {
+        const scaleRatio = eyeDist / 68.0;
+        const localDown = ((spec.eyeOffsetY ?? 4.2) + closedDrop) * scaleRatio;
+        const scaleMul = spec.scaleMul ?? 0.96;
+        const targetW = (eyeDist / 0.4778) * scaleMul;
+        const targetH = ((vertE / 0.4778) * (th / tw)) * scaleMul;
+        sprite.position.set(mx0 - Math.sin(rot) * localDown, my0 + Math.cos(rot) * localDown);
+        sprite.scale.set(targetW / tw, targetH / th);
+        sprite.rotation = rot;
+      } else if (anchorType === "body") {
+        const ox = (Number(spec.xMul) || 0) * eyeDist;
+        const oy = (Number(spec.yMul) || 0) * eyeDist;
+        const cB = Math.cos(bodyRot);
+        const sB = Math.sin(bodyRot);
+        const targetW = eyeDist * (Number(spec.wMul) || 0.8);
+        const sc = targetW / tw;
+        sprite.position.set(neckX + cB * ox - sB * oy, neckY + sB * ox + cB * oy + bob);
+        sprite.scale.set(sc, sc);
+        sprite.rotation = bodyRot * (spec.bodyRotMul ?? 1.0) + ((Number(spec.rotDeg) || 0) * Math.PI) / 180;
+      } else {
+        // head / ear_side / face / mic — tracked directly in the eye-derived head frame!
+        const ox = (Number(spec.xMul) || 0) * eyeDist;
+        const oy = (Number(spec.yMul) || 0) * eyeDist;
+        const pxShift = (Number(spec.parallaxX) || 0) * ax * (eyeDist / 70.0);
+        const pyShift = (Number(spec.parallaxY) || 0) * ay * (eyeDist / 70.0);
+        const localX = ox + pxShift;
+        const localY = oy + pyShift;
+        const targetW = eyeDist * (Number(spec.wMul) || 1.0);
+        let scX = targetW / tw;
+        let scY = scX;
+        if (spec.yawScaleX) {
+          scX *= clamp(1.0 + Number(spec.yawScaleX) * ax, 0.78, 1.22);
+        }
+        if (spec.pitchTiltScaleY) {
+          scY *= clamp(1.0 + Number(spec.pitchTiltScaleY) * ay, 0.75, 1.28);
+        }
+        if (spec.petSquish && this.petLevel > 0.01) {
+          scY *= 1.0 - 0.10 * this.petLevel;
+          scX *= 1.0 + 0.06 * this.petLevel;
+        }
+        let earRot = 0;
+        if (spec.earFollow === "R") {
+          earRot = (Number(rp.earR) || 0) * 0.12;
+        } else if (spec.earFollow === "L") {
+          earRot = -(Number(rp.earL) || 0) * 0.12;
+        }
+        sprite.position.set(
+          mx0 + ux * localX + vx * localY,
+          my0 + uy * localX + vy * localY + bob,
+        );
+        sprite.scale.set(scX, scY);
+        sprite.rotation = rot + ((Number(spec.rotDeg) || 0) * Math.PI) / 180 + earRot;
+      }
+
+      sprite.alpha = 1.0;
+      sprite.visible = true;
+      if (sprite.parent && this.app) {
+        sprite.updateTransform();
+      }
+      debugOut.push({
+        id: spec.id,
+        slot: spec.slot,
+        x: Math.round(sprite.x * 10) / 10,
+        y: Math.round(sprite.y * 10) / 10,
+        w: Math.round(sprite.width * 10) / 10,
+        h: Math.round(sprite.height * 10) / 10,
+        rotDeg: Math.round(((sprite.rotation * 180) / Math.PI) * 10) / 10,
+        visible: sprite.visible,
+      });
+    }
+    window.__ACCESSORY_STATE__ = debugOut;
   }
 
   _flushModelUpdate(model, dtMs = 16) {
@@ -649,6 +925,7 @@ export class Live2DController {
         const ret = origUpdate(dt, now);
         if (ctrl.currentModel === model && ctrl.active) {
           ctrl._updateHalo(internal.coreModel);
+          ctrl._updateAccessories(internal.coreModel);
           const rp = ctrl._renderedParams || {};
           window.__LIVE2D_STATE__ = {
             variant: ctrl.activeVariant,
@@ -974,7 +1251,8 @@ export class Live2DController {
       }
     }
 
-    await this._ensureHalo(modelSpec.haloUrl || null);
+    this._baseHaloUrl = modelSpec.haloUrl || null;
+    await this.setAccessories(Array.isArray(modelSpec.accessories) ? modelSpec.accessories : []);
     this._syncStageOrder();
 
     if (model.internalModel?.physics && model.internalModel?.coreModel) {
@@ -1158,6 +1436,16 @@ export class Live2DController {
       this.app.stage.removeChild(this.activeHalo);
       this.activeHalo = null;
     }
+    this._baseHaloUrl = null;
+    for (const item of this.activeAccessories || []) {
+      if (item?.sprite) {
+        item.sprite.visible = false;
+        if (this.app && item.sprite.parent) this.app.stage.removeChild(item.sprite);
+      }
+    }
+    this.activeAccessories = [];
+    this.activeAccessorySpecs = [];
+    window.__ACCESSORY_STATE__ = [];
     for (const spr of [this.activeGripHands, this.activeGripHandL, this.activeGripHandR]) {
       if (spr && this.app) {
         spr.visible = false;

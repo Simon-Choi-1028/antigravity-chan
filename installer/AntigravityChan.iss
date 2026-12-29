@@ -1,7 +1,7 @@
 #define MyAppName "알림 허브 · 후부키 에디션 (Antigravity-chan)"
 #define MyAppShort "Antigravity-chan"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.4.0"
+  #define MyAppVersion "1.5.0"
 #endif
 #define MyAppPublisher "Simon-Choi-1028"
 #define MyAppURL "https://github.com/Simon-Choi-1028/antigravity-chan"

@@ -1,0 +1,268 @@
+{
+  "version": "1.5.0",
+  "slots": [
+    {
+      "id": "head",
+      "label": "머리 위"
+    },
+    {
+      "id": "eyewear",
+      "label": "아이웨어"
+    },
+    {
+      "id": "ear_side",
+      "label": "옆머리"
+    },
+    {
+      "id": "face",
+      "label": "양볼 장식"
+    },
+    {
+      "id": "mic",
+      "label": "방송 마이크"
+    },
+    {
+      "id": "neck",
+      "label": "목걸이"
+    },
+    {
+      "id": "shoulder_r",
+      "label": "오른쪽 어깨"
+    },
+    {
+      "id": "shoulder_l",
+      "label": "왼쪽 어깨"
+    }
+  ],
+  "presets": [
+    {
+      "id": "fubuking",
+      "name": "후부킹 세트",
+      "items": [
+        "fubuking_crown",
+        "neon_shades",
+        "fox_burger"
+      ]
+    },
+    {
+      "id": "sukonbu",
+      "name": "마스코트 세트",
+      "items": [
+        "head_sukonbu",
+        "kitsune_mask",
+        "suzu_bell",
+        "oruyan_shoulder"
+      ]
+    },
+    {
+      "id": "streamer",
+      "name": "방송인 세트",
+      "items": [
+        "gold_glasses",
+        "fox_whiskers",
+        "gamer_mic"
+      ]
+    }
+  ],
+  "accessories": [
+    {
+      "id": "fubuking_crown",
+      "name": "후부킹 왕관",
+      "slot": "head",
+      "desc": "머리 위 · 로열 미니 왕관",
+      "icon": "👑",
+      "url": "/models/accessories/fubuking_crown.png",
+      "anchor": "head",
+      "xMul": 0.0,
+      "yMul": -1.82,
+      "wMul": 1.06,
+      "anchorX": 0.5,
+      "anchorY": 0.8,
+      "rotDeg": -2.5,
+      "parallaxX": -0.18,
+      "parallaxY": 0.2,
+      "petSquish": true
+    },
+    {
+      "id": "head_sukonbu",
+      "name": "머리 위 수콘부",
+      "slot": "head",
+      "desc": "머리 위 · 공식 팬 마스코트",
+      "icon": "🌽",
+      "url": "/models/accessories/head_sukonbu.png",
+      "anchor": "head",
+      "xMul": 0.0,
+      "yMul": -1.74,
+      "wMul": 1.22,
+      "anchorX": 0.5,
+      "anchorY": 0.82,
+      "rotDeg": 0.0,
+      "parallaxX": -0.16,
+      "parallaxY": 0.18,
+      "petSquish": true
+    },
+    {
+      "id": "star_halo",
+      "name": "여우별 헤일로",
+      "slot": "head",
+      "desc": "머리 위 · 아이스 시안 광륜",
+      "icon": "✨",
+      "url": "/models/accessories/star_halo.png",
+      "anchor": "head",
+      "xMul": 0.0,
+      "yMul": -2.24,
+      "wMul": 1.62,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "rotDeg": 0.0,
+      "parallaxX": -0.22,
+      "parallaxY": 0.22,
+      "floatAmp": 2.8,
+      "floatFreq": 2.6,
+      "pitchTiltScaleY": 0.012
+    },
+    {
+      "id": "red_glasses",
+      "name": "만능 빨간 안경",
+      "slot": "eyewear",
+      "desc": "아이웨어 · 시그니처 반무테",
+      "icon": "👓",
+      "url": "/models/accessories/red_glasses.png",
+      "anchor": "eyes",
+      "scaleMul": 0.96,
+      "eyeOffsetY": 4.2,
+      "anchorX": 0.5,
+      "anchorY": 0.5
+    },
+    {
+      "id": "gold_glasses",
+      "name": "금테 둥근 안경",
+      "slot": "eyewear",
+      "desc": "아이웨어 · 지성파 라운드테",
+      "icon": "🧐",
+      "url": "/models/accessories/gold_glasses.png",
+      "anchor": "eyes",
+      "scaleMul": 1.0,
+      "eyeOffsetY": 4.0,
+      "anchorX": 0.5,
+      "anchorY": 0.5
+    },
+    {
+      "id": "neon_shades",
+      "name": "네온 선글라스",
+      "slot": "eyewear",
+      "desc": "아이웨어 · 아이돌 다크 쉐이드",
+      "icon": "😎",
+      "url": "/models/accessories/neon_shades.png",
+      "anchor": "eyes",
+      "scaleMul": 0.97,
+      "eyeOffsetY": 4.2,
+      "anchorX": 0.5,
+      "anchorY": 0.5
+    },
+    {
+      "id": "kitsune_mask",
+      "name": "여우 가면",
+      "slot": "ear_side",
+      "desc": "옆머리 · 신사 여우 가면",
+      "icon": "🦊",
+      "url": "/models/accessories/kitsune_mask.png",
+      "anchor": "ear_side",
+      "xMul": -1.02,
+      "yMul": -1.32,
+      "wMul": 1.0,
+      "anchorX": 0.5,
+      "anchorY": 0.55,
+      "rotDeg": -16.0,
+      "parallaxX": -0.1,
+      "parallaxY": 0.12,
+      "yawScaleX": -0.01,
+      "earFollow": "R"
+    },
+    {
+      "id": "fox_whiskers",
+      "name": "여우 수염 · 별",
+      "slot": "face",
+      "desc": "양볼 · 수염 & 별 스티커",
+      "icon": "🐾",
+      "url": "/models/accessories/fox_whiskers.png",
+      "anchor": "face",
+      "xMul": 0.0,
+      "yMul": 0.42,
+      "wMul": 1.88,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "rotDeg": 0.0,
+      "parallaxX": 0.06,
+      "parallaxY": 0.04
+    },
+    {
+      "id": "suzu_bell",
+      "name": "여우 방울",
+      "slot": "neck",
+      "desc": "목걸이 · 금빛 방울 리본",
+      "icon": "🔔",
+      "url": "/models/accessories/suzu_bell.png",
+      "anchor": "body",
+      "xMul": 0.02,
+      "yMul": 0.18,
+      "wMul": 0.68,
+      "anchorX": 0.5,
+      "anchorY": 0.42,
+      "rotDeg": 0.0,
+      "bodyRotMul": 1.15
+    },
+    {
+      "id": "gamer_mic",
+      "name": "방송용 마이크",
+      "slot": "mic",
+      "desc": "볼 옆 · 스트리머 붐마이크",
+      "icon": "🎤",
+      "url": "/models/accessories/gamer_mic.png",
+      "anchor": "mic",
+      "xMul": 0.8,
+      "yMul": 0.6,
+      "wMul": 0.82,
+      "anchorX": 0.84,
+      "anchorY": 0.34,
+      "rotDeg": 0.0,
+      "parallaxX": 0.08,
+      "parallaxY": 0.05,
+      "yawScaleX": 0.01
+    },
+    {
+      "id": "oruyan_shoulder",
+      "name": "어깨 위 오루얀",
+      "slot": "shoulder_r",
+      "desc": "오른쪽 어깨 · 오루얀 인형",
+      "icon": "👻",
+      "url": "/models/accessories/oruyan_shoulder.png",
+      "anchor": "body",
+      "xMul": 1.1,
+      "yMul": 0.08,
+      "wMul": 0.86,
+      "anchorX": 0.5,
+      "anchorY": 0.62,
+      "rotDeg": 5.0,
+      "bodyRotMul": 1.0
+    },
+    {
+      "id": "fox_burger",
+      "name": "폭스 버거",
+      "slot": "shoulder_l",
+      "desc": "왼쪽 어깨 · 여우 깃발 버거",
+      "icon": "🍔",
+      "url": "/models/accessories/fox_burger.png",
+      "anchor": "body",
+      "xMul": -1.12,
+      "yMul": -0.04,
+      "wMul": 0.86,
+      "anchorX": 0.5,
+      "anchorY": 0.55,
+      "rotDeg": -6.0,
+      "bodyRotMul": 0.5,
+      "floatAmp": 2.4,
+      "floatFreq": 2.3
+    }
+  ]
+}

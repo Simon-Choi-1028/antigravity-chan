@@ -1599,7 +1599,8 @@ window.showMascot = async function(payload) {
 
   live2dCanvas.style.display = "block";
   try {
-    await live2dCtrl.loadAndPlay({ ...model, isQuestion: hasQuestion }, mood, motion, side, anchor, framingMode);
+    const accList = Array.isArray(payload.accessories) ? payload.accessories : [];
+    await live2dCtrl.loadAndPlay({ ...model, isQuestion: hasQuestion, accessories: accList }, mood, motion, side, anchor, framingMode);
     live2dCtrl.setQuestionMode(hasQuestion);
   } catch (err) {
     console.error("Live2D load error:", err && (err.message || (err.target && err.target.src) || err));
@@ -1785,12 +1786,34 @@ window.__FPS_STATS__ = { fps: 0, maxFPS: 120, samples: 0, activeMaxFPS: 120 };
 window.__DEBUG_CTRLS__ = { live2dCtrl, voicePlayer };
 window.__VOICE_STATE__ = () => voicePlayer.getState();
 window.setVoiceSettings = (enabled, volumePct) => voicePlayer.setSettings(enabled, volumePct);
+window.setAccessories = async function(specs, extendMs = 0) {
+  const list = Array.isArray(specs) ? specs : [];
+  if (currentPayload) currentPayload.accessories = list;
+  await live2dCtrl.setAccessories(list);
+  if (currentPayload && !isExiting) {
+    refreshSlotRect();
+    reportHitmap(true);
+    if (extendMs > 0 && !hasPendingQuestion() && dismissDeadline > 0) {
+      scheduleDismiss(Math.max(extendMs, dismissDeadline - performance.now()));
+    }
+  }
+  return (window.__ACCESSORY_STATE__ || []).map((a) => a.id);
+};
 window.playFubukiVoiceSample = (modelSpec, category) => voicePlayer.playForEvent({
   modelSpec: modelSpec || currentPayload?.model,
   category: category || "greeting",
   force: true,
 });
-window.__DEBUG_STATE__ = () => ({ isExiting, isHovering, dismissDeferredByHover, dismissDeadline, currentAnchor, currentScale, currentModelId: currentPayload?.model?.id || null });
+window.__DEBUG_STATE__ = () => ({
+  isExiting,
+  isHovering,
+  dismissDeferredByHover,
+  dismissDeadline,
+  currentAnchor,
+  currentScale,
+  currentModelId: currentPayload?.model?.id || null,
+  accessories: (window.__ACCESSORY_STATE__ || []).map((a) => a.id),
+});
 window.__QUESTION_STATE__ = () => ({
   active: hasPendingQuestion(),
   questionId: activeQuestion?.question_id || null,
